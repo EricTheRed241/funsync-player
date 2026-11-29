@@ -51,6 +51,20 @@ export function looksLikeDesktopChromium(userAgent) {
   return /Chrome\/|Edg\//.test(ua) && !/Mobile|Android/.test(ua);
 }
 
+/**
+ * Whether the page offers "Device on this computer". Only while the server's
+ * TCode transport is the browser relay (`remote-serial`): with any other
+ * transport nothing is sent through this page, and opening a USB port here
+ * takes it away from a server driving that device itself (2026-11-29: the
+ * FUNSR MINI on the server's own Mac went "Resource busy"). Then: where Web
+ * Serial exists, or on desktop Chrome / Edge over plain http, where the sheet
+ * explains the flag that allows it.
+ */
+export function relayOffered({ transport, support, userAgent }) {
+  if (transport !== 'remote-serial') return false;
+  return support.supported || (support.reason === 'insecure' && looksLikeDesktopChromium(userAgent));
+}
+
 export class SerialRelaySink {
   /**
    * Whether this page can use Web Serial: `navigator.serial` present →

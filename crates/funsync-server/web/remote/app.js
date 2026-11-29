@@ -36,7 +36,7 @@ import {
   fetchArtists, setFavouriteArtist, setFavouriteScore, pollArtists, mergeArtistEdits, appliedArtistEdits,
   artistsPending, foldArtist, createFavouriteStar, updateFavouriteStar, sortArtists, ARTIST_SORTS,
 } from './artists.js';
-import { SerialRelaySink, looksLikeDesktopChromium } from './serial-relay.js';
+import { SerialRelaySink, relayOffered } from './serial-relay.js';
 import { installLoginRedirect } from './login-redirect.js';
 import { QUALITIES, getQuality, setQuality, playTranscoded } from './stream-quality.js';
 
@@ -2769,11 +2769,13 @@ function closeSheet(sheetEl) {
 
 // ============================================================
 // "Device on this computer" (serial-relay.js): a TCode device plugged
-// into the computer showing this page, driven by the desktop app through
-// the backend relay. Web Serial only exists on secure pages, so desktop
-// Chrome / Edge over plain http get the button too and the sheet names
-// the browser flag that allows it for this address. Hidden elsewhere
-// (phones, Safari, Firefox).
+// into the computer showing this page, driven by the server through its
+// relay. Offered only while the server's TCode transport is that relay
+// (relayOffered): otherwise the server drives its device itself, and a
+// port opened here would take it away. Web Serial only exists on secure
+// pages, so desktop Chrome / Edge over plain http get the button too and
+// the sheet names the browser flag that allows it for this address.
+// Hidden elsewhere (phones, Safari, Firefox).
 // ============================================================
 const serialRelaySheetEl = document.getElementById('serialRelaySheet');
 const serialRelayBtn = document.getElementById('serialRelayBtn');
@@ -2790,9 +2792,17 @@ const serialSink = serialSupport.supported
     onState: renderSerialRelay,
   })
   : null;
-serialRelayBtn.hidden = !(serialSupport.supported
-  || (serialSupport.reason === 'insecure' && looksLikeDesktopChromium(navigator.userAgent)));
 serialRelayBtn.appendChild(svgIcon('usb', 18));
+// Reopen the remembered device after a reload, without a click: only when
+// the relay is the server's transport (unknown = no: never grab a port then).
+fetch('/api/devices')
+  .then((r) => (r.ok ? r.json() : null))
+  .catch(() => null)
+  .then((devices) => {
+    if (!relayOffered({ transport: devices?.tcode?.transport, support: serialSupport, userAgent: navigator.userAgent })) return;
+    serialRelayBtn.hidden = false;
+    serialSink?.resume();
+  });
 
 function usbId(device) {
   const hex = (n) => (Number.isInteger(n) ? n.toString(16).padStart(4, '0') : '????');
@@ -2846,8 +2856,6 @@ serialRelayConnectBtn.addEventListener('click', async () => {
   try { await serialSink?.connect(); } finally { serialRelayConnectBtn.disabled = false; }
 });
 serialRelayDisconnectBtn.addEventListener('click', () => { serialSink?.disconnect(); });
-// Reopen the remembered device after a reload, without a click.
-serialSink?.resume();
 
 // ============================================================
 // Filter chips — visualise active filters; clicking the X removes
