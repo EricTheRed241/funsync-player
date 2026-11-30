@@ -67,6 +67,29 @@ pub fn frame(
     }
 }
 
+/// The Devices page's Test: the stroke axis (L0) to its min, then slowly min
+/// → max → min in 5 s. Each step is `(frame, how long the device takes)`: the
+/// move time rides on the command (`I<ms>`), so the device glides. Empty when
+/// the stroke axis is off.
+pub fn stroke_test(tcode: &Value) -> Vec<(String, u64)> {
+    let cfg = &tcode["axes"]["L0"];
+    if cfg["enabled"] == false {
+        return Vec::new();
+    }
+    let precision = match tcode["precision"].as_u64() {
+        Some(3) => 3,
+        _ => 4,
+    };
+    let (min, max) = (
+        cfg["min"].as_f64().unwrap_or(0.0),
+        cfg["max"].as_f64().unwrap_or(100.0),
+    );
+    [(min, 1000), (max, 2500), (min, 2500)]
+        .into_iter()
+        .map(|(pos, ms)| (command("L0", pos, precision, ms) + "\n", u64::from(ms)))
+        .collect()
+}
+
 /// Connect per `settings.tcode` and write every frame until a write fails.
 pub async fn session(
     cfg: &Value,
@@ -200,5 +223,21 @@ mod tests {
             callout_path("/dev/cu.wchusbserial2110"),
             "/dev/cu.wchusbserial2110"
         );
+    }
+
+    #[test]
+    fn stroke_test_sweeps_the_axis_range_in_five_seconds() {
+        let tc = json!({"precision": 4, "axes": {"L0": {"min": 3, "max": 97}}});
+        assert_eq!(
+            stroke_test(&tc),
+            [
+                ("L00300I1000\n".to_string(), 1000),
+                ("L09699I2500\n".to_string(), 2500),
+                ("L00300I2500\n".to_string(), 2500),
+            ]
+        );
+        // No range set: the whole axis. Stroke off: nothing moves.
+        assert_eq!(stroke_test(&json!({"precision": 3}))[1].0, "L0999I2500\n");
+        assert!(stroke_test(&json!({"axes": {"L0": {"enabled": false}}})).is_empty());
     }
 }

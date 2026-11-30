@@ -36,6 +36,7 @@
     <label>Offset (ms) <input name="defaultOffset" type="number"></label>
     <table><thead><tr><th>Axis</th><th>On</th><th>Min</th><th>Max</th><th>Invert</th></tr></thead><tbody></tbody></table>
     <button data-a="connect">Connect</button> <button data-a="disconnect">Disconnect</button> <button data-a="">Save</button>
+    <p><button id="tcodeTest" title="Moves the stroke axis to its Min, then slowly to its Max and back, to check the device and its range">Test stroke (5 s)</button> <span id="tcodeTestMsg"></span></p>
   </fieldset>
   <fieldset id="funsr" hidden>
     <legend>FUNSR MINI</legend>
@@ -117,9 +118,11 @@ function render(d, fill = true) {
     const box = $('#' + kind);
     const st = d.status[kind];
     const err = st?.error || st?.lastError;
+    // TCode: which device and how the server reaches it (this computer's USB, the network, a browser tab).
+    const what = st?.label ? `: ${st.label}` : '';
     if (st) $('.st', box).textContent = st.connected
-      ? 'Connected' + (st.devices?.length ? ': ' + st.devices.join(', ') : '') + (st.video ? `, playing ${st.video}` : '')
-      : 'Not connected' + (err ? ` (${err})` : '');
+      ? 'Connected' + what + (st.devices?.length ? ': ' + st.devices.join(', ') : '') + (st.video ? `, playing ${st.video}` : '')
+      : 'Not connected' + what + (err ? ` (${err})` : '');
   }
   const cur = d.sessions?.current;
   $('#sessions .st').textContent = cur
@@ -153,6 +156,20 @@ async function post(body) {
   });
   render(await r.json());
 }
+
+// Test stroke: the server moves L0 to its Min, then Min → Max → Min in 5 s.
+$('#tcodeTest').onclick = async () => {
+  const btn = $('#tcodeTest'), msg = $('#tcodeTestMsg');
+  btn.disabled = true;
+  const r = await fetch('/api/devices/test', { method: 'POST' });
+  if (!r.ok) {
+    msg.textContent = await r.text();
+    btn.disabled = false;
+    return;
+  }
+  msg.textContent = 'Moving: to Min, then slowly to Max and back…';
+  setTimeout(() => { msg.textContent = 'Done.'; btn.disabled = false; }, (await r.json()).ms);
+};
 
 $('#profile').onchange = () => post({ kind: 'tcode', profile: $('#profile').value });
 const funsr = (f) => post({ kind: 'tcode', settings: { funsr: f } });
