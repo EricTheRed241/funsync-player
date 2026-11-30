@@ -161,6 +161,8 @@ pub struct Devices {
     /// `(ip, videoId)` of the active phone.
     phone: Mutex<Option<(String, String)>>,
     ticking: AtomicBool,
+    /// The Devices page's stroke test is running.
+    testing: AtomicBool,
     tcode: Out<String>,
     buttplug: Out<buttplug::Frame>,
     vr: Out<()>,
@@ -199,6 +201,7 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/api/remote/sync", get(sync))
         .route("/api/devices", get(get_devices).post(post_devices))
         .route("/api/devices/routing", get(get_routing).post(post_routing))
+        .route("/api/devices/test", axum::routing::post(test_stroke))
         .route("/api/remote/edge", axum::routing::post(edge))
         .route("/api/remote/tcode-relay", get(relay::endpoint))
         .merge(dashboard::routes())
@@ -251,6 +254,63 @@ fn send_funsr(st: &AppState, tc: &Value) {
     if profiles::active(tc) == "funsr-mini" && !cmds.is_empty() && st.devices.connected("tcode") {
         st.devices.tcode.tx.send_replace(cmds);
     }
+}
+
+/// One TCode frame outside playback (the stroke test), counted like the engine's.
+fn send_tcode(d: &Devices, frame: String) {
+    let mut s = d.tcode.status.lock().unwrap();
+    s.commands += 1;
+    s.bytes += frame.len() as u64;
+    s.last_send = Some(now_ms());
+    drop(s);
+    d.telem.lock().unwrap().command(&frame);
+    d.tcode.tx.send_replace(frame);
+}
+
+/// The Devices page's **Test stroke**: the stroke axis to its min, then min →
+/// max → min in 5 s (`tcode::stroke_test`), to see that the device moves and
+/// how far. Refused (409) while a video drives the devices, with no TCode
+/// device connected, with the stroke axis off or while a test runs; it stops
+/// when playback starts or the device drops.
+async fn test_stroke(State(st): State<Arc<AppState>>) -> Response {
+    let d = &st.devices;
+    let playing = |d: &Devices| {
+        d.play
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|p| p.now().is_some())
+    };
+    let steps = tcode::stroke_test(&settings(&st, "tcode").await);
+    let refuse = if !d.connected("tcode") {
+        Some("No TCode device connected.")
+    } else if playing(d) {
+        Some("A video is playing: pause it first.")
+    } else if steps.is_empty() {
+        Some("The stroke axis (L0) is off.")
+    } else if d.testing.swap(true, Ordering::SeqCst) {
+        Some("A test is already running.")
+    } else {
+        None
+    };
+    if let Some(why) = refuse {
+        return (StatusCode::CONFLICT, why).into_response();
+    }
+    let ms: u64 = steps.iter().map(|s| s.1).sum();
+    d.event("link", "info", "stroke test: min, max, min".into());
+    let st2 = st.clone();
+    tokio::spawn(async move {
+        let d = &st2.devices;
+        for (frame, hold) in steps {
+            if !d.connected("tcode") || playing(d) {
+                break;
+            }
+            send_tcode(d, frame);
+            tokio::time::sleep(Duration::from_millis(hold)).await;
+        }
+        d.testing.store(false, Ordering::SeqCst);
+    });
+    Json(json!({"ok": true, "ms": ms})).into_response()
 }
 
 /// (Re)connect `kind`, retrying every 5 s for a minute, then every minute;
@@ -972,7 +1032,9 @@ async fn devices_json(st: &AppState) -> Value {
             )
             .collect::<Vec<_>>()
     );
-    s["status"] = json!({"tcode": status("tcode"), "buttplug": bp, "vr": vr::json(st)});
+    let mut tc = status("tcode");
+    tc["label"] = json!(dashboard::label(&s["tcode"]));
+    s["status"] = json!({"tcode": tc, "buttplug": bp, "vr": vr::json(st)});
     s["profile"] = json!(profiles::active(&s["tcode"]));
     s["sessions"] = sessions_json(st).await;
     s

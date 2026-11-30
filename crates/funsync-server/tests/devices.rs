@@ -227,6 +227,37 @@ async fn phone_playback_drives_a_tcode_websocket_device() {
     assert_eq!(d["tcode"]["wsUrl"], format!("ws://127.0.0.1:{dev_port}"));
 }
 
+/// The Devices page's Test stroke: with nothing playing, the device gets the
+/// stroke axis' min, then its max and its min again, each with its move time.
+#[tokio::test]
+async fn test_stroke_sweeps_the_axis_range_on_the_device() {
+    let dev = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let dev_port = dev.local_addr().unwrap().port();
+    let (_srv, port, _data) = serve(serde_json::json!({"settings": {
+        "tcode": {"transport": "websocket", "wsUrl": format!("ws://127.0.0.1:{dev_port}"),
+                  "axes": {"L0": {"min": 3, "max": 97}}},
+    }}));
+    let (sock, _) = tokio::time::timeout(Duration::from_secs(30), dev.accept())
+        .await
+        .expect("server never connected to the device")
+        .unwrap();
+    let mut device = tokio_tungstenite::accept_async(sock).await.unwrap();
+    status_until(port, |s| s["devices"]["tcode"]["connected"] == true).await;
+
+    let started = post(port, "/api/devices/test", "").await;
+    assert_eq!(started, serde_json::json!({"ok": true, "ms": 6000}));
+    let t0 = tokio::time::Instant::now();
+    assert_eq!(frame_starting(&mut device, "L0").await, "L00300I1000\n");
+    assert_eq!(frame_starting(&mut device, "L0").await, "L09699I2500\n");
+    assert_eq!(frame_starting(&mut device, "L0").await, "L00300I2500\n");
+    // The last move starts once the first two had their time.
+    assert!(
+        t0.elapsed() >= Duration::from_millis(3000),
+        "{:?}",
+        t0.elapsed()
+    );
+}
+
 /// Import `cfg` and serve it with TCode auto-connect on again (an import
 /// never carries it over; the Devices page's Connect sets it).
 fn serve(cfg: serde_json::Value) -> (Kill, u16, tempfile::TempDir) {

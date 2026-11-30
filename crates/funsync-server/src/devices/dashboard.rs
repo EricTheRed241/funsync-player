@@ -99,13 +99,25 @@ pub fn address(tc: &Value) -> String {
     }
 }
 
-/// The device pill's name, e.g. `FUNSR MINI · TCode (/dev/cu.usbserial-1)`.
+/// How the server reaches the TCode device: on this computer's USB, over the
+/// network, or through a browser tab on another computer.
+pub fn link_kind(tc: &Value) -> &'static str {
+    match tc["transport"].as_str().unwrap_or("") {
+        "websocket" => "network, WebSocket",
+        "udp" => "network, UDP",
+        "remote-serial" => "USB on another computer",
+        _ => "USB on this computer",
+    }
+}
+
+/// The device pill's name, e.g.
+/// `FUNSR MINI · TCode (USB on this computer: /dev/cu.usbserial-1)`.
 pub fn label(tc: &Value) -> String {
     let name = profiles::PROFILES
         .iter()
         .find(|p| p.0 == profiles::active(tc))
         .map_or("", |p| p.1);
-    let t = format!("TCode ({})", address(tc));
+    let t = format!("TCode ({}: {})", link_kind(tc), address(tc));
     if name.is_empty() {
         t
     } else {
@@ -352,8 +364,16 @@ mod tests {
     #[test]
     fn labels_name_the_profile() {
         let tc = json!({"transport": "websocket", "wsUrl": "ws://mirabot.local:8888"});
-        assert_eq!(label(&tc), "MiraBot · TCode (ws://mirabot.local:8888)");
+        assert_eq!(
+            label(&tc),
+            "MiraBot · TCode (network, WebSocket: ws://mirabot.local:8888)"
+        );
         let tc = json!({"transport": "udp", "udpHost": "h", "udpPort": 9});
-        assert_eq!(label(&tc), "TCode (h:9)");
+        assert_eq!(label(&tc), "TCode (network, UDP: h:9)");
+        let tc = json!({"transport": "serial", "port": "/dev/cu.x", "profiles": {"active": "funsr-mini"}});
+        assert_eq!(
+            label(&tc),
+            "FUNSR MINI · TCode (USB on this computer: /dev/cu.x)"
+        );
     }
 }
