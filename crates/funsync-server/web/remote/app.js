@@ -4422,8 +4422,7 @@ function renderDevicePill(pill, devices) {
   const list = document.createElement('ul');
   list.className = 'player__sync-pill-list';
   list.hidden = true;
-  // One offset slider PER KIND (offsets are per-transport on the desktop,
-  // so multiple Buttplug devices share one row's slider — F4).
+  // One offset slider PER KIND (offsets are per-transport on the desktop — F4).
   const kindsWithSlider = new Set();
   for (const d of devices) {
     const li = document.createElement('li');

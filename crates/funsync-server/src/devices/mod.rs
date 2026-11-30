@@ -3,11 +3,10 @@
 //! `web/remote/remote-sync.js`) or from the PCVR companion bridge
 //! (HereSphere's timestamp server); the newest source owns the session. A
 //! 60 Hz engine plays the video's scripts and sends TCode (WebSocket, UDP,
-//! USB serial) and Buttplug (Intiface) commands. Settings: `settings.tcode`
-//! (with its device profiles), `settings.buttplug`, `settings.vr`,
+//! USB serial). Settings: `settings.tcode` (with its device profiles),
+//! `settings.vr`,
 //! `settings.player.{smoothing,speedLimit,orgasmConfig,orgasmSwitchMode}`.
 
-mod buttplug;
 mod dashboard;
 mod interp;
 mod profiles;
@@ -40,8 +39,8 @@ use interp::Action;
 
 pub use dashboard::status;
 
-/// Device links: outputs, and the VR bridge (an input).
-const KINDS: [&str; 3] = ["tcode", "buttplug", "vr"];
+/// Device links: the TCode output, and the VR bridge (an input).
+const KINDS: [&str; 2] = ["tcode", "vr"];
 /// One engine tick, in ms (60 Hz).
 const TICK: f64 = 1000.0 / 60.0;
 /// What the old backend tells a phone another source replaced.
@@ -59,10 +58,8 @@ struct Play {
     /// `web-remote` or `vr`.
     source: &'static str,
     video_id: String,
-    path: String,
     name: String,
     axes: Axes,
-    routes: Arc<Vec<routing::Route>>,
     at: f64,
     paused: bool,
     rate: f64,
@@ -73,9 +70,6 @@ struct Play {
     halted: bool,
     /// The Edge hold: devices idle while it lasts.
     edge: bool,
-    /// A multi association's vib script played on the Buttplug vibrators
-    /// (`buttplugVib`); empty when none.
-    vib: Arc<Vec<Action>>,
 }
 
 impl Play {
@@ -164,12 +158,8 @@ pub struct Devices {
     /// The Devices page's stroke test is running.
     testing: AtomicBool,
     tcode: Out<String>,
-    buttplug: Out<buttplug::Frame>,
     vr: Out<()>,
     vr_link: Mutex<vr::Link>,
-    buttplug_names: Mutex<Vec<(u64, String)>>,
-    /// Each Buttplug device's outputs (`Vibrate`, `Linear`, `Rotate`, …).
-    buttplug_features: Mutex<HashMap<u64, Vec<String>>>,
     telem: Mutex<dashboard::Telem>,
     relay: Mutex<relay::Relay>,
 }
@@ -178,7 +168,6 @@ impl Devices {
     fn out_status(&self, kind: &str) -> (&Mutex<Status>, &Mutex<Option<JoinHandle<()>>>) {
         match kind {
             "tcode" => (&self.tcode.status, &self.tcode.task),
-            "buttplug" => (&self.buttplug.status, &self.buttplug.task),
             _ => (&self.vr.status, &self.vr.task),
         }
     }
@@ -221,15 +210,13 @@ async fn settings(st: &AppState, kind: &str) -> Value {
     st.library.read().await.config["settings"][kind].clone()
 }
 
-/// `{tcode, buttplug, vr, player: {…}}`, without cloning the rest of
-/// `settings`.
+/// `{tcode, vr, player: {…}}`, without cloning the rest of `settings`.
 async fn device_settings(st: &AppState) -> Value {
     let lib = st.library.read().await;
     let s = &lib.config["settings"];
     let p = &s["player"];
     json!({
         "tcode": s["tcode"],
-        "buttplug": s["buttplug"],
         "vr": s["vr"],
         "player": {"smoothing": p["smoothing"], "speedLimit": p["speedLimit"],
                    "orgasmConfig": p["orgasmConfig"], "orgasmSwitchMode": p["orgasmSwitchMode"]},
@@ -243,9 +230,6 @@ fn disconnect(st: &AppState, kind: &str) {
             .event("link", "info", format!("{kind} disconnected"));
     }
     *st.devices.status(kind).lock().unwrap() = Status::default();
-    if kind == "buttplug" {
-        st.devices.buttplug_names.lock().unwrap().clear();
-    }
 }
 
 /// Send the FUNSR MINI's `D` settings now, when it is the active profile.
@@ -332,17 +316,17 @@ fn connect(st: &Arc<AppState>, kind: &'static str) {
                     since: Some(now_ms()),
                     ..Status::default()
                 };
-                let to = match kind {
-                    "tcode" => dashboard::address(&cfg),
-                    "vr" => format!("{}:{}", cfg["lastHost"], cfg["lastPort"]),
-                    _ => "Intiface".into(),
+                let to = if kind == "tcode" {
+                    dashboard::address(&cfg)
+                } else {
+                    format!("{}:{}", cfg["lastHost"], cfg["lastPort"])
                 };
                 d.event("link", "ok", format!("{kind} connected to {to}"));
                 if kind == "tcode" {
                     let (st3, cfg) = (st2.clone(), cfg.clone());
                     tokio::spawn(async move {
                         let known = json!({"id": "tcode", "label": dashboard::label(&cfg), "type": "tcode"});
-                        register_known(&st3, vec![known]).await;
+                        register_known(&st3, known).await;
                         tokio::time::sleep(FUNSR_RESEND).await;
                         send_funsr(&st3, &cfg);
                     });
@@ -353,34 +337,7 @@ fn connect(st: &Arc<AppState>, kind: &'static str) {
                     relay::session(&st2, &mut d.tcode.tx.subscribe(), on).await
                 }
                 "tcode" => tcode::session(&cfg, &mut d.tcode.tx.subscribe(), on).await,
-                "vr" => vr::session(&st2, &cfg, on).await,
-                _ => {
-                    let port = cfg["port"].as_u64().unwrap_or(12345);
-                    let seen = |devs: &[buttplug::Device]| {
-                        *d.buttplug_names.lock().unwrap() =
-                            devs.iter().map(|x| (x.index, x.name.clone())).collect();
-                        *d.buttplug_features.lock().unwrap() = devs
-                            .iter()
-                            .map(|x| {
-                                (
-                                    x.index,
-                                    x.features().iter().map(|f| f.to_string()).collect(),
-                                )
-                            })
-                            .collect();
-                        let known = devs
-                            .iter()
-                            .map(|x| {
-                                json!({"id": format!("buttplug:{}#{}", x.name, x.index),
-                                "label": x.name, "type": "buttplug",
-                                "buttplugIndex": x.index, "name": x.name})
-                            })
-                            .collect();
-                        let st = st2.clone();
-                        tokio::spawn(async move { register_known(&st, known).await });
-                    };
-                    buttplug::session(port, &mut d.buttplug.tx.subscribe(), seen, on).await
-                }
+                _ => vr::session(&st2, &cfg, on).await,
             };
             let err = r.err().unwrap_or_default();
             let unplugged = kind == "tcode"
@@ -411,45 +368,15 @@ fn connect(st: &Arc<AppState>, kind: &'static str) {
                 s.error = Some((err, now));
                 s.retry_ms
             };
-            if kind == "buttplug" {
-                d.buttplug_names.lock().unwrap().clear();
-            }
             tokio::time::sleep(Duration::from_millis(wait)).await;
         }
     });
     *st.devices.out_status(kind).1.lock().unwrap() = Some(h);
 }
 
-/// The routed Buttplug devices' `(index, motion)` at `t`, and the `(route
-/// slot, index)` pairs of routes found by name under a new index.
-type Routed = (Vec<(u64, buttplug::Motion)>, Vec<(usize, u64)>);
-
-fn route_frame(p: &Play, devices: &[(u64, String)], mode: &str, t: f64) -> Routed {
-    let (mut out, mut healed, mut taken) = (Vec::new(), Vec::new(), Vec::new());
-    for r in p.routes.iter() {
-        let Some(idx) = routing::find(r, devices, &taken) else {
-            continue;
-        };
-        taken.push(idx);
-        if r.index != Some(idx) {
-            healed.push((r.slot, idx));
-        }
-        out.push((idx, motion(mode, &r.actions, t)));
-    }
-    (out, healed)
-}
-
-fn motion(mode: &str, a: &[Action], t: f64) -> buttplug::Motion {
-    buttplug::Motion {
-        pos: interp::position(mode, a, t).unwrap_or(0.0).round(),
-        vel: interp::velocity(a, t).round(),
-    }
-}
-
-/// Keep the devices in `settings.knownDevices` as the renderer does
-/// (`_registerKnownDevice`): `tcode`, and each Buttplug device as
-/// `buttplug:<name>#<index>`, labelled `Name (device #N)` when names repeat.
-async fn register_known(st: &AppState, entries: Vec<Value>) {
+/// Keep the TCode device in `settings.knownDevices` as the renderer does
+/// (`_registerKnownDevice`).
+async fn register_known(st: &AppState, entry: Value) {
     let changed = {
         let mut lib = st.library.write().await;
         let settings = lib.config["settings"].as_object_mut();
@@ -460,29 +387,13 @@ async fn register_known(st: &AppState, entries: Vec<Value>) {
         }
         let known = known.as_array_mut().unwrap();
         let before = known.clone();
-        for entry in &entries {
-            match known.iter_mut().find(|k| k["id"] == entry["id"]) {
-                Some(k) => {
-                    for (key, v) in entry.as_object().unwrap() {
-                        k[key] = v.clone();
-                    }
+        match known.iter_mut().find(|k| k["id"] == entry["id"]) {
+            Some(k) => {
+                for (key, v) in entry.as_object().unwrap() {
+                    k[key] = v.clone();
                 }
-                None => known.push(entry.clone()),
             }
-        }
-        for d in entries.iter().filter(|e| e["type"] == "buttplug") {
-            let name = d["name"].as_str().unwrap_or("");
-            let same: Vec<usize> = (0..known.len())
-                .filter(|i| known[*i]["type"] == "buttplug" && known[*i]["name"] == name)
-                .collect();
-            for i in &same {
-                let label = if same.len() > 1 {
-                    format!("{name} (device #{})", known[*i]["buttplugIndex"])
-                } else {
-                    name.to_string()
-                };
-                known[*i]["label"] = json!(label);
-            }
+            None => known.push(entry),
         }
         *known != before
     };
@@ -491,16 +402,14 @@ async fn register_known(st: &AppState, entries: Vec<Value>) {
     }
 }
 
-/// Store `(route slot, key, value)` changes (new Buttplug index, script
-/// found again) in the video's association.
-async fn heal_routes(st: &AppState, path: &str, changes: Vec<(usize, &str, Value)>) {
+/// Store the new path of route `slot`'s script, found again in the video's
+/// folder, in the video's association.
+async fn heal_route(st: &AppState, path: &str, slot: usize, script: String) {
     {
         let mut lib = st.library.write().await;
         let routes = &mut lib.lib_mut("associations")[path]["custom"]["routes"];
-        for (slot, key, v) in changes {
-            if routes[slot].is_object() {
-                routes[slot][key] = v;
-            }
+        if routes[slot].is_object() {
+            routes[slot]["scriptPath"] = json!(script);
         }
     }
     let _ = st.save().await;
@@ -518,8 +427,6 @@ fn ensure_ticker(st: &Arc<AppState>) {
         let mut iv = tokio::time::interval(Duration::from_secs_f64(TICK / 1000.0));
         iv.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut last = HashMap::new();
-        // When playback started, for the Buttplug ramp-up.
-        let mut started: Option<Instant> = None;
         for n in 0u64.. {
             iv.tick().await;
             let play = d.play.lock().unwrap().clone();
@@ -528,20 +435,10 @@ fn ensure_ticker(st: &Arc<AppState>) {
                 let sample = dashboard::sample(&st, play.as_ref(), &s);
                 d.telem.lock().unwrap().sample(sample);
             }
-            let Some((p, (axes, t))) = play.as_ref().and_then(|p| Some((p, p.now()?))) else {
-                started = None;
-                // Strokers hold; everything else idles.
-                d.buttplug.tx.send_if_modified(buttplug::Frame::still);
+            let Some((axes, t)) = play.as_ref().and_then(Play::now) else {
                 continue;
             };
-            let ramp = (started
-                .get_or_insert_with(Instant::now)
-                .elapsed()
-                .as_secs_f64()
-                / 2.0)
-                .min(1.0);
             let (tc, player) = (&s["tcode"], &s["player"]);
-            let mode = player["smoothing"].as_str().unwrap_or("linear");
             if d.connected("tcode") {
                 let off = tc["defaultOffset"].as_f64().unwrap_or(0.0);
                 let f = tcode::frame(axes, t + off, tc, player, TICK, &mut last);
@@ -559,55 +456,6 @@ fn ensure_ticker(st: &Arc<AppState>) {
                     drop(s);
                     d.telem.lock().unwrap().command(&f);
                 }
-            }
-            if d.connected("buttplug") {
-                let main = &axes[0].1;
-                let t = t + s["buttplug"]["defaultOffset"].as_f64().unwrap_or(0.0);
-                let routed = (p.orgasm.is_none() && !p.routes.is_empty()).then(|| {
-                    let devices = d.buttplug_names.lock().unwrap().clone();
-                    let (out, healed) = route_frame(p, &devices, mode, t);
-                    if !healed.is_empty() {
-                        if let Some(cur) = d
-                            .play
-                            .lock()
-                            .unwrap()
-                            .as_mut()
-                            .filter(|c| c.session == p.session)
-                        {
-                            let r = Arc::make_mut(&mut cur.routes);
-                            for (slot, idx) in &healed {
-                                if let Some(r) = r.iter_mut().find(|r| r.slot == *slot) {
-                                    r.index = Some(*idx);
-                                }
-                            }
-                        }
-                        let (st, path) = (st.clone(), p.path.clone());
-                        let changes = healed
-                            .into_iter()
-                            .map(|(slot, idx)| (slot, "buttplugIndex", json!(idx)))
-                            .collect();
-                        tokio::spawn(async move { heal_routes(&st, &path, changes).await });
-                    }
-                    out
-                });
-                let vib = (p.orgasm.is_none() && !p.vib.is_empty())
-                    .then(|| interp::position("step", &p.vib, t))
-                    .flatten();
-                let f = buttplug::Frame {
-                    main: motion(mode, main, t),
-                    routed,
-                    vib,
-                    stopped: false,
-                    ramp,
-                    ms: TICK.round() as u32,
-                    settings: Arc::new(s["buttplug"]["deviceSettings"].clone()),
-                };
-                d.buttplug.tx.send_if_modified(|v| {
-                    *v != f && {
-                        *v = f;
-                        true
-                    }
-                });
             }
         }
     });
@@ -695,18 +543,19 @@ async fn load_play(
         Some(v) => st.library.read().await.lib()["associations"][&v.path].clone(),
         None => Value::Null,
     };
-    let bp_vib = entry["active"] == "multi" && entry["multi"]["buttplugVib"] == true;
     let loaded = match video {
         Some(v) => {
             let (v, variant) = (v.clone(), variant.map(String::from));
             tokio::task::spawn_blocking(move || {
                 let mut axes = script::load(&v, variant.as_deref())?;
-                let dir = std::path::Path::new(&v.path).parent()?.to_path_buf();
-                let (routes, moved) = routing::load(&entry, &axes[0].1, &dir);
-                if let Some(r) = routes.iter().find(|r| r.device_id == "tcode") {
-                    axes[0].1 = r.actions.clone();
-                }
-                Some((axes, routes, moved))
+                let dir = std::path::Path::new(&v.path).parent()?;
+                let route = routing::load(&entry, dir);
+                let routed = route.is_some();
+                let moved = route.and_then(|r| {
+                    axes[0].1 = r.actions;
+                    r.moved
+                });
+                Some((axes, routed, moved))
             })
             .await
             .ok()
@@ -715,15 +564,11 @@ async fn load_play(
         None => None,
     };
     let loaded = match (video, loaded) {
-        (Some(v), Some((a, r, moved))) => {
-            if !moved.is_empty() {
-                let changes = moved
-                    .into_iter()
-                    .map(|(s, p)| (s, "scriptPath", json!(p)))
-                    .collect();
-                heal_routes(st, &v.path, changes).await;
+        (Some(v), Some((a, routed, moved))) => {
+            if let Some((slot, script)) = moved {
+                heal_route(st, &v.path, slot, script).await;
             }
-            Some((a, r))
+            Some((a, routed))
         }
         _ => None,
     };
@@ -741,14 +586,10 @@ async fn load_play(
                 .push(json!({"name": v.name, "startedAt": now_ms(), "endedAt": null}));
         }
     }
-    if let (Some(v), Some((a, r))) = (video, &loaded) {
+    if let (Some(v), Some((a, routed))) = (video, &loaded) {
         let ids: Vec<&str> = a.iter().map(|x| x.0.as_str()).collect();
         let what = variant.map_or(String::new(), |l| format!(" ({l})"));
-        let routed = if r.is_empty() {
-            String::new()
-        } else {
-            format!(", {} routes", r.len())
-        };
+        let routed = if *routed { ", custom routing" } else { "" };
         d.event(
             "script",
             "info",
@@ -758,15 +599,13 @@ async fn load_play(
     let ready = loaded.is_some();
     let mut play = d.play.lock().unwrap();
     let prev = play.take().filter(|p| p.session == n);
-    *play = loaded.map(|(a, r)| {
+    *play = loaded.map(|(a, _)| {
         let mut p = prev.unwrap_or(Play {
             session: n,
             source,
             video_id: video.map_or(String::new(), |v| v.id.clone()),
-            path: video.map_or(String::new(), |v| v.path.clone()),
             name: video.map_or(String::new(), |v| v.name.clone()),
             axes: Arc::default(),
-            routes: Arc::default(),
             at: 0.0,
             paused: true,
             rate: 1.0,
@@ -774,32 +613,22 @@ async fn load_play(
             orgasm: None,
             halted: false,
             edge: false,
-            vib: Arc::default(),
         });
         if let Some(v) = video {
-            (p.video_id, p.path, p.name) = (v.id.clone(), v.path.clone(), v.name.clone());
+            (p.video_id, p.name) = (v.id.clone(), v.name.clone());
         }
-        let vib = a.iter().find(|x| bp_vib && x.0 == "V0");
-        p.vib = Arc::new(vib.map(|x| x.1.clone()).unwrap_or_default());
         p.axes = Arc::new(a);
-        p.routes = Arc::new(r);
         p
     });
     ready
 }
 
 async fn device_status(st: &AppState) -> Value {
-    let s = device_settings(st).await;
-    let off = |k: &str| s[k]["defaultOffset"].as_i64().unwrap_or(0);
+    let tc = settings(st, "tcode").await;
     let mut devices = Vec::new();
     if st.devices.connected("tcode") {
-        let label = dashboard::label(&s["tcode"]);
-        devices.push(json!({"kind": "tcode", "label": label, "offsetMs": off("tcode")}));
-    }
-    if st.devices.connected("buttplug") {
-        for (_, n) in st.devices.buttplug_names.lock().unwrap().iter() {
-            devices.push(json!({"kind": "buttplug", "label": n, "offsetMs": off("buttplug")}));
-        }
+        devices.push(json!({"kind": "tcode", "label": dashboard::label(&tc),
+                            "offsetMs": tc["defaultOffset"].as_i64().unwrap_or(0)}));
     }
     json!({"type": "device-status", "devices": devices})
 }
@@ -930,13 +759,12 @@ async fn sync_session(st: Arc<AppState>, id: String, ip: String, mut sock: WebSo
         match m["type"].as_str() {
             Some("bye") => break,
             Some("set-offset") => {
-                let kind = m["device"].as_str().unwrap_or("");
-                if ["tcode", "buttplug"].contains(&kind) {
+                if m["device"] == "tcode" {
                     let ms = m["ms"].as_f64().unwrap_or(0.0).clamp(-2000.0, 2000.0);
                     st.library
                         .write()
                         .await
-                        .section_mut(kind)
+                        .section_mut("tcode")
                         .insert("defaultOffset".into(), json!(ms as i64));
                     let _ = st.save().await;
                 }
@@ -1009,32 +837,9 @@ async fn devices_json(st: &AppState) -> Value {
         let s = st.devices.status(k).lock().unwrap();
         json!({"connected": s.connected, "error": s.error.as_ref().map(|e| &e.0)})
     };
-    let mut bp = status("buttplug");
-    bp["devices"] = json!(
-        st.devices
-            .buttplug_names
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|d| &d.1)
-            .collect::<Vec<_>>()
-    );
-    // For the per-device settings: `<index>:<name>` is their key.
-    let features = st.devices.buttplug_features.lock().unwrap().clone();
-    bp["deviceList"] = json!(
-        st.devices
-            .buttplug_names
-            .lock()
-            .unwrap()
-            .iter()
-            .map(
-                |(i, n)| json!({"key": format!("{i}:{n}"), "name": n, "features": features.get(i)})
-            )
-            .collect::<Vec<_>>()
-    );
     let mut tc = status("tcode");
     tc["label"] = json!(dashboard::label(&s["tcode"]));
-    s["status"] = json!({"tcode": tc, "buttplug": bp, "vr": vr::json(st)});
+    s["status"] = json!({"tcode": tc, "vr": vr::json(st)});
     s["profile"] = json!(profiles::active(&s["tcode"]));
     s["sessions"] = sessions_json(st).await;
     s
@@ -1044,20 +849,16 @@ async fn get_devices(State(st): State<Arc<AppState>>) -> Json<Value> {
     Json(devices_json(&st).await)
 }
 
-/// `{kind: tcode|buttplug|vr|player, settings?: {…merged…}, action?:
-/// connect|disconnect, profile?: mirabot|funsr-mini|custom}`. Picking another
+/// `{kind: tcode|vr|player, settings?: {…merged…}, action?:
+/// connect|disconnect, profile?: funsr-mini|custom}`. Picking another
 /// TCode profile disconnects, swaps the settings and connects the new one
 /// (unless it was disconnected last time).
 async fn post_devices(State(st): State<Arc<AppState>>, Json(b): Json<Value>) -> Response {
-    let Some(kind) = ["tcode", "buttplug", "vr", "player"]
+    let Some(kind) = ["tcode", "vr", "player"]
         .into_iter()
         .find(|k| b["kind"] == *k)
     else {
-        return (
-            StatusCode::BAD_REQUEST,
-            "kind: tcode, buttplug, vr or player",
-        )
-            .into_response();
+        return (StatusCode::BAD_REQUEST, "kind: tcode, vr or player").into_response();
     };
     let mut action = b["action"].as_str();
     let (switched, tc) = {
@@ -1126,7 +927,7 @@ struct RoutingQuery {
 }
 
 /// The custom-routing editor's data: the video, the scripts in its folder,
-/// the devices to route to and the stored routes.
+/// the TCode device to route and the stored routes.
 async fn get_routing(State(st): State<Arc<AppState>>, Query(q): Query<RoutingQuery>) -> Response {
     let Some(v) = st.video(&q.video_id).await else {
         return (StatusCode::NOT_FOUND, "no such video").into_response();
@@ -1146,25 +947,9 @@ async fn get_routing(State(st): State<Arc<AppState>>, Query(q): Query<RoutingQue
         .collect();
     scripts.sort();
     let tc = settings(&st, "tcode").await;
-    let mut devices = vec![json!({"deviceId": "tcode", "label": dashboard::label(&tc),
-                                  "connected": st.devices.connected("tcode")})];
-    for (i, n) in st.devices.buttplug_names.lock().unwrap().iter() {
-        devices.push(
-            json!({"deviceId": format!("buttplug:{n}"), "buttplugIndex": i,
-                            "label": n, "connected": true}),
-        );
-    }
+    let devices = [json!({"deviceId": "tcode", "label": dashboard::label(&tc),
+                          "connected": st.devices.connected("tcode")})];
     let entry = st.library.read().await.lib()["associations"][&v.path].clone();
-    // Routed devices that aren't connected now keep their rows (and routes).
-    for r in entry["custom"]["routes"].as_array().into_iter().flatten() {
-        let id = r["deviceId"].as_str().unwrap_or("");
-        if let Some(name) = id.strip_prefix("buttplug:")
-            && !devices.iter().any(|d| d["deviceId"] == id)
-        {
-            devices.push(json!({"deviceId": id, "buttplugIndex": r["buttplugIndex"],
-                                "label": name, "connected": false}));
-        }
-    }
     Json(json!({
         "video": {"id": v.id, "name": v.name, "funscript": v.funscript_path},
         "scripts": scripts, "devices": devices,
@@ -1177,15 +962,15 @@ async fn get_routing(State(st): State<Arc<AppState>>, Query(q): Query<RoutingQue
 struct RoutingBody {
     #[serde(rename = "videoId")]
     video_id: String,
-    /// `[{deviceId, buttplugIndex?, scriptPath}]`; empty clears the routing.
+    /// `[{deviceId, scriptPath}]`; empty clears the routing.
     routes: Vec<Value>,
 }
 
-/// Save a video's custom routing as the renderer's association entry
-/// (`buildAssociationEntry('custom', single, multi, {routes})`: the
-/// `single` / `multi` slots stay, `mode` / `routes` mirror the active
-/// custom slot); no routes makes the entry inactive. The playing video
-/// picks it up at once.
+/// Save a video's custom routing (routes of the `tcode` device) as the
+/// renderer's association entry (`buildAssociationEntry('custom', single,
+/// multi, {routes})`: the `single` / `multi` slots stay, `mode` / `routes`
+/// mirror the active custom slot); no routes makes the entry inactive. The
+/// playing video picks it up at once.
 async fn post_routing(State(st): State<Arc<AppState>>, Json(b): Json<RoutingBody>) -> Response {
     let Some(v) = st.video(&b.video_id).await else {
         return (StatusCode::NOT_FOUND, "no such video").into_response();
@@ -1193,7 +978,7 @@ async fn post_routing(State(st): State<Arc<AppState>>, Json(b): Json<RoutingBody
     let routes: Vec<Value> = b
         .routes
         .into_iter()
-        .filter(|r| r["deviceId"].is_string() && r["scriptPath"].is_string())
+        .filter(|r| r["deviceId"] == "tcode" && r["scriptPath"].is_string())
         .map(|mut r| {
             if r["scriptPath"].as_str() == v.funscript_path.as_deref() {
                 r["role"] = json!("main");
@@ -1217,7 +1002,7 @@ async fn post_routing(State(st): State<Arc<AppState>>, Json(b): Json<RoutingBody
             o.insert("custom".into(), Value::Null);
         } else {
             // Only the active slot is mirrored at the top level.
-            for k in ["main", "axes", "buttplugVib"] {
+            for k in ["main", "axes"] {
                 o.remove(k);
             }
             o.insert("active".into(), json!("custom"));

@@ -6,7 +6,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   AXIS_DEFINITIONS, parseAxisSuffix, getBaseName, detectCompanionFiles,
-  buildCompanionPath, getAxisBadges, tcodeToFeature,
+  buildCompanionPath, getAxisBadges,
   getAxisBySuffix, axisSuffixVariants, variantAxes,
   isGeneratedCompanion, listCompanionFiles,
 } from '../../shared/multi-axis.js';
@@ -286,34 +286,6 @@ describe('multi-axis', () => {
     it('returns empty for no companions', () => {
       expect(getAxisBadges([])).toEqual([]);
       expect(getAxisBadges(null)).toEqual([]);
-    });
-  });
-
-  describe('tcodeToFeature', () => {
-    it('maps L axes to linear', () => {
-      expect(tcodeToFeature('L0')).toBe('linear');
-      expect(tcodeToFeature('L1')).toBe('linear');
-      expect(tcodeToFeature('L2')).toBe('linear');
-    });
-
-    it('maps R axes to rotate', () => {
-      expect(tcodeToFeature('R0')).toBe('rotate');
-      expect(tcodeToFeature('R1')).toBe('rotate');
-    });
-
-    it('maps V axes to vibrate', () => {
-      expect(tcodeToFeature('V0')).toBe('vibrate');
-      expect(tcodeToFeature('V1')).toBe('vibrate');
-    });
-
-    it('maps A axes to linear', () => {
-      expect(tcodeToFeature('A0')).toBe('linear');
-    });
-
-    it('defaults to linear for null/unknown', () => {
-      expect(tcodeToFeature(null)).toBe('linear');
-      expect(tcodeToFeature('')).toBe('linear');
-      expect(tcodeToFeature('X0')).toBe('linear');
     });
   });
 

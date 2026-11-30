@@ -83,14 +83,6 @@ fn makima_slope(a: &[Action], k: usize) -> f64 {
     }
 }
 
-/// Signed speed of the script segment at `t`, in position units per second.
-pub fn velocity(a: &[Action], t: f64) -> f64 {
-    match interval(a, t) {
-        Some(i) if i + 1 < a.len() => slope(a, i) * 1000.0,
-        _ => 0.0,
-    }
-}
-
 /// Pull `target` toward `last` so the move is at most `max_speed`
 /// (position units per second, 0 = off) over `dt_ms`.
 pub fn speed_limit(target: f64, last: f64, dt_ms: f64, max_speed: f64) -> f64 {
@@ -158,7 +150,6 @@ mod tests {
         assert_eq!(speed_limit(30.0, 0.0, 100.0, 400.0), 30.0);
         assert_eq!(speed_limit(100.0, 0.0, 100.0, 0.0), 100.0);
         let a = acts(&[(0.0, 100.0), (500.0, 0.0)]);
-        assert_eq!(velocity(&a, 10.0), -200.0);
         assert_eq!(position("step", &a, 400.0), Some(100.0));
     }
 }

@@ -12,14 +12,7 @@ use crate::data::{Library, load_library, now_ms, save_library, write_atomic};
 
 /// The `settings` sections copied. Left out: `eroscripts` (the forum
 /// session), `security`, `handy` (connection keys) and window state.
-const SETTINGS: [&str; 6] = [
-    "library",
-    "player",
-    "tcode",
-    "buttplug",
-    "vr",
-    "knownDevices",
-];
+const SETTINGS: [&str; 5] = ["library", "player", "tcode", "vr", "knownDevices"];
 const TOP: [&str; 3] = ["playlists", "categories", "videoCategories"];
 
 #[derive(Debug)]

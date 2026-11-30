@@ -1,5 +1,5 @@
-//! TCode device profiles (ported from the old Electron app): MiraBot, FUNSR
-//! MINI and Custom, one at a time. `settings.tcode.*` holds the active one,
+//! TCode device profiles (ported from the old Electron app): FUNSR MINI and
+//! Custom, one at a time. `settings.tcode.*` holds the active one,
 //! `settings.tcode.profiles.saved` the others; FUNSR MINI `D` commands.
 
 use serde_json::{Map, Value, json};
@@ -22,11 +22,7 @@ const FIELDS: [&str; 14] = [
 ];
 
 /// `(id, display name)`; Custom has no name of its own.
-pub const PROFILES: [(&str, &str); 3] = [
-    ("custom", ""),
-    ("mirabot", "MiraBot"),
-    ("funsr-mini", "FUNSR MINI"),
-];
+pub const PROFILES: [(&str, &str); 2] = [("custom", ""), ("funsr-mini", "FUNSR MINI")];
 
 fn axes_only(on: &[&str]) -> Value {
     let all = [
@@ -45,8 +41,6 @@ fn defaults(id: &str) -> Value {
         "defaultOffset": null, "defaultOffsetSource": null, "autoConnect": null, "funsr": null,
     });
     let own = match id {
-        "mirabot" => json!({"transport": "websocket", "wsUrl": "ws://mirabot.local:8888",
-            "precision": 4, "axes": axes_only(&["L0", "R0", "R1", "R2"])}),
         "funsr-mini" => {
             let mut axes = axes_only(&["L0", "R0"]);
             axes["L0"] = json!({"enabled": true, "min": 5, "max": 95});
@@ -60,18 +54,10 @@ fn defaults(id: &str) -> Value {
     d
 }
 
-/// The active profile: `profiles.active`, else MiraBot for a MiraBot URL.
+/// The active profile: `profiles.active` when it names one, else Custom.
 pub fn active(tc: &Value) -> &'static str {
     let a = tc["profiles"]["active"].as_str().unwrap_or("");
-    if let Some(p) = PROFILES.iter().find(|p| p.0 == a) {
-        return p.0;
-    }
-    let ws = tc["wsUrl"].as_str().unwrap_or("").to_lowercase();
-    if tc["transport"] == "websocket" && ws.contains("mirabot") {
-        "mirabot"
-    } else {
-        "custom"
-    }
+    PROFILES.iter().find(|p| p.0 == a).map_or("custom", |p| p.0)
 }
 
 /// Save the active profile's fields under it and load `target`'s (its saved
@@ -124,21 +110,25 @@ mod tests {
 
     #[test]
     fn switching_saves_the_current_and_loads_defaults_then_saved() {
-        let mut tc = json!({"transport": "websocket", "wsUrl": "ws://mirabot.local:8888",
-            "precision": 4, "defaultOffset": 40})
+        let mut tc = json!({"transport": "websocket", "wsUrl": "ws://device.local:8888",
+            "precision": 4, "defaultOffset": 40, "profiles": {"active": "gone"}})
         .as_object()
         .unwrap()
         .clone();
-        assert_eq!(active(&Value::Object(tc.clone())), "mirabot");
+        assert_eq!(active(&Value::Object(tc.clone())), "custom");
         assert!(switch(&mut tc, "funsr-mini"));
         assert_eq!(tc["transport"], "serial");
-        assert_eq!(tc["axes"]["L0"]["max"], 95);
+        assert_eq!(
+            tc["axes"]["L0"],
+            json!({"enabled": true, "min": 5, "max": 95})
+        );
+        assert_eq!(tc["axes"]["R0"]["enabled"], true);
         assert_eq!(tc["axes"]["R1"]["enabled"], false);
         assert_eq!(tc["defaultOffset"], Value::Null);
         assert!(!switch(&mut tc, "funsr-mini"));
         assert!(!switch(&mut tc, "nope"));
-        assert!(switch(&mut tc, "mirabot"));
-        assert_eq!(tc["wsUrl"], "ws://mirabot.local:8888");
+        assert!(switch(&mut tc, "custom"));
+        assert_eq!(tc["wsUrl"], "ws://device.local:8888");
         assert_eq!(tc["defaultOffset"], 40);
         assert_eq!(tc["profiles"]["saved"]["funsr-mini"]["transport"], "serial");
     }

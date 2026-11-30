@@ -20,7 +20,7 @@ import { buildCompanionFiles } from './embedded-multi-axis.js';
 import { generateGuided } from './guided-axis.js';
 
 /**
- * Default extra axes for OSR / MiraBot Lite.
+ * Default extra axes for multi-axis TCode devices (OSR2 / SR6).
  *
  * Twist and roll (`guided`): guided-axis.js, with VR and flat settings per axis.
  * Pitch: not a full copy of L0. Each keyframe is scaled to one

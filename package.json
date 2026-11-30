@@ -1,7 +1,7 @@
 {
   "name": "funsync-player",
   "version": "0.11.0",
-  "description": "FunSync: funscript playback on stroker and vibration devices; the server (crates/funsync-server) plus the scout and library CLIs",
+  "description": "FunSync: funscript playback on TCode stroker devices; the server (crates/funsync-server) plus the scout and library CLIs",
   "scripts": {
     "start": "npm run -s server:build && target/release/funsync-server --lan --supervise",
     "server": "npm run -s server:build && target/release/funsync-server",
@@ -36,7 +36,6 @@
   },
   "keywords": [
     "funscript",
-    "buttplug",
     "tcode"
   ],
   "author": "FunSync",

@@ -169,7 +169,7 @@ pub fn sample(st: &AppState, play: Option<&Play>, s: &Value) -> Value {
             })
             .collect()
     });
-    let active = d.connected("tcode") || d.connected("buttplug");
+    let active = d.connected("tcode");
     json!({
         "source": play.map(|p| if p.source == "vr" { "vr" } else { "phone" }),
         "vr": super::vr::json(st),
@@ -212,7 +212,7 @@ pub async fn status(st: &AppState) -> Value {
         }
         issues.push(t + ".");
     }
-    if !d.connected("tcode") && !d.connected("buttplug") {
+    if !d.connected("tcode") {
         issues.push("No device is connected.".to_string());
     }
     let vr_bridge = super::vr::json(st);
@@ -224,20 +224,12 @@ pub async fn status(st: &AppState) -> Value {
     }
     let play = d.play.lock().unwrap().clone();
     let phone = d.phone.lock().unwrap().clone();
-    let names: Vec<String> = d
-        .buttplug_names
-        .lock()
-        .unwrap()
-        .iter()
-        .map(|x| x.1.clone())
-        .collect();
     let now = now_ms();
     json!({
         "issues": issues,
         "devices": {
             "tcode": {"connected": d.connected("tcode"), "profile": profiles::active(tc),
                       "label": label(tc), "link": link},
-            "buttplug": {"connected": d.connected("buttplug"), "devices": names},
         },
         "vrBridge": vr_bridge,
         "tcodeRelay": super::relay::json(st),
@@ -363,10 +355,10 @@ mod tests {
 
     #[test]
     fn labels_name_the_profile() {
-        let tc = json!({"transport": "websocket", "wsUrl": "ws://mirabot.local:8888"});
+        let tc = json!({"transport": "websocket", "wsUrl": "ws://device.local:8888"});
         assert_eq!(
             label(&tc),
-            "MiraBot · TCode (network, WebSocket: ws://mirabot.local:8888)"
+            "TCode (network, WebSocket: ws://device.local:8888)"
         );
         let tc = json!({"transport": "udp", "udpHost": "h", "udpPort": 9});
         assert_eq!(label(&tc), "TCode (network, UDP: h:9)");
