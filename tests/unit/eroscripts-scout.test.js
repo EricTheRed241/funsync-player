@@ -1112,3 +1112,28 @@ describe('nextFetchUnit', () => {
     expect(nextFetchUnit([u('other')], { running: [u('other')], parallel: 8 })).toBe(-1);
   });
 });
+
+describe('megaBandwidthUntil', () => {
+  it('reads when MEGA\'s free bandwidth resets', () => {
+    expect(megaBandwidthUntil('Bandwidth limit reached: 1520 seconds until it resets', Date.parse('2026-11-30T10:00:00Z'))).toBe('2026-11-30T10:25:20.000Z');
+    expect(megaBandwidthUntil('mega: x.mp4 is gone')).toBeNull();
+  });
+});
+
+describe('permanentFailure', () => {
+  it('names the errors trying again won\'t fix', () => {
+    expect(permanentFailure('ENOENT (-9): Object (typically, node or user) not found. Wrong password?')).toBe('gone');
+    expect(permanentFailure('mega: Scene.mp4 is gone')).toBe('gone');
+    expect(permanentFailure('pixeldrain: HTTP 404')).toBe('gone');
+    expect(permanentFailure('MAC verification failed')).toBe('broken');
+    expect(permanentFailure("can't unpack HGVR-PP-TBC.zip (unar: Archive parsing failed! (Data is corrupted.); bsdtar: Truncated input file); brew install unar")).toBe('broken');
+    expect(permanentFailure("rule34video: downloaded video 3:15, script 2:36; not this scene's video")).toBe('wrong-video');
+  });
+
+  it('leaves the rest to be tried again', () => {
+    expect(permanentFailure('Bandwidth limit reached: 1520 seconds until it resets')).toBeNull();
+    expect(permanentFailure('pixeldrain: HTTP 403 (download it by hand: --manual-list)')).toBeNull();
+    expect(permanentFailure("can't unpack a.rar (unar: not installed; bsdtar: Unrecognized archive format); brew install unar")).toBeNull();
+    expect(permanentFailure('fetch failed')).toBeNull();
+  });
+});
