@@ -15,6 +15,7 @@ import {
   contentRuleBreak, isHentaiOnly, judgeFirstPost, lessPreferred, candidateScore, isBlockedCreator, hasBlockedTag,
   manualDownloads, manualListText, findLocalCopy, archiveScenes, unpackedScenes, isArchiveName, megaKeyOk, sceneNameOf, vrbangersSceneName, leaveOutSlr,
   scriptPreview, mainScriptOf, candidatesMissingPreview, HEAT_BINS, IMAGES_VERSION, creatorWants, nextFetchUnit, HOST_SLOTS,
+  megaBandwidthUntil, permanentFailure,
 } from '../../scripts/eroscripts-scout-lib.mjs';
 import { SLR_HOST } from '../../scripts/slr-host.mjs';
 import { MIN_VIDEO_MS, RANKING } from '../../shared/content-preferences.js';

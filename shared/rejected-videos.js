@@ -25,8 +25,14 @@ const REJECTED_VERSION = 1;
 // post again), the scout's own length check, or an extra copy of a video
 // kept elsewhere (`duplicate`; the post's other videos still come).
 // `no-thank-you` is historic: the former No thank you playlist's deletions,
-// still in users' lists and still counting as turned down.
-const REASONS = new Set(['low-rating', 'no-thank-you', 'short', 'duplicate']);
+// still in users' lists and still counting as turned down. The EroScripts
+// fetch records scenes it can never get, with the host's message in
+// `error`: `gone` (the host says the file no longer exists), `broken` (the
+// file can't be used: MEGA's MAC check failed, an archive that can't be
+// unpacked), `wrong-video` (its length doesn't fit the script).
+// SCENE_LEVEL reasons skip that scene only, never the whole post.
+const REASONS = new Set(['low-rating', 'no-thank-you', 'short', 'duplicate', 'gone', 'broken', 'wrong-video']);
+const SCENE_LEVEL = new Set(['short', 'duplicate', 'gone', 'broken', 'wrong-video']);
 // What may remain in a scene folder that is then removed whole.
 const LEFTOVERS = new Set(['eroscripts.json', 'faptap.json', '.ds_store']);
 
@@ -118,7 +124,7 @@ function removeDirIfOnly(dir, keep) {
  * @returns {{deleted: string[], removedDirs: string[]}}
  */
 function deleteRejectedVideo(videoPath, { sources, userDataDir, now = Date.now(), reason = 'low-rating' }) {
-  if (!REASONS.has(reason) || reason === 'short') throw new Error(`unknown reason: ${reason}`);
+  if (!REASONS.has(reason) || (SCENE_LEVEL.has(reason) && reason !== 'duplicate')) throw new Error(`unknown reason: ${reason}`);
   const resolved = path.resolve(String(videoPath || ''));
   const roots = (sources || []).filter(Boolean).map((s) => path.resolve(s));
   if (!roots.some((r) => fold(resolved).startsWith(fold(r) + path.sep))) {
@@ -168,6 +174,6 @@ function deleteRejectedVideo(videoPath, { sources, userDataDir, now = Date.now()
 }
 
 module.exports = {
-  REJECTED_FILE, rejectionKey, faptapRejectionKey, readRejected, recordRejection,
+  REJECTED_FILE, REASONS, SCENE_LEVEL, rejectionKey, faptapRejectionKey, readRejected, recordRejection,
   deleteRejectedVideo,
 };

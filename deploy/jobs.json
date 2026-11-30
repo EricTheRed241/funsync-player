@@ -5,7 +5,10 @@
       "name": "downloads-eroscripts",
       "schedule": "0 * * * *",
       "timeout": "6h",
-      "steps": [["npm", "run", "-s", "eroscripts:scout", "--", "--fetch", "--auto", "--parallel", "8"]]
+      "steps": [
+        ["npm", "run", "-s", "eroscripts:scout", "--", "--fetch", "--auto", "--parallel", "8"],
+        ["npm", "run", "-s", "eroscripts:scout", "--", "--manual-list", "--auto"]
+      ]
     },
     {
       "name": "downloads-vrb",

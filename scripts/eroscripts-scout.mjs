@@ -7,6 +7,7 @@
 //                                            the library drive's minimum free space, scripts/disk-space.mjs)
 //   npm run eroscripts:scout -- --retitle    rename fetched scenes to `Artist - Title (metadata)`
 //   npm run eroscripts:scout -- --manual-list  write ~/Downloads/download-for-fs.txt: files to download by hand
+//                                            (--auto: only posts swiped right / wanted; the hourly job runs this)
 //   npm run eroscripts:scout -- --status     backfill progress and the waiting list, offline
 //   npm run eroscripts:scout -- --titles     title, author, dates, images for posts judged before verdicts kept them, and
 //                                            the waiting posts' script previews (length, heat strip)
@@ -26,7 +27,9 @@
 // `eroscripts.json` sidecar. Single-axis scenes get generated twist / roll / pitch companions
 // (scripts/upgrade-multi-axis.mjs). The EroScripts folder is a library
 // source, so the scenes show in the library, the web remote and HereSphere;
-// config.json is written (to add the source) only while the app is closed.
+// config.json is written (to add the source) only while the app is closed. MEGA's used-up free bandwidth is
+// remembered in <userData>/eroscripts-scout-hosts.json (no MEGA download until it resets); a scene whose file
+// is gone, broken or the wrong video is recorded as rejected (gone / broken / wrong-video) and not fetched again.
 //
 // Exit codes: 0 done, 1 error, 2 rate limited / downloads left after the
 // last pass / downloads left for lack of disk space / SLR download quota used up / app running (--retitle) / another
@@ -120,7 +123,12 @@ Download:
                          Disk space (every download, also without --parallel): a video or archive starts only when
                          the library drive keeps ${prefs.MIN_FREE_GB} GB free after it (content-preferences.json swipeDeck.minFreeGb),
                          counting the downloads still running; else it's left for later and the next one is tried
-                         (exit 2). Scripts aren't checked
+                         (exit 2). Scripts aren't checked.
+                         MEGA's free bandwidth used up ("Bandwidth limit reached"): no MEGA scene starts until it
+                         resets (<userData>/eroscripts-scout-hosts.json, also in later runs); they're left for later
+                         (exit 2). A scene whose file is gone (MEGA, HTTP 404/410), broken (MEGA MAC check, an archive
+                         that can't be unpacked) or the wrong video (length vs script) is recorded as rejected
+                         (<userData>/eroscripts-scout-rejected.json, reason gone / broken / wrong-video) and not tried again
   --passes N             repeat the queue until no failures, at most N times (default 1)
   --wait 1h              pause between passes (default 1h; also 90m, 3d)
   --dry-run              list what would be downloaded (or, with --retitle, renamed)
@@ -146,7 +154,9 @@ Download:
   --vrb-credentials <f>  VRBangers account file (default: ${VRB_CREDENTIALS}; lines "Username: …", "password: …")
 By hand (pixeldrain's hotlink protection needs a CAPTCHA in a browser):
   --manual-list          write ~/Downloads/download-for-fs.txt: the waiting posts' pixeldrain files with
-                         their pages and instructions (with --ids: only those posts); no login needed.
+                         their pages and instructions (with --ids: only those posts; with --auto: only posts swiped
+                         right or wanted, as --fetch --auto takes them), leaving out scenes fetched or rejected;
+                         no login needed.
                          With --slr, SexLikeReal videos are listed as "${slrHost.SLR_ACCOUNT_DOWNLOAD}" (--fetch --slr takes them)
   --manual-dir <dir>     where files downloaded by hand are saved (default ~/Downloads/for-fs)
 Rename:
@@ -237,7 +247,7 @@ function parseArgs(argv) {
   if (opts.vrbangers && !opts.feeds) opts.feeds = ['vrbangers'];
   if (opts.since !== undefined && !(/^\d{4}-\d{2}-\d{2}$/.test(opts.since) && Number.isFinite(Date.parse(opts.since)))) throw new Error('--since must be a date like 2025-01-01');
   if (!opts.wait) throw new Error('--wait must be an interval like 1h, 90m or 3d');
-  if (opts.auto && !opts.fetch) throw new Error('--auto goes with --fetch');
+  if (opts.auto && !opts.fetch && !opts.manualList) throw new Error('--auto goes with --fetch or --manual-list');
   if (opts.parallel !== undefined) {
     if (!(Number.isInteger(opts.parallel) && opts.parallel >= 1 && opts.parallel <= lib.MAX_PARALLEL)) throw new Error(`--parallel must be 1 to ${lib.MAX_PARALLEL}`);
     if (!(opts.fetch || opts.daily)) throw new Error('--parallel goes with --fetch or --daily');
@@ -496,8 +506,8 @@ function scoutContext(config, userData, incoming) {
     for (const l of Object.values(links?.links || {})) if (l.creator) library.creators.add(lib.canonicalArtist(l.creator).toLowerCase());
   } catch { /* no links file yet */ }
   // Posts the user turned down in the app (2 stars or lower; formerly the No thank you playlist);
-  // a short video or an extra copy of one (dedupe) doesn't turn down the post.
-  const turnedDown = new Set(rejectedVideos.readRejected(userData).entries.filter((e) => e.reason !== 'short' && e.reason !== 'duplicate' && e.topicId != null).map((e) => e.topicId));
+  // a scene-level rejection (too short, an extra copy, a file gone, broken or the wrong video) doesn't turn down the post.
+  const turnedDown = new Set(rejectedVideos.readRejected(userData).entries.filter((e) => !rejectedVideos.SCENE_LEVEL.has(e.reason) && e.topicId != null).map((e) => e.topicId));
   for (const id of turnedDown) knownTopics.add(id);
   return { library, knownTopics, turnedDown, ...live.scoutPreferences(config) };
 }
@@ -863,7 +873,8 @@ async function download(api, file, dest, staging, local = [], { scriptMs = null,
 
 /**
  * Scenes not to fetch: those with a sidecar and video, and every rejected one but those once turned down as too
- * short (since 2026-11-23 a swiped scene downloads whatever its length); `topics` (optional Set) gets the posts
+ * short (since 2026-11-23 a swiped scene downloads whatever its length); rejected also covers the scenes the
+ * fetch gave up on for good (`gone`, `broken`, `wrong-video`). `topics` (optional Set) gets the posts
  * with a sidecar.
  */
 function fetchedScenes(incoming, userData, topics = null) {
@@ -883,6 +894,24 @@ function fetchedScenes(incoming, userData, topics = null) {
   return done;
 }
 
+const HOSTS_FILE = 'eroscripts-scout-hosts.json';
+
+/** When MEGA's free bandwidth resets (ms), from `<userData>/eroscripts-scout-hosts.json`; 0 when not known. */
+function megaWaitUntil(userData) {
+  try {
+    const t = Date.parse(JSON.parse(fs.readFileSync(path.join(userData, HOSTS_FILE), 'utf8')).mega?.until);
+    return Number.isFinite(t) ? t : 0;
+  } catch { return 0; }
+}
+
+/** Record when MEGA's free bandwidth resets (`{mega: {until}}`), keeping the file's other keys. */
+function saveMegaWait(userData, until) {
+  const file = path.join(userData, HOSTS_FILE);
+  let hosts = {};
+  try { hosts = JSON.parse(fs.readFileSync(file, 'utf8')) || {}; } catch { /* none yet */ }
+  writeAtomic(file, JSON.stringify({ ...hosts, mega: { ...hosts.mega, until } }, null, 1));
+}
+
 /**
  * One pass over the queue; downloads at most `room` videos (the library cap), up to `parallel` scenes at
  * once. A unit is one scene of a post (a packed one: its archive); lib.nextFetchUnit picks the next one in
@@ -891,7 +920,11 @@ function fetchedScenes(incoming, userData, topics = null) {
  * `room`. SexLikeReal scenes need the account: once it isn't logged in (`slrStop: 'login'`) or has no video
  * download left (`'quota'`), the pass's later SLR scenes are skipped (`slrSkipped`) and the rest goes on.
  * A video or archive that would leave the library drive under MIN_FREE_GB free, counting the downloads in
- * flight (scripts/disk-space.mjs), is skipped and left for later (`noRoom`); the next one may fit. Not
+ * flight (scripts/disk-space.mjs), is skipped and left for later (`noRoom`); the next one may fit. MEGA's
+ * free bandwidth used up (`Bandwidth limit reached: N seconds until it resets`) is recorded in
+ * `<userData>/eroscripts-scout-hosts.json` (`mega.until`); until then no MEGA unit starts, in this pass or a
+ * later run (`megaLeft`, left for later). A unit that fails for good (lib.permanentFailure: gone, broken,
+ * wrong video) is recorded as rejected with that reason (`dropped`), so no later run tries it again. Not
  * logged in to vrbangers.com ends the pass: no unit starts any more, the running ones finish, then the
  * LoginError is thrown. With `parallel` > 1 each unit prints a start line as well as its end line.
  */
@@ -904,9 +937,33 @@ async function fetchPass(queue, { api, userData, incoming, staging, room, manual
   const saved = readLocal();
   const byHand = (c) => c.scenes.some((sc) => [sc.video, ...sc.scripts].some((f) => lib.findLocalCopy(f, saved)));
   const order = [...queue].sort((a, b) => byHand(b) - byHand(a));
-  const r = { ok: 0, failed: 0, generated: 0, capped: false, slrStop: null, slrSkipped: 0, noRoom: 0 };
+  const r = { ok: 0, failed: 0, generated: 0, capped: false, slrStop: null, slrSkipped: 0, noRoom: 0, megaLeft: 0, dropped: 0 };
   const now = () => new Date().toISOString().slice(11, 19);
   const minFree = prefs.MIN_FREE_GB * 1e9;
+  let megaUntil = megaWaitUntil(userData);
+  // A unit's error: MEGA out of bandwidth leaves it (and every later MEGA unit) for later; one trying again
+  // won't fix is recorded as rejected; anything else is a failure, tried again in the next pass or run.
+  const failedUnit = (u, err) => {
+    const until = lib.megaBandwidthUntil(err.message);
+    if (until) {
+      if (Date.parse(until) > megaUntil) { megaUntil = Date.parse(until); saveMegaWait(userData, until); }
+      console.log(`${now()} – ${u.name}: ${err.message}; left for later`);
+      r.megaLeft++;
+      return;
+    }
+    const reason = lib.permanentFailure(err.message);
+    if (reason) {
+      rejectedVideos.recordRejection(userData, {
+        topicId: u.c.id, video: u.sc.video.name, title: u.c.title, url: u.c.url, reason,
+        error: String(err.message).slice(0, 200), at: new Date().toISOString(),
+      });
+      console.log(`${now()} ✗ ${u.name}: ${err.message} (${reason}: not tried again)`);
+      r.dropped++;
+      return;
+    }
+    console.log(`${now()} ✗ ${u.name}: ${err.message}`);
+    r.failed++;
+  };
   const pending = order.flatMap((c) => c.scenes.map((sc) => {
     if (sc.packed) return { c, sc, name: `${lib.creatorFolder(c.title, c.author)}/${sc.video.name}`, dir: path.join(staging, `${sc.base}.unpacked`) };
     const { creator, stem } = lib.sceneNameOf(c, sc);
@@ -947,8 +1004,7 @@ async function fetchPass(queue, { api, userData, incoming, staging, room, manual
         console.log(`${now()} – ${u.name}: ${err.message}; SexLikeReal scenes skipped from here`);
         return;
       }
-      console.log(`${now()} ✗ ${u.name}: ${err.message}`);
-      r.failed++;
+      failedUnit(u, err);
     }
   };
   const runPacked = async (u, local) => {
@@ -956,8 +1012,7 @@ async function fetchPass(queue, { api, userData, incoming, staging, room, manual
       const p = await fetchPacked(u.c, u.sc, { api, userData, incoming, staging, local, now, busy: busy(u) });
       r.ok += p.ok; r.generated += p.generated;
     } catch (err) {
-      console.log(`${now()} ✗ ${u.name}: ${err.message}`);
-      r.failed++;
+      failedUnit(u, err);
     }
   };
   const oneFinished = () => Promise.race([...running].map((u) => u.promise));
@@ -969,7 +1024,7 @@ async function fetchPass(queue, { api, userData, incoming, staging, room, manual
       if (done.has(lib.fetchedKey(u.c.id, u.sc.video.name))) pending.splice(i, 1);
       else if (r.slrStop && u.sc.video.host === slrHost.SLR_HOST) { r.slrSkipped++; pending.splice(i, 1); } else {
         u.host = lib.findLocalCopy(u.sc.video, local) ? 'local' : u.sc.video.host;
-        i++;
+        if (u.host === 'mega' && megaUntil > Date.now()) { r.megaLeft++; pending.splice(i, 1); } else i++;
       }
     }
     if (!pending.length) break;
@@ -997,6 +1052,10 @@ async function fetchPass(queue, { api, userData, incoming, staging, room, manual
   }
   await Promise.all([...running].map((u) => u.promise));
   if (loginError) throw loginError;
+  if (r.megaLeft) {
+    const at = new Date(megaUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+    console.log(`MEGA: free bandwidth used up until ${at}; ${r.megaLeft} MEGA scene(s) left for later`);
+  }
   return r;
 }
 
@@ -1187,17 +1246,19 @@ async function fetchAll(opts, { api, userData, config, incoming }) {
     const r = await vrbangers.run(() => fetchPass(queue, { api, userData, incoming, staging, room: prefs.LIBRARY_MAX_VIDEOS - held, manualDir: opts.manualDir, parallel: opts.parallel ?? 1 }));
     const slrWaiting = r.slrSkipped ? `; ${r.slrSkipped} SexLikeReal scene${r.slrSkipped > 1 ? 's' : ''} waiting (${r.slrStop === 'quota' ? 'no video download left on the account' : 'not logged in to SexLikeReal'})` : '';
     const noRoom = r.noRoom ? `; ${r.noRoom} left for later: not enough disk space (${prefs.MIN_FREE_GB} GB kept free)` : '';
-    console.log(`Pass ${pass}: ${r.ok} downloaded (${r.generated} with generated axes), ${r.failed} failed${r.capped ? `; stopped at the library cap (${prefs.LIBRARY_MAX_VIDEOS} videos)` : ''}${slrWaiting}${noRoom}`);
+    const dropped = r.dropped ? `; ${r.dropped} given up for good (file gone, broken or the wrong video)` : '';
+    const megaLeft = r.megaLeft ? `; ${r.megaLeft} MEGA scene(s) left for later (free bandwidth used up)` : '';
+    console.log(`Pass ${pass}: ${r.ok} downloaded (${r.generated} with generated axes), ${r.failed} failed${dropped}${r.capped ? `; stopped at the library cap (${prefs.LIBRARY_MAX_VIDEOS} videos)` : ''}${slrWaiting}${noRoom}${megaLeft}`);
     if (r.ok) dedupeAfterFetch(userData);
     last = r;
-    did ||= r.ok + r.failed > 0;
+    did ||= r.ok + r.failed + r.dropped > 0;
     if (r.capped || !r.failed) break;
     if (pass < opts.passes) {
       console.log(`Waiting ${opts.wait / 60} min for host quotas`);
       await new Promise((resolve) => setTimeout(resolve, opts.wait * 1000));
     }
   }
-  if (last.capped || last.failed || last.noRoom) return 2;
+  if (last.capped || last.failed || last.noRoom || last.megaLeft) return 2;
   // SexLikeReal scenes left: not logged in is 3 when they were all there was to do; no download left is work left.
   if (last.slrStop === 'login') return did ? 2 : 3;
   return last.slrStop ? 2 : 0;

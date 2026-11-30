@@ -11,8 +11,10 @@
 //!   first (at most MAX_RECENT). A post's time is its newest library video's modification
 //!   time (crate::library::topic_downloaded), a scene's its scout's `fetchedAt`.
 //! - **Won't download**: swiped right, but the scout turned it down when it fetched it
-//!   (`eroscripts-scout-rejected.json`'s reasons), or it left the waiting list or the scout's
-//!   file.
+//!   (`eroscripts-scout-rejected.json`'s reasons: a post still on the waiting list once
+//!   every scene is turned down, e.g. its file gone from the host), or it left the waiting
+//!   list or the scout's file, or creators:scout gave up on a creator's post
+//!   (`creator-scout-state.json`'s `fetch`, MAX_CREATOR_TRIES tries).
 //!
 //! Plus why downloads are paused (`blocked`: the library cap, the drive's free space, a
 //! used-up SLR video quota; see [`blocked`]), and the download jobs (deploy/jobs.json) as the
@@ -45,6 +47,12 @@ pub const DOWNLOAD_JOBS: [(&str, &str); 4] = [
 ];
 pub const SLR_JOB: &str = "slr-downloads";
 pub const REJECTED_FILE: &str = "eroscripts-scout-rejected.json";
+pub const CREATOR_STATE_FILE: &str = "creator-scout-state.json";
+/// Fetch tries after which creators:scout gives a post up (creator-scout's `state::MAX_TRIES`;
+/// that crate isn't a dependency of this one).
+const MAX_CREATOR_TRIES: u64 = 5;
+/// Longest host error passed on in a note.
+const MAX_ERROR: usize = 100;
 /// Longest log line passed on.
 const MAX_LOG_LINE: usize = 300;
 
@@ -217,7 +225,7 @@ pub fn load(user_data: &Path) -> Downloads {
         .flatten()
         .filter_map(|c| Some((id_of(c.get("id")?)?, c)))
         .collect();
-    let reasons = rejected_reasons(&rejected);
+    let (reasons, scene_reasons) = rejected_reasons(&rejected);
     let post_swipes = report::read_swipes(user_data, swipes::EROSCRIPTS, &mut problems);
     for (id, at) in rights(&post_swipes) {
         let Ok(topic) = id.parse::<u64>() else {
@@ -233,12 +241,23 @@ pub fn load(user_data: &Path) -> Downloads {
         let downloaded = in_library
             .get(&topic)
             .map(|t| video_tags::timefmt::iso_utc(*t));
-        place(&mut d, item, downloaded, cand.is_some(), || {
-            reasons
-                .get(&topic)
-                .cloned()
-                .unwrap_or_else(|| "not on the waiting list any more".into())
-        });
+        let (note, none_left) =
+            cand.map_or((None, None), |c| rejected_scenes(topic, c, &scene_reasons));
+        item.note = note;
+        place(
+            &mut d,
+            item,
+            downloaded,
+            cand.is_some() && none_left.is_none(),
+            || {
+                none_left.unwrap_or_else(|| {
+                    reasons
+                        .get(&topic)
+                        .cloned()
+                        .unwrap_or_else(|| "not on the waiting list any more".into())
+                })
+            },
+        );
     }
 
     // Each scene scout's scenes.
@@ -274,6 +293,7 @@ pub fn load(user_data: &Path) -> Downloads {
 
     // Creators' posts swiped want on the deck's creator cards.
     let creators = Creators::read(user_data, &mut problems);
+    let creator_state = report::read_json(user_data, CREATOR_STATE_FILE, &mut problems);
     for w in creators.wanted() {
         let (kind, id) = w.key.split_once(':').unwrap_or(("", ""));
         let topic = (kind == "eroscripts")
@@ -283,7 +303,7 @@ pub fn load(user_data: &Path) -> Downloads {
             continue; // Swiped on its own post card too.
         }
         let post = w.post.unwrap_or(&Value::Null);
-        let item = Item {
+        let mut item = Item {
             source: crate::creators::SOURCE,
             site: kind.to_string(),
             id: w.key.clone(),
@@ -309,13 +329,20 @@ pub fn load(user_data: &Path) -> Downloads {
         if downloaded.is_none() && flag(post, "inLibrary") {
             continue; // In the library under another name: nothing to wait for.
         }
-        let downloadable = w.post.is_some() && flag(post, "downloadable");
-        place(&mut d, item, downloaded, downloadable, || {
-            if w.post.is_none() {
-                "not in creators.json any more".into()
-            } else {
-                "no downloadable video".into()
-            }
+        // Handed to the EroScripts waiting list: its scenes turned down there count too.
+        let (note, none_left) = topic
+            .and_then(|t| Some((t, *candidates.get(&t)?)))
+            .map_or((None, None), |(t, c)| rejected_scenes(t, c, &scene_reasons));
+        item.note = note;
+        let why_not = if w.post.is_none() {
+            Some("not in creators.json any more".to_string())
+        } else if !flag(post, "downloadable") {
+            Some("no downloadable video".into())
+        } else {
+            none_left.or_else(|| given_up(&creator_state, &w.key))
+        };
+        place(&mut d, item, downloaded, why_not.is_none(), || {
+            why_not.unwrap_or_default()
         });
     }
 
@@ -388,10 +415,13 @@ fn rights(s: &Swipes) -> impl Iterator<Item = (String, String)> + '_ {
         .map(|(id, sw)| (id.clone(), sw.at.clone()))
 }
 
-/// Per topic, why its videos were turned down or removed (eroscripts-scout-rejected.json,
-/// shared/rejected-videos.js's reasons), each reason once, joined.
-fn rejected_reasons(rejected: &Value) -> HashMap<u64, String> {
+/// eroscripts-scout-rejected.json (shared/rejected-videos.js's reasons): per topic, why its
+/// videos were turned down or removed, each reason once, joined; and per scene
+/// (`<topic>|<video>`) the reason the fetch skips it for: any but `short` (a swiped scene
+/// downloads whatever its length; fetchedScenes in scripts/eroscripts-scout.mjs).
+fn rejected_reasons(rejected: &Value) -> (HashMap<u64, String>, HashMap<String, String>) {
     let mut by_topic: HashMap<u64, Vec<String>> = HashMap::new();
+    let mut by_scene = HashMap::new();
     for e in rejected
         .get("entries")
         .and_then(Value::as_array)
@@ -402,16 +432,63 @@ fn rejected_reasons(rejected: &Value) -> HashMap<u64, String> {
         else {
             continue;
         };
-        let text = reason_text(&reason);
+        let text = match str_of(e, "error") {
+            Some(err) => format!("{} ({})", reason_text(&reason), short(&err)),
+            None => reason_text(&reason),
+        };
+        let key = str_of(e, "key").or_else(|| str_of(e, "video").map(|v| format!("{topic}|{v}")));
+        if let Some(key) = key.filter(|_| reason != "short") {
+            by_scene.insert(key, text.clone());
+        }
         let list = by_topic.entry(topic).or_default();
         if !list.contains(&text) {
             list.push(text);
         }
     }
-    by_topic
+    let by_topic = by_topic
         .into_iter()
         .map(|(t, r)| (t, r.join("; ")))
-        .collect()
+        .collect();
+    (by_topic, by_scene)
+}
+
+/// A waiting post's scenes the fetch skips (`by_scene`, rejected_reasons), each reason once:
+/// a note when some scenes still come (`2 of 3 videos won't come: …`), or why none will. The
+/// fetch also skips a scene in the library, but a post with one is under Downloaded already
+/// (place), so only rejections count.
+fn rejected_scenes(
+    topic: u64,
+    cand: &Value,
+    by_scene: &HashMap<String, String>,
+) -> (Option<String>, Option<String>) {
+    let scenes: &[Value] = cand
+        .get("scenes")
+        .and_then(Value::as_array)
+        .map_or(&[], Vec::as_slice);
+    let mut skipped = 0;
+    let mut why: Vec<&str> = Vec::new();
+    for s in scenes {
+        let Some(text) = s
+            .pointer("/video/name")
+            .and_then(Value::as_str)
+            .and_then(|v| by_scene.get(&format!("{topic}|{v}")))
+        else {
+            continue;
+        };
+        skipped += 1;
+        if !why.contains(&text.as_str()) {
+            why.push(text);
+        }
+    }
+    let why = why.join("; ");
+    match skipped {
+        0 => (None, None),
+        n if n == scenes.len() => (None, Some(why)),
+        n => (
+            Some(format!("{n} of {} videos won't come: {why}", scenes.len())),
+            None,
+        ),
+    }
 }
 
 fn reason_text(reason: &str) -> String {
@@ -420,8 +497,41 @@ fn reason_text(reason: &str) -> String {
         "duplicate" => "a copy of a video already in the library".into(),
         "low-rating" => "downloaded, then deleted by its low rating".into(),
         "no-thank-you" => "downloaded, then deleted (No thank you)".into(),
+        "gone" => "the file is gone from its host".into(),
+        "broken" => "the file is broken (can't be unpacked or verified)".into(),
+        "wrong-video" => {
+            "the host's video isn't this scene's (length doesn't match the script)".into()
+        }
         other => format!("turned down: {other}"),
     }
+}
+
+/// A host error's first line, at most MAX_ERROR characters.
+fn short(error: &str) -> String {
+    let line = error.lines().next().unwrap_or("").trim();
+    match line.char_indices().nth(MAX_ERROR) {
+        Some((i, _)) => format!("{}…", &line[..i]),
+        None => line.to_string(),
+    }
+}
+
+/// Why creators:scout gave up on a creator post (`key`, `<kind>:<id>`), from
+/// creator-scout-state.json's `fetch` record: MAX_CREATOR_TRIES tries, not in the library
+/// (`doneAt`) and not handed to the EroScripts waiting list (`handedAt`: the hourly
+/// eroscripts:scout fetch takes it from there).
+fn given_up(state: &Value, key: &str) -> Option<String> {
+    let rec = state.get("fetch")?.get(key)?;
+    let tries = rec.get("tries").and_then(Value::as_u64).unwrap_or(0);
+    if tries < MAX_CREATOR_TRIES
+        || str_of(rec, "doneAt").is_some()
+        || str_of(rec, "handedAt").is_some()
+    {
+        return None;
+    }
+    Some(match str_of(rec, "error") {
+        Some(e) => format!("given up after {tries} tries: {}", short(&e)),
+        None => format!("given up after {tries} tries"),
+    })
 }
 
 fn post_item(
@@ -781,6 +891,128 @@ mod tests {
         // 21 counts once, as the post; f1 can't be downloaded.
         assert_eq!(ids(&d.wont), ["creators:faptap:f1", "eroscripts:21"]);
         assert_eq!(d.wont[0].note.as_deref(), Some("no downloadable video"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_waiting_post_with_every_scene_turned_down_wont_download() {
+        let dir = user_data("scenes");
+        write(
+            &dir,
+            report::WAITING_FILE,
+            json!({"candidates": [
+            {"id": 30, "scenes": [{"video": {"name": "a.mp4"}}]},
+            {"id": 31, "scenes": [{"video": {"name": "b1.mp4"}}, {"video": {"name": "b2.mp4"}}]},
+            {"id": 32, "scenes": [{"video": {"name": "c.mp4"}}]}]}),
+        );
+        write(
+            &dir,
+            REJECTED_FILE,
+            json!({"entries": [
+            {"key": "30|a.mp4", "topicId": 30, "video": "a.mp4", "reason": "gone",
+             "error": "ENOENT (-9): Object (typically, node or user) not found. Wrong password?"},
+            {"topicId": 31, "video": "b2.mp4", "reason": "broken", "error": "MAC verification failed"},
+            // A swiped scene downloads whatever its length: still waiting.
+            {"key": "32|c.mp4", "topicId": 32, "video": "c.mp4", "reason": "short"}]}),
+        );
+        write(
+            &dir,
+            swipes::EROSCRIPTS.file,
+            json!({"version": 1, "swipes": {
+            "30": {"dir": "right", "at": "2026-11-20T00:00:00.000Z"},
+            "31": {"dir": "right", "at": "2026-11-21T00:00:00.000Z"},
+            "32": {"dir": "right", "at": "2026-11-19T00:00:00.000Z"}}}),
+        );
+        let d = load(&dir);
+        assert_eq!(ids(&d.wont), ["eroscripts:30"]);
+        assert_eq!(
+            d.wont[0].note.as_deref(),
+            Some(
+                "the file is gone from its host (ENOENT (-9): Object (typically, node or user) not found. Wrong password?)"
+            )
+        );
+        assert_eq!(ids(&d.waiting), ["eroscripts:31", "eroscripts:32"]);
+        assert_eq!(
+            d.waiting[0].note.as_deref(),
+            Some(
+                "1 of 2 videos won't come: the file is broken (can't be unpacked or verified) (MAC verification failed)"
+            )
+        );
+        assert_eq!(d.waiting[1].note, None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn creator_posts_given_up_wont_download() {
+        let dir = user_data("given-up");
+        write(
+            &dir,
+            crate::creators::FILE,
+            json!({"creators": {"ann": {"name": "Ann", "posts": [
+            {"kind": "faptap", "id": "f1", "title": "Given up", "downloadable": true},
+            {"kind": "faptap", "id": "f2", "title": "Tried twice", "downloadable": true},
+            {"kind": "eroscripts", "id": 40, "title": "Handed over", "downloadable": true},
+            {"kind": "eroscripts", "id": 41, "title": "Handed, gone", "downloadable": true}]}}}),
+        );
+        write(
+            &dir,
+            crate::creators::SWIPES_FILE,
+            json!({"version": 1, "creators": {}, "posts": {
+            "faptap:f1": {"choice": "want", "at": "2026-11-20T00:00:00.000Z", "creator": "ann"},
+            "faptap:f2": {"choice": "want", "at": "2026-11-19T00:00:00.000Z", "creator": "ann"},
+            "eroscripts:40": {"choice": "want", "at": "2026-11-18T00:00:00.000Z", "creator": "ann"},
+            "eroscripts:41": {"choice": "want", "at": "2026-11-17T00:00:00.000Z", "creator": "ann"}}}),
+        );
+        let state_problem =
+            |d: &Downloads| d.problems.iter().any(|p| p.starts_with(CREATOR_STATE_FILE));
+        // No state file: nothing given up, and no problem.
+        let d = load(&dir);
+        assert_eq!((d.waiting.len(), d.wont.len()), (4, 0));
+        assert!(!state_problem(&d));
+
+        write(
+            &dir,
+            CREATOR_STATE_FILE,
+            json!({"version": 1, "fetch": {
+            "faptap:f1": {"tries": 5, "lastTry": "2026-11-22T00:00:00.000Z", "error": "not in the library after the fetch (exit 1)"},
+            "faptap:f2": {"tries": 2, "error": "not in the library after the fetch (exit 1)"},
+            "eroscripts:40": {"tries": 5, "handedAt": "2026-11-22T00:00:00.000Z"},
+            "eroscripts:41": {"tries": 0, "handedAt": "2026-11-22T00:00:00.000Z"}}}),
+        );
+        // Handed to the EroScripts waiting list, whose fetch found its only video gone.
+        write(
+            &dir,
+            report::WAITING_FILE,
+            json!({"candidates": [{"id": 41, "scenes": [{"video": {"name": "x.mp4"}}]}]}),
+        );
+        write(
+            &dir,
+            REJECTED_FILE,
+            json!({"entries": [{"key": "41|x.mp4", "topicId": 41, "reason": "gone", "error": "pixeldrain: HTTP 404"}]}),
+        );
+        let d = load(&dir);
+        assert_eq!(
+            ids(&d.waiting),
+            ["creators:faptap:f2", "creators:eroscripts:40"]
+        );
+        assert_eq!(
+            ids(&d.wont),
+            ["creators:faptap:f1", "creators:eroscripts:41"]
+        );
+        assert_eq!(
+            d.wont[0].note.as_deref(),
+            Some("given up after 5 tries: not in the library after the fetch (exit 1)")
+        );
+        assert_eq!(
+            d.wont[1].note.as_deref(),
+            Some("the file is gone from its host (pixeldrain: HTTP 404)")
+        );
+
+        // A state file that can't be parsed is a problem, and gives up nothing.
+        std::fs::write(dir.join(CREATOR_STATE_FILE), "{").unwrap();
+        let d = load(&dir);
+        assert_eq!(ids(&d.wont), ["creators:eroscripts:41"]);
+        assert!(state_problem(&d));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
