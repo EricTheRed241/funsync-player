@@ -1150,6 +1150,36 @@ export const HOST_SLOTS = Object.freeze({
 export const MAX_PARALLEL = 16;
 
 /**
+ * MEGA's free-bandwidth limit in a download error (`Bandwidth limit reached: N seconds until it resets`):
+ * the ISO time it resets (`now` + N s), else null.
+ *
+ * @param {string} message
+ * @param {number} [now] ms
+ */
+export function megaBandwidthUntil(message, now = Date.now()) {
+  const m = String(message || '').match(/Bandwidth limit reached: (\d+) seconds? until it resets/i);
+  return m ? new Date(now + Number(m[1]) * 1000).toISOString() : null;
+}
+
+/**
+ * A fetch error that trying again won't fix: `gone` (the host says the file no longer exists: MEGA ENOENT or
+ * `is gone`, HTTP 404/410), `broken` (MEGA's MAC check failed, an archive no unpacker could read: not when one
+ * wasn't installed or timed out), `wrong-video` (the video's length doesn't fit the script); else null (worth
+ * another try).
+ *
+ * @param {string} message
+ * @returns {'gone'|'broken'|'wrong-video'|null}
+ */
+export function permanentFailure(message) {
+  const s = String(message || '');
+  if (/not this scene's video/.test(s)) return 'wrong-video';
+  if (/\bENOENT \(-9\)|Object \(typically, node or user\) not found| is gone\b|\bHTTP (?:404|410)\b/.test(s)) return 'gone';
+  if (/MAC verification failed/.test(s)) return 'broken';
+  if (/can't unpack /.test(s) && !/: (?:not installed|timed out)[;)]/.test(s)) return 'broken';
+  return null;
+}
+
+/**
  * The unit to start next: the index in `pending` (in queue order) of the first one whose host has a
  * slot left (HOST_SLOTS) and whose target folder (`dir`) no running unit holds; -1 when none can start
  * now (all `parallel` slots busy, or every waiting unit's host or folder taken).
