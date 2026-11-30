@@ -77,10 +77,6 @@ pub fn entry(
             "axes".into(),
             e["multi"].get("axes").cloned().unwrap_or(json!({})),
         );
-        e.insert(
-            "buttplugVib".into(),
-            json!(e["multi"]["buttplugVib"] == true),
-        );
     }
     Value::Object(e)
 }

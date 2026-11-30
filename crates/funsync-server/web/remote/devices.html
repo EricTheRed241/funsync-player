@@ -20,16 +20,16 @@
   <h1>Devices</h1>
   <p>The server drives the devices while a video plays in the web remote.</p>
   <fieldset id="tcode">
-    <legend>TCode (MiraBot, OSR, SR6)</legend>
+    <legend>TCode (FUNSR MINI, OSR2, SR6)</legend>
     <p class="st"></p>
     <label>Device <select id="profile">
-      <option value="mirabot">MiraBot</option><option value="funsr-mini">FUNSR MINI</option><option value="custom">Custom</option>
+      <option value="funsr-mini">FUNSR MINI</option><option value="custom">Custom</option>
     </select></label>
     <label>Transport <select name="transport">
       <option value="websocket">WebSocket</option><option value="serial">USB serial</option><option value="udp">UDP</option>
       <option value="remote-serial">USB serial on another computer (browser relay)</option>
     </select></label>
-    <label>WebSocket URL <input name="wsUrl" placeholder="ws://mirabot.local:8888"></label>
+    <label>WebSocket URL <input name="wsUrl" placeholder="ws://device.local:8888"></label>
     <label>Serial port <input name="port" placeholder="/dev/tty.usbserial-…"> baud <input name="baudRate" type="number"></label>
     <label>Browser relay baud <input name="remoteBaudRate" type="number" placeholder="115200"> (the web remote on the device's computer: header USB button → Connect device)</label>
     <label>UDP host <input name="udpHost"> port <input name="udpPort" type="number"></label>
@@ -45,19 +45,6 @@
     <label>Start position <select id="dsp"><option value="">—</option><option value="1">Bottom (DSP1)</option><option value="2">Middle (DSP2)</option><option value="3">Top (DSP3)</option></select></label>
     <button id="funsrSave">Save and send</button> <button id="funsrReset">Reset to device defaults</button>
   </fieldset>
-  <fieldset id="buttplug">
-    <legend>Buttplug (Intiface Central)</legend>
-    <p class="st"></p>
-    <label>Port <input name="port" type="number" placeholder="12345"></label>
-    <label>Offset (ms) <input name="defaultOffset" type="number"></label>
-    <button data-a="connect">Connect</button> <button data-a="disconnect">Disconnect</button> <button data-a="">Save</button>
-  </fieldset>
-  <fieldset id="bpDevices">
-    <legend>Buttplug devices</legend>
-    <p class="st">Connect Intiface to set each device up.</p>
-    <div></div>
-    <button id="bpSave" hidden>Save device settings</button>
-  </fieldset>
   <fieldset id="vr">
     <legend>PCVR companion bridge (HereSphere timestamp server)</legend>
     <p class="st"></p>
@@ -72,7 +59,7 @@
   </fieldset>
   <fieldset id="sync">
     <legend>Sync</legend>
-    <p>Each device's offset adds to the source's: the VR bridge's offset applies on top while the headset drives.</p>
+    <p>The TCode device's offset adds to the source's: the VR bridge's offset applies on top while the headset drives.</p>
     <table><thead><tr><th>Device</th><th>Device offset</th><th>Web remote</th><th>VR bridge</th></tr></thead><tbody></tbody></table>
   </fieldset>
   <fieldset id="routing">
@@ -95,15 +82,14 @@
 <script>
 const AXES = ['L0', 'L1', 'L2', 'R0', 'R1', 'R2', 'V0', 'A0'];
 const $ = (s, r = document) => r.querySelector(s);
-const NUM = ['baudRate', 'udpPort', 'port', 'defaultOffset', 'speedLimit', 'lastPort', 'offset', 'remoteBaudRate'];
+const NUM = ['baudRate', 'udpPort', 'defaultOffset', 'speedLimit', 'lastPort', 'offset', 'remoteBaudRate'];
 const SOURCE = { 'web-remote': 'Web remote', vr: 'VR' };
 const when = (ms) => (ms ? new Date(ms).toLocaleString() : '');
 let data;
 
 function render(d, fill = true) {
   data = d;
-  renderBpDevices(d);
-  for (const kind of ['tcode', 'buttplug', 'vr', 'player']) {
+  for (const kind of ['tcode', 'vr', 'player']) {
     const box = $('#' + kind), s = d[kind] || {};
     if (fill) for (const el of box.querySelectorAll('[name]')) el.value = s[el.name] ?? '';
   }
@@ -114,14 +100,14 @@ function render(d, fill = true) {
     $('#dag').value = f.dag ?? ''; $('#dkp').value = f.dkp ?? ''; $('#dsp').value = f.dsp ?? '';
     $('#tcode tbody').innerHTML = '';
   }
-  for (const kind of ['tcode', 'buttplug', 'vr']) {
+  for (const kind of ['tcode', 'vr']) {
     const box = $('#' + kind);
     const st = d.status[kind];
     const err = st?.error || st?.lastError;
     // TCode: which device and how the server reaches it (this computer's USB, the network, a browser tab).
     const what = st?.label ? `: ${st.label}` : '';
     if (st) $('.st', box).textContent = st.connected
-      ? 'Connected' + what + (st.devices?.length ? ': ' + st.devices.join(', ') : '') + (st.video ? `, playing ${st.video}` : '')
+      ? 'Connected' + what + (st.video ? `, playing ${st.video}` : '')
       : 'Not connected' + what + (err ? ` (${err})` : '');
   }
   const cur = d.sessions?.current;
@@ -135,10 +121,9 @@ function render(d, fill = true) {
   }).join('');
   const ms = (v) => `${v > 0 ? '+' : ''}${v || 0} ms`;
   const vrOff = Number(d.vr?.offset) || 0;
-  $('#sync tbody').innerHTML = [['TCode', d.tcode], ['Buttplug', d.buttplug]].map(([name, s]) => {
-    const own = Number(s?.defaultOffset) || 0;
-    return `<tr><td>${name}</td><td>${ms(own)}</td><td>${ms(own)}</td><td>${ms(own + vrOff)}</td></tr>`;
-  }).join('') + `<tr><td>VR bridge</td><td>${ms(vrOff)}</td><td>—</td><td>${ms(vrOff)}</td></tr>`;
+  const own = Number(d.tcode?.defaultOffset) || 0;
+  $('#sync tbody').innerHTML = `<tr><td>TCode</td><td>${ms(own)}</td><td>${ms(own)}</td><td>${ms(own + vrOff)}</td></tr>`
+    + `<tr><td>VR bridge</td><td>${ms(vrOff)}</td><td>—</td><td>${ms(vrOff)}</td></tr>`;
   const body = $('#tcode tbody');
   if (!body.children.length) body.innerHTML = AXES.map(a => {
     const x = (d.tcode?.axes || {})[a] || {};
@@ -183,7 +168,7 @@ $('#funsrReset').onclick = () => funsr({ dag: 1.53, dkp: 1.2, dsp: 1 });
 for (const btn of document.querySelectorAll('button[data-a]')) btn.onclick = async () => {
   const box = btn.closest('fieldset'), kind = box.id, settings = {};
   for (const el of box.querySelectorAll('[name]')) {
-    settings[el.name] = NUM.includes(el.name) && !(kind === 'tcode' && el.name === 'port') ? Number(el.value) || 0 : el.value;
+    settings[el.name] = NUM.includes(el.name) ? Number(el.value) || 0 : el.value;
   }
   if (kind === 'tcode') {
     settings.axes = { ...(data.tcode?.axes || {}) };
@@ -216,7 +201,6 @@ async function showRouting(r) {
     sel.append(new Option('— not routed —', ''), ...r.scripts.map((p) => new Option(p.split('/').pop(), p)));
     sel.value = stored.find((x) => x.deviceId === dev.deviceId)?.scriptPath || '';
     sel.dataset.device = dev.deviceId;
-    if (dev.buttplugIndex != null) sel.dataset.index = dev.buttplugIndex;
     const td2 = document.createElement('td');
     td2.append(sel);
     tr.append(td, td2);
@@ -236,54 +220,8 @@ async function saveRouting(routes) {
 }
 $('#routeSave').onclick = () => saveRouting([...document.querySelectorAll('#routing select[data-device]')]
   .filter((s) => s.value)
-  .map((s) => ({ deviceId: s.dataset.device, scriptPath: s.value,
-    ...(s.dataset.index != null ? { buttplugIndex: +s.dataset.index } : {}) })));
+  .map((s) => ({ deviceId: s.dataset.device, scriptPath: s.value })));
 $('#routeClear').onclick = () => saveRouting([]);
-// Per-device Buttplug settings (`buttplug.deviceSettings["<index>:<name>"]`).
-const MODES = ['speed', 'position', 'intensity'];
-const MODE_KEYS = { Vibrate: 'vibeMode', Oscillate: 'oscillateMode', Rotate: 'rotateMode', Constrict: 'scalarMode', Inflate: 'scalarMode' };
-let bpShown = '';
-function renderBpDevices(d) {
-  const list = d.status?.buttplug?.deviceList || [];
-  const sig = JSON.stringify(list);
-  if (sig === bpShown) return;
-  bpShown = sig;
-  const saved = d.buttplug?.deviceSettings || {};
-  const box = $('#bpDevices div');
-  box.replaceChildren(...list.map((dev) => {
-    const s = saved[dev.key] || {};
-    const f = document.createElement('fieldset');
-    f.dataset.key = dev.key;
-    const modes = [...new Set((dev.features || []).map((x) => MODE_KEYS[x]).filter(Boolean))];
-    const num = (k, sub, v) => `<input type=number data-k="${k}" data-sub="${sub}" value="${v ?? ''}" style="width:4rem">`;
-    f.innerHTML = `<legend></legend>`
-      + modes.map((k) => `<label>${k} <select data-k="${k}">${MODES.map((m) => `<option${(s[k] || (k === 'scalarMode' ? 'position' : 'speed')) === m ? ' selected' : ''}>${m}</option>`).join('')}</select></label>`).join('')
-      + `<label><input type=checkbox data-k="inverted" ${s.inverted ? 'checked' : ''}> Invert</label>`
-      + `<label>Range ${num('range', 'min', s.range?.min)}–${num('range', 'max', s.range?.max)}</label>`
-      + `<label>Floor / ceiling ${num('cutoff', 'min', s.cutoff?.min)}–${num('cutoff', 'max', s.cutoff?.max)}</label>`
-      + `<label>Max intensity % ${num('maxIntensity', '', s.maxIntensity ?? 70)}</label>`
-      + `<label><input type=checkbox data-k="rampUp" ${s.rampUp === false ? '' : 'checked'}> Ramp up (2 s)</label>`;
-    f.querySelector('legend').textContent = `${dev.name} (${(dev.features || []).join(', ')})`;
-    return f;
-  }));
-  $('#bpSave').hidden = !list.length;
-}
-$('#bpSave').onclick = () => {
-  const all = { ...(data.buttplug?.deviceSettings || {}) };
-  for (const f of document.querySelectorAll('#bpDevices fieldset[data-key]')) {
-    const s = { ...(all[f.dataset.key] || {}) };
-    for (const el of f.querySelectorAll('[data-k]')) {
-      const k = el.dataset.k;
-      if (el.type === 'checkbox') s[k] = el.checked;
-      else if (el.dataset.sub) {
-        if (el.value === '') delete s[k];
-        else s[k] = { ...(s[k] || {}), [el.dataset.sub]: +el.value };
-      } else s[k] = el.type === 'number' ? +el.value : el.value;
-    }
-    all[f.dataset.key] = s;
-  }
-  post({ kind: 'buttplug', settings: { deviceSettings: all } });
-};
 load(true);
 setInterval(() => load(false), 2000);
 </script>

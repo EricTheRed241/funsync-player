@@ -248,21 +248,3 @@ export function getAxisBadges(companions) {
   if (!companions || companions.length === 0) return [];
   return companions.map(c => c.axis.label);
 }
-
-/**
- * Map an axis type to the appropriate Buttplug device feature.
- *
- * @param {string} tcode — TCode axis identifier (e.g. 'R0', 'L1', 'V0')
- * @returns {'linear'|'rotate'|'vibrate'} device feature type
- */
-export function tcodeToFeature(tcode) {
-  if (!tcode) return 'linear';
-  const prefix = tcode.charAt(0).toUpperCase();
-  switch (prefix) {
-    case 'L': return 'linear';
-    case 'R': return 'rotate';
-    case 'V': return 'vibrate';
-    case 'A': return 'linear';
-    default: return 'linear';
-  }
-}

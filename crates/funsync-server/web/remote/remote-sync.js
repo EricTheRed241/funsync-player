@@ -173,7 +173,7 @@ export class RemoteSyncClient {
 
   /**
    * Per-device offset adjustment from the phone (F4). `device` is the
-   * kind key the desktop's device-status list uses (buttplug/tcode);
+   * kind key the desktop's device-status list uses (tcode);
    * ms is clamped desktop-side (untrusted LAN input).
    */
   sendSetOffset(device, ms) {
