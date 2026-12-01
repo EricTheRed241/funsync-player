@@ -33,7 +33,7 @@ pub fn apply(associations: &Value, videos: &mut [Video]) {
                         Some(Axis {
                             axis: axis.clone(),
                             path: p.to_string(),
-                            generated: p.contains(".generated."),
+                            generated: crate::scan::is_generated_name(p),
                         })
                     })
                     .collect();

@@ -52,19 +52,22 @@ export const OPTIONAL_UPGRADE_AXES = Object.freeze([
 
 /**
  * Companion path next to a primary funscript.
- * `video.funscript` → `video.generated.twist.funscript`.
+ * `video.funscript` → `video.generated.twist.funscript`, or with the
+ * generator's version (since 2026-12-01) `video.generated-v3.twist.funscript`.
  * A call with `video.generated.twist.funscript` still yields
  * `video.generated.roll.funscript`, not a doubled marker.
  *
  * @param {string} scriptPath
  * @param {string} suffix
+ * @param {string} [generator] — e.g. `twist-guided-stroke-v3`; its `-vN` goes into the name
  * @returns {string}
  */
-export function companionPathForScript(scriptPath, suffix) {
+export function companionPathForScript(scriptPath, suffix, generator) {
   if (!scriptPath || !suffix) return '';
   const idx = Math.max(scriptPath.lastIndexOf('/'), scriptPath.lastIndexOf('\\'));
   const dir = idx >= 0 ? scriptPath.slice(0, idx + 1) : '';
-  return `${dir}${getBaseName(scriptPath)}.generated.${suffix}.funscript`;
+  const version = /-v(\d+)$/.exec(generator || '')?.[1];
+  return `${dir}${getBaseName(scriptPath)}.generated${version ? `-v${version}` : ''}.${suffix}.funscript`;
 }
 
 /**
@@ -253,7 +256,7 @@ export function planUpgrade({
         skipped.push({ suffix: axis.suffix, tcode: axis.tcode, path, reason: 'too-short' });
         continue;
       }
-      writes.push({ suffix: axis.suffix, tcode: axis.tcode, mode: axis.mode, path, actions: guided.actions, segments: null, generator: guided.generator });
+      writes.push({ suffix: axis.suffix, tcode: axis.tcode, mode: axis.mode, path: companionPathForScript(primaryPath, axis.suffix, guided.generator), actions: guided.actions, segments: null, generator: guided.generator });
       continue;
     }
     const phase = axisPhase(axis.tcode);

@@ -47,7 +47,7 @@ if (!process.execArgv.includes('--disable-warning=MODULE_TYPELESS_PACKAGE_JSON')
   process.exit(relaunch.status ?? 1);
 }
 const { createNoise1D } = await import('../shared/motion-source.js');
-const { parseAxisSuffix, getBaseName } = await import('../shared/multi-axis.js');
+const { parseAxisSuffix, getBaseName, isGeneratedCompanion } = await import('../shared/multi-axis.js');
 const { handmadeAxisSuffixes } = await import('../shared/handmade-axes.js');
 const {
   planUpgrade,
@@ -198,6 +198,16 @@ async function existingSuffixes(anchor) {
   return suffixes;
 }
 
+/** The anchor's generated companions of one axis, any version (`.generated.`, `.generated-v3.`). */
+async function generatedFiles(anchor, suffix) {
+  const dir = path.dirname(anchor);
+  const base = getBaseName(anchor).toLowerCase();
+  return (await listDir(dir))
+    .filter((n) => !n.startsWith('._') && isGeneratedCompanion(n) && parseAxisSuffix(n)?.suffix === suffix
+      && getBaseName(n).toLowerCase() === base)
+    .map((n) => path.join(dir, n));
+}
+
 async function fileExists(p) {
   try {
     await fs.access(p);
@@ -315,7 +325,7 @@ axis embedded in a script): hand-made beats generated per axis.`);
       for (const suffix of existing) {
         if (only && !only.includes(suffix)) continue;
         // An axis with a hand-made script in the folder is skipped by planUpgrade.
-        if (await fileExists(companionPathForScript(anchor, suffix))) {
+        if ((await generatedFiles(anchor, suffix)).length > 0) {
           existing.delete(suffix);
           replaced.add(suffix);
         }
@@ -376,8 +386,8 @@ axis embedded in a script): hand-made beats generated per axis.`);
   const byPath = new Map();
   for (const p of planned) {
     for (const file of serialiseUpgradeWrites(p.plan.writes)) {
-      const target = companionPathForScript(p.anchor, file.suffix);
       const write = p.plan.writes.find((w) => w.suffix === file.suffix);
+      const target = write.path;
       byPath.set(target, {
         ...file.content,
         inverted: false,
@@ -389,7 +399,7 @@ axis embedded in a script): hand-made beats generated per axis.`);
           ...(write?.generator ? { generator: write.generator } : {}),
           seed: write?.generator ? sceneSeed(p.anchor) : seed,
         },
-        replaces: p.replaced.has(file.suffix),
+        replaces: p.replaced.has(file.suffix) ? await generatedFiles(p.anchor, file.suffix) : null,
       });
     }
   }
@@ -397,17 +407,17 @@ axis embedded in a script): hand-made beats generated per axis.`);
   let wrote = 0;
   let backedUp = 0;
   for (const [target, { replaces, ...content }] of byPath) {
-    if (await fileExists(target)) {
-      if (!replaces) {
-        console.log(`skip   ${target}  (appeared before write)`);
-        continue;
-      }
-      // Keep the previous generated file, named after what made it (the first backup of a tag stays).
-      const backup = `${target}.${await generatorTag(target)}`;
-      if (!(await fileExists(backup))) {
-        await fs.rename(target, backup);
-        backedUp++;
-      }
+    if (!replaces && await fileExists(target)) {
+      console.log(`skip   ${target}  (appeared before write)`);
+      continue;
+    }
+    // Keep each previous generated file of the axis (any version), named after what made it;
+    // when that backup already exists, the file goes (the first backup of a tag stays).
+    for (const old of replaces || []) {
+      const backup = `${old}.${await generatorTag(old)}`;
+      if (await fileExists(backup)) await fs.rm(old);
+      else await fs.rename(old, backup);
+      backedUp++;
     }
     await fs.mkdir(path.dirname(target), { recursive: true });
     const tmp = `${target}.tmp`;

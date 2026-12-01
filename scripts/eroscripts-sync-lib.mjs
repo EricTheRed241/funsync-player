@@ -162,7 +162,7 @@ export function queryVariants(videoName, creator = null) {
  */
 export function normalisedBase(fileName, creator = null) {
   let s = getBaseName(path.basename(String(fileName || '')));
-  s = stripExt(s).replace(/\.generated$/i, '');
+  s = stripExt(s).replace(/\.generated(?:-v\d+)?$/i, '');
   s = stripFormatTags(s.replace(BRACKETS_RE, ' '));
   s = stripCreator(collapse(s.replace(/_/g, ' ')), creator);
   s = collapse(s.replace(/[.\-–]+/g, ' '));
@@ -222,7 +222,7 @@ export function scriptLengthMs(script) {
 
 const isFunscript = (name) => /\.funscript$/i.test(name);
 const isZip = (name) => /\.zip$/i.test(name);
-const isGeneratedName = (name) => /\.generated\.[^.]+\.funscript$/i.test(name);
+const isGeneratedName = (name) => /\.generated(?:-v\d+)?\.[^.]+\.funscript$/i.test(name);
 const axisOf = (name) => (isGeneratedName(name) ? null : parseAxisSuffix(path.basename(name)));
 
 /** Read a file's script entries: a funscript itself, or the funscripts in a zip. */

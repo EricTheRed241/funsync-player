@@ -128,15 +128,18 @@ export function getBaseName(filepath) {
     const suffix = base.slice(dotIdx + 1).toLowerCase();
     if (_suffixMap.has(suffix)) {
       base = base.slice(0, dotIdx);
-      if (base.toLowerCase().endsWith('.generated')) base = base.slice(0, -'.generated'.length);
+      base = base.replace(GENERATED_MARK_RE, '');
     }
   }
 
   return base;
 }
 
+/** `<stem>.generated` or `<stem>.generated-v<N>` (versioned generators, since 2026-12-01). */
+export const GENERATED_MARK_RE = /\.generated(?:-v\d+)?$/i;
+
 /**
- * True for a generated companion, `<stem>.generated.<axis>.funscript`, as
+ * True for a generated companion, `<stem>.generated[-vN].<axis>.funscript`, as
  * written by `npm run upgrade:axes`. Every other companion is hand-made.
  *
  * @param {string} file — filename or path
@@ -146,7 +149,7 @@ export function isGeneratedCompanion(file) {
   const filename = String(file || '').split(/[\\/]/).pop() || '';
   if (!parseAxisSuffix(filename)) return false;
   const stem = filename.slice(0, -'.funscript'.length);
-  return stem.slice(0, stem.lastIndexOf('.')).toLowerCase().endsWith('.generated');
+  return GENERATED_MARK_RE.test(stem.slice(0, stem.lastIndexOf('.')));
 }
 
 /**
