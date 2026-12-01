@@ -17,5 +17,7 @@ path = "src/main.rs"
 [dependencies]
 # The access-PIN gate, the login page, the HTTP plumbing and the flags.
 scout-report = { path = "../scout-report" }
+# The probe's HTTP/1.1 request (video_tags::http).
+video-tags = { path = "../video-tags" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

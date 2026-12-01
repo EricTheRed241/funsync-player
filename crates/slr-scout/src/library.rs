@@ -29,11 +29,11 @@ pub struct UserConfig {
     pub sources: Vec<Source>,
 }
 
-/// Settings live under `settings` (electron-conf); a bare settings object is
-/// accepted too.
+/// The parts of a parsed `config.json` the scouts use (`settings.library`).
 pub fn from_json(config: &Value) -> UserConfig {
-    let settings = config.get("settings").unwrap_or(config);
-    let library = settings.get("library").unwrap_or(&Value::Null);
+    let library = video_tags::config::settings(config)
+        .get("library")
+        .unwrap_or(&Value::Null);
     let tag_scores = library
         .get("tagScores")
         .and_then(Value::as_object)
@@ -48,18 +48,11 @@ pub fn from_json(config: &Value) -> UserConfig {
                 .collect()
         })
         .unwrap_or_default();
-    let sources = library
-        .get("sources")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|s| {
-            let path = s.get("path")?.as_str().filter(|p| !p.is_empty())?;
-            Some(Source {
-                name: s.get("name").and_then(Value::as_str).map(str::to_string),
-                path: PathBuf::from(path),
-                enabled: s.get("enabled").and_then(Value::as_bool) != Some(false),
-            })
+    let sources = video_tags::config::sources(config)
+        .map(|(path, s)| Source {
+            name: s.get("name").and_then(Value::as_str).map(str::to_string),
+            path: PathBuf::from(path),
+            enabled: s.get("enabled").and_then(Value::as_bool) != Some(false),
         })
         .collect();
     UserConfig {

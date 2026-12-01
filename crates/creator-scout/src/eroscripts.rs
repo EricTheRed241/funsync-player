@@ -61,8 +61,6 @@ const HOSTS: &[(&str, &str)] = &[
     ("faptap.net", "faptap"),
 ];
 
-const VIDEO_EXTS: &[&str] = &["mp4", "m4v", "mkv", "webm", "mov"];
-
 /// A topic as the feed lists it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Topic {
@@ -195,7 +193,7 @@ pub fn search(
     pacer.wait();
     let req = Request::get(format!(
         "{base}/search.json?q={}",
-        slr_scout::text::url_encode(query)
+        video_tags::http::url_encode(query)
     ))
     .header("Cookie", format!("_t={cookie}"))
     .header("Accept", "application/json");
@@ -219,10 +217,14 @@ fn domain(url: &str) -> Option<String> {
     Some(host.trim_start_matches("www.").to_string())
 }
 
+/// A direct link to a video the scouts download (`video_tags::library::VIDEO_EXTS`).
 fn is_video_path(url: &str) -> bool {
     let path = url.split(['?', '#']).next().unwrap_or(url);
-    path.rsplit_once('.')
-        .is_some_and(|(_, ext)| VIDEO_EXTS.iter().any(|v| ext.eq_ignore_ascii_case(v)))
+    path.rsplit_once('.').is_some_and(|(_, ext)| {
+        video_tags::library::VIDEO_EXTS
+            .iter()
+            .any(|v| ext.eq_ignore_ascii_case(v))
+    })
 }
 
 /// A link's host name; `None` for links that aren't videos or video pages.

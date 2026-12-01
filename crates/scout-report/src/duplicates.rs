@@ -1536,7 +1536,7 @@ pub fn delete(user_data: &Path) -> Result<Value, (u16, String)> {
     let mut bytes = 0u64;
     let mut errors = Vec::new();
     for (del, keep, size) in &p.delete {
-        match backend.delete_duplicate(&Value::String(del.clone()), &Value::String(keep.clone())) {
+        match backend.delete_duplicate(del, keep) {
             Ok(()) => {
                 done.insert(del.clone());
                 bytes += size;

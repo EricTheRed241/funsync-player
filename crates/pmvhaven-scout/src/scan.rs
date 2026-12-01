@@ -341,7 +341,7 @@ mod tests {
     fn scorer(config: serde_json::Value, creators: &[&str]) -> Scorer {
         Scorer::new(
             &slr_scout::prefs::load().unwrap(),
-            &library::from_json(&config),
+            &library::from_json(&serde_json::json!({ "settings": config })),
             creators.iter().map(|c| c.to_string()).collect(),
         )
     }

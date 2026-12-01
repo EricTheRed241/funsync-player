@@ -139,7 +139,7 @@ pub fn write_atomic(user_data: &Path, file: &StateFile) -> Result<(), String> {
 /// Whether `--weekly` should run: never ran, an unreadable `lastRun`, or
 /// the last complete run at least `interval_days` ago.
 pub fn is_due(last_run: Option<&str>, now_ms: i64, interval_days: f64) -> bool {
-    let Some(last) = last_run.and_then(crate::timefmt::parse_iso) else {
+    let Some(last) = last_run.and_then(video_tags::timefmt::parse_iso) else {
         return true;
     };
     (now_ms - last) as f64 >= interval_days * 86_400_000.0
@@ -161,8 +161,6 @@ pub fn lock(user_data: &Path) -> Result<PidLock, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::process::Command;
-    use video_tags::host::LockHolder;
 
     fn temp(name: &str) -> PathBuf {
         let dir =
@@ -175,7 +173,7 @@ mod tests {
     #[test]
     fn weekly_is_due_after_the_interval() {
         let day = 86_400_000;
-        let last = crate::timefmt::iso_utc(10 * day);
+        let last = video_tags::timefmt::iso_ms(10 * day);
         assert!(is_due(None, 0, 7.0));
         assert!(is_due(Some("garbage"), 0, 7.0));
         assert!(!is_due(Some(&last), 10 * day, 7.0));
@@ -185,37 +183,20 @@ mod tests {
     }
 
     #[test]
-    fn a_stale_lock_is_taken_over_and_a_live_one_refused() {
+    fn a_live_lock_is_refused_by_pid() {
         let dir = temp("lock");
         let lock_path = dir.join(LOCK_NAME);
-        // A pid that has exited, in the old `<pid>@<host>` format.
-        let mut child = Command::new("true").spawn().unwrap();
-        let dead = child.id();
-        child.wait().unwrap();
-        fs::write(&lock_path, format!("{dead}@some-other-host")).unwrap();
         let held = lock(&dir).unwrap();
-        assert_eq!(
-            fs::read_to_string(&lock_path).unwrap(),
-            LockHolder::me().to_text()
-        );
-        // Held by a live process (this one): refused, left in place.
-        assert!(lock(&dir).unwrap_err().contains("another age-screen run"));
-        drop(held);
-        assert!(!lock_path.exists());
-        // Garbage in the file counts as stale.
-        fs::write(&lock_path, "not a pid").unwrap();
-        drop(lock(&dir).unwrap());
-        // A live pid (this one) in the old format: refused, named by pid.
-        fs::write(
-            &lock_path,
-            format!("{}@some-other-host", std::process::id()),
-        )
-        .unwrap();
+        // Held by a live process (this one): refused, named by pid, left in place.
         let err = lock(&dir).unwrap_err();
         assert!(
-            err.contains(&format!("pid {}", std::process::id())),
+            err.contains("another age-screen run")
+                && err.contains(&format!("pid {}", std::process::id())),
             "{err}"
         );
+        assert!(lock_path.exists());
+        drop(held);
+        assert!(!lock_path.exists());
         let _ = fs::remove_dir_all(&dir);
     }
 

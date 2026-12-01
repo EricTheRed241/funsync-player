@@ -85,7 +85,7 @@ pub fn decide(p_minor: f64, favorite: bool, prefs: &Prefs) -> Action {
 mod tests {
     use super::*;
     use crate::state::Entry;
-    use serde_json::{Map, json};
+    use serde_json::Map;
     use std::collections::HashMap;
 
     fn prefs() -> Prefs {
@@ -98,7 +98,7 @@ mod tests {
 
     fn video(id: &str, path: &str, rating: f64) -> Video {
         Video {
-            id: json!(id),
+            id: id.into(),
             path: path.into(),
             favorite: false,
             rating,

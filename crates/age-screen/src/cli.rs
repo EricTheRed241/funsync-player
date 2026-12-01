@@ -12,7 +12,7 @@ Usage:
   npm run age:screen -- --dry-run   [--limit N] [options]
   npm run age:screen -- --list      [--user-data <dir>]
 
-Needs FunSync running (its backend serves the video list and applies the
+Needs the FunSync server running (it serves the video list and applies the
 ratings and playlist adds). Each video is screened once: again only when its
 file size changes. For each new video, 12 frames spread over it (the left eye
 of VR) make a contact sheet; a judge (an omp run with one subagent per batch
@@ -53,7 +53,7 @@ A judge failure or a missing or invalid results file leaves those videos
 unscreened: the next run tries them again. Applying a verdict waits up to 3
 minutes for an app that is restarting before that video counts as unscreened.
 
-Exit codes: 0 ok (or not due), 1 error, 2 backend not reachable or videos left
+Exit codes: 0 ok (or not due), 1 error, 2 server not reachable or videos left
 unscreened.
 ";
 

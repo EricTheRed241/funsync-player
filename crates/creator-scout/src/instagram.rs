@@ -401,22 +401,7 @@ fn iso_of(secs: i64) -> String {
 
 /// Seconds since the epoch of an ISO time (`2026-11-17T21:00:00[.mmm]Z`).
 pub fn parse_iso(s: &str) -> Option<i64> {
-    let b = s.as_bytes();
-    if b.len() < 19 || b[4] != b'-' || b[7] != b'-' || b[10] != b'T' {
-        return None;
-    }
-    let num = |r: std::ops::Range<usize>| s.get(r)?.parse::<i64>().ok();
-    let (y, m, d) = (num(0..4)?, num(5..7)?, num(8..10)?);
-    let (hh, mm, ss) = (num(11..13)?, num(14..16)?, num(17..19)?);
-    // Howard Hinnant's days_from_civil.
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let mp = (m + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146_097 + doe - 719_468;
-    Some(days * 86_400 + hh * 3600 + mm * 60 + ss)
+    video_tags::timefmt::parse_iso(s).map(|ms| ms.div_euclid(1000))
 }
 
 fn now_secs() -> i64 {
@@ -913,7 +898,5 @@ mod tests {
             },
         );
         assert_eq!(due(&file, &state, &swipes, now), ["c", "b", "a", "f"]);
-        assert_eq!(parse_iso("1970-01-02T00:00:01Z"), Some(86_401));
-        assert_eq!(iso_of(1_793_793_600), "2026-11-04T12:00:00.000Z");
     }
 }

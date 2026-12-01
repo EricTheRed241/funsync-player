@@ -56,9 +56,12 @@ pub fn unversioned(name: &str) -> String {
     name.to_string()
 }
 
-pub const VIDEO_EXTS: [&str; 11] = [
-    ".mp4", ".m4v", ".mkv", ".webm", ".avi", ".mov", ".mp3", ".wav", ".ogg", ".flac", ".m4a",
-];
+/// Whether a lower-case extension with its dot (`.mp4`) is media the library
+/// pairs with scripts (`video_tags::library::LIBRARY_EXTS`).
+pub fn is_video_ext(ext: &str) -> bool {
+    ext.strip_prefix('.')
+        .is_some_and(|e| video_tags::library::LIBRARY_EXTS.contains(&e))
+}
 pub const SUBTITLE_EXTS: [&str; 2] = [".srt", ".vtt"];
 const SCOUT_SIDECAR: &str = "eroscripts.json";
 const FAPTAP_SIDECAR: &str = "faptap.json";
@@ -332,7 +335,7 @@ pub fn scan_library(sources: &[Source]) -> ScanResult {
     let mut video_stems_by_dir: HashMap<&str, Vec<String>> = HashMap::new();
     for e in &entries {
         let ext = ext_of(e);
-        if !VIDEO_EXTS.contains(&ext.as_str()) {
+        if !is_video_ext(&ext) {
             continue;
         }
         let vstem = stem(&e.name, &ext);
@@ -477,7 +480,7 @@ pub fn scan_library(sources: &[Source]) -> ScanResult {
     let mut videos = Vec::new();
     for e in &entries {
         let ext = ext_of(e);
-        if !VIDEO_EXTS.contains(&ext.as_str()) {
+        if !is_video_ext(&ext) {
             continue;
         }
         let base = normalize_name(stem(&e.name, &ext));
