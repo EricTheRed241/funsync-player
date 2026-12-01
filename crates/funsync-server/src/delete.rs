@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use unicode_normalization::UnicodeNormalization;
 
 use crate::data::{Library, write_atomic};
-use crate::scan::{AXIS_SUFFIXES, SUBTITLE_EXTS, VIDEO_EXTS, is_apple_double};
+use crate::scan::{AXIS_SUFFIXES, SUBTITLE_EXTS, VIDEO_EXTS, is_apple_double, unversioned};
 
 pub const REJECTED_FILE: &str = "eroscripts-scout-rejected.json";
 const LEFTOVERS: [&str; 3] = ["eroscripts.json", "faptap.json", ".ds_store"];
@@ -162,7 +162,7 @@ pub fn delete_video(
     let hits: Vec<String> = rd
         .flatten()
         .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| !is_apple_double(n) && wanted.contains(&fold(n)))
+        .filter(|n| !is_apple_double(n) && wanted.contains(&fold(&unversioned(n))))
         .collect();
     if !hits.iter().any(|n| fold(n) == fold(&name)) {
         return Ok(Vec::new());

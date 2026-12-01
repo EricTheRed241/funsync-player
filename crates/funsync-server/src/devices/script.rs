@@ -136,22 +136,40 @@ pub fn orgasm(cfg: &Value) -> Option<Vec<(String, Vec<Action>)>> {
 }
 
 /// Axis companions next to a script: `<stem>.<axis>.funscript` and
-/// `<stem>.generated.<axis>.funscript`.
+/// `<stem>.generated[-vN].<axis>.funscript`.
 fn companions(script: &str) -> Vec<Axis> {
-    let stem = script.strip_suffix(".funscript").unwrap_or(script);
+    let p = std::path::Path::new(script);
+    let (Some(dir), Some(stem)) = (p.parent(), p.file_stem().and_then(|s| s.to_str())) else {
+        return Vec::new();
+    };
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
     let mut out = Vec::new();
-    for (axis, _) in AXES {
-        for (generated, mid) in [(false, ""), (true, "generated.")] {
-            let path = format!("{stem}.{mid}{axis}.funscript");
-            if std::path::Path::new(&path).is_file() {
-                out.push(Axis {
-                    axis: axis.into(),
-                    path,
-                    generated,
-                });
-            }
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let Some((head, axis)) = name
+            .strip_suffix(".funscript")
+            .and_then(|n| n.rsplit_once('.'))
+        else {
+            continue;
+        };
+        if name.starts_with("._") || !AXES.iter().any(|a| a.0 == axis) {
+            continue;
+        }
+        let (base, generated) = match crate::scan::strip_generated(head) {
+            Some(b) => (b, true),
+            None => (head, false),
+        };
+        if base == stem {
+            out.push(Axis {
+                axis: axis.into(),
+                path: dir.join(&name).to_string_lossy().into_owned(),
+                generated,
+            });
         }
     }
+    out.sort_by(|a, b| a.path.cmp(&b.path));
     out
 }
 

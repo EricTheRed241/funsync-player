@@ -17,6 +17,45 @@ use unicode_normalization::UnicodeNormalization;
 pub const AXIS_SUFFIXES: [&str; 10] = [
     "surge", "sway", "twist", "roll", "pitch", "vib", "lube", "pump", "suction", "valve",
 ];
+
+/// `<stem>.generated` or `<stem>.generated-v<N>` (a versioned generator, since
+/// 2026-12-01) → `<stem>`; None for anything else.
+pub fn strip_generated(st: &str) -> Option<&str> {
+    const MARK: &str = ".generated";
+    let lower = st.to_ascii_lowercase();
+    let i = lower.rfind(MARK)?;
+    let rest = &lower[i + MARK.len()..];
+    let ok = rest.is_empty()
+        || rest
+            .strip_prefix("-v")
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    ok.then(|| &st[..i])
+}
+
+/// True for a generated companion's file name or path (`….generated[-vN].<axis>.funscript`).
+pub fn is_generated_name(name: &str) -> bool {
+    let name = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    let Some(no_ext) = name.strip_suffix(".funscript") else {
+        return false;
+    };
+    no_ext
+        .rsplit_once('.')
+        .is_some_and(|(stem, _)| strip_generated(stem).is_some())
+}
+
+/// A companion name with its generator version dropped
+/// (`T.generated-v3.twist.funscript` → `T.generated.twist.funscript`); others as given.
+pub fn unversioned(name: &str) -> String {
+    if let Some((head, tail)) = name
+        .strip_suffix(".funscript")
+        .and_then(|n| n.rsplit_once('.'))
+        && let Some(stem) = strip_generated(head)
+    {
+        return format!("{stem}.generated.{tail}.funscript");
+    }
+    name.to_string()
+}
+
 pub const VIDEO_EXTS: [&str; 11] = [
     ".mp4", ".m4v", ".mkv", ".webm", ".avi", ".mov", ".mp3", ".wav", ".ogg", ".flac", ".m4a",
 ];
@@ -336,8 +375,8 @@ pub fn scan_library(sources: &[Source]) -> ScanResult {
         let mut ambiguous_dot = false;
         let (video_base, variant_label) = if is_axis {
             let mut st = &name_no_ext[..dot_idx.unwrap_or(0)];
-            if st.to_lowercase().ends_with(".generated") {
-                st = &st[..st.len() - ".generated".len()];
+            if let Some(s) = strip_generated(st) {
+                st = s;
                 generated = true;
             }
             (normalize_name(st), None)
@@ -871,6 +910,7 @@ mod tests {
         touch(t.path(), "s/Scene.funscript", "");
         touch(t.path(), "s/Scene.twist.funscript", "");
         touch(t.path(), "s/Scene.generated.roll.funscript", "");
+        touch(t.path(), "s/Scene.generated-v3.pitch.funscript", "");
         touch(t.path(), "s/._Scene.mp4", "");
         touch(t.path(), "s/._Scene.funscript", "");
         let r = scan(t.path());
@@ -881,10 +921,15 @@ mod tests {
                 .iter()
                 .map(|a| (a.axis.as_str(), a.generated))
                 .collect::<Vec<_>>(),
-            [("roll", true), ("twist", false)]
+            [("pitch", true), ("roll", true), ("twist", false)]
         );
         assert!(r.unmatched_funscripts.is_empty());
-        assert_eq!(r.all_funscripts.len(), 3);
+        assert_eq!(r.all_funscripts.len(), 4);
+        assert_eq!(
+            unversioned("A.b.generated-v12.twist.funscript"),
+            "A.b.generated.twist.funscript"
+        );
+        assert!(!is_generated_name("Scene.generated-vx.twist.funscript"));
     }
 
     #[test]
