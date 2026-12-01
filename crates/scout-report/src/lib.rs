@@ -11,7 +11,8 @@
 //! right swipe: waiting, waiting on SLR, downloaded lately, or turned down.
 //! Reads `eroscripts-scout-state.json`, `eroscripts-scout.json`,
 //! `eroscripts-scout-frames.json`, `slr-scout.json`, `vrb-scout.json`,
-//! `pmvhaven-scout.json`, `faptap-scout.json`, `creators.json` and `config.json` in userData on every
+//! `pmvhaven-scout.json`, `faptap-scout.json`, `creators.json`, `config.json` and
+//! `deck-picture-checks.json` (crate::picture_checks) in userData on every
 //! request (the Duplicates tab also `scene-frame-cache.json`, `scene-probe-cache.json`,
 //! `vr-dims-cache.json` and `eroscripts-links.json`), and serves the scouts' preview frames
 //! (`scout-frames/`) and the creators' pictures (`creator-pictures/`, crate::creator_pictures).
@@ -36,6 +37,7 @@ pub mod frames;
 pub mod free_space;
 pub mod gate;
 pub mod library;
+pub mod picture_checks;
 pub mod report;
 pub mod scenes;
 pub mod server;

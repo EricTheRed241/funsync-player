@@ -684,6 +684,35 @@ function peopleNames(c) {
   return c.people && c.people.length ? c.people.map((p) => p.name).join(', ') : null;
 }
 
+/** A card's dots: one per picture, `on` the shown one. */
+function dotsNode(n, on) {
+  return el('div', { class: 'dots' }, Array.from({ length: n }, (_, i) => el('span', { class: i === on ? 'on' : null })));
+}
+
+/** A picture of card `c` that won't load (gone from its host, not an image) leaves the card for
+ *  this page: `img` shows the picture after it instead, and "Image unavailable" only when none
+ *  is left. deck:pictures (picture_checks.rs) takes the ones it finds broken off the deal. */
+function dropPicture(c, media, img, isTop) {
+  const imgs = c.images || [];
+  const i = imgs.indexOf(img.getAttribute('src'));
+  if (i < 0 || imgs.length < 2) {
+    media.classList.remove('loading');
+    media.classList.add('broken');
+    return;
+  }
+  imgs.splice(i, 1);
+  const shown = isTop ? (image > i ? image - 1 : image) % imgs.length : 0;
+  if (isTop) image = shown;
+  img.src = imgs[shown];
+  media.classList.toggle('loading', !img.complete);
+  media.querySelector(':scope > .dots')?.remove();
+  if (imgs.length > 1) media.append(dotsNode(imgs.length, shown));
+  for (const p of media.querySelectorAll('.person')) {
+    p.dataset.image = imgs.indexOf(p.querySelector('img').getAttribute('src'));
+    p.classList.toggle('on', isTop && Number(p.dataset.image) === shown);
+  }
+}
+
 function cardNode(c, isTop) {
   if (isLibrary(c)) return libraryCardNode(c, isTop);
   if (isPair(c)) return pairCardNode(c, isTop);
@@ -692,13 +721,11 @@ function cardNode(c, isTop) {
   if (imgs.length) {
     // The shown picture outranks the lookahead's (set before src, so the fetch starts with it).
     const img = el('img', { alt: '', draggable: 'false', decoding: 'async', fetchpriority: isTop ? 'high' : null, src: imgs[isTop ? image : 0] });
-    img.addEventListener('error', () => { media.classList.remove('loading'); media.classList.add('broken'); });
+    img.addEventListener('error', () => dropPicture(c, media, img, isTop));
     img.addEventListener('load', () => media.classList.remove('loading', 'broken'));
     if (!img.complete) media.classList.add('loading');
     media.append(img);
-    if (imgs.length > 1) {
-      media.append(el('div', { class: 'dots' }, imgs.map((_, i) => el('span', { class: i === (isTop ? image : 0) ? 'on' : null }))));
-    }
+    if (imgs.length > 1) media.append(dotsNode(imgs.length, isTop ? image : 0));
   } else {
     media.append(el('div', { class: 'none' }, 'No image'));
   }

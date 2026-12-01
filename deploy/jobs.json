@@ -47,6 +47,12 @@
       "steps": [["npm", "run", "-s", "pmvhaven:scout"]]
     },
     {
+      "name": "deck-pictures",
+      "schedule": "50 * * * *",
+      "timeout": "1h",
+      "steps": [["npm", "run", "-s", "deck:pictures"]]
+    },
+    {
       "name": "slr-downloads",
       "schedule": "0 4 * * 1",
       "timeout": "12h",

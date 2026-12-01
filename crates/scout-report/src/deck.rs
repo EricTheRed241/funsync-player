@@ -20,6 +20,7 @@
 
 use crate::creators::{Creators, Person};
 use crate::frames;
+use crate::picture_checks;
 use crate::report::{self, id_of, str_of, strings_of};
 use crate::scenes::{self, Covered, SceneCard};
 use crate::swipes::{self, Dir, Swipes};
@@ -505,11 +506,22 @@ impl Files {
     }
 }
 
-/// Read the files and deal the cards `deal` asks for. Dealt posts get their frames (the
-/// post's record in frames::EROSCRIPTS_FILE) and SLR scenes theirs (the scene's `frames` in
-/// slr-scout.json) after their images, then every dealt card the creators in it (`people`)
-/// and their pictures.
+/// Read the files and deal the cards `deal` asks for. Every dealt card leaves out the
+/// pictures deck:pictures found useless or repeated (crate::picture_checks), then posts get
+/// their frames (the post's record in frames::EROSCRIPTS_FILE) and SLR scenes theirs (the
+/// scene's `frames` in slr-scout.json) after their images, checked the same way, then every
+/// dealt card the creators in it (`people`) and their pictures.
 pub fn load(user_data: &Path, deal: &Deal) -> Deck {
+    let mut problems = Vec::new();
+    let checks = picture_checks::Checks::read(user_data, &mut problems);
+    let mut deck = load_with(user_data, deal, &checks);
+    problems.append(&mut deck.problems);
+    deck.problems = problems;
+    deck
+}
+
+/// `load` with these picture checks (deck:pictures passes none, to see every picture).
+pub fn load_with(user_data: &Path, deal: &Deal, checks: &picture_checks::Checks) -> Deck {
     let mut problems = Vec::new();
     let files = Files::read(user_data, &mut problems);
     let made = report::read_json(user_data, frames::EROSCRIPTS_FILE, &mut problems);
@@ -517,8 +529,8 @@ pub fn load(user_data: &Path, deal: &Deal) -> Deck {
     deck.deal(deal);
     let slr = files.scene_file(scenes::Source::Slr);
     for card in &mut deck.cards {
-        match card {
-            DeckCard::Post(p) => frames::append(
+        let (images, made_frames) = match card {
+            DeckCard::Post(p) => (
                 &mut p.images,
                 frames::urls(
                     user_data,
@@ -527,18 +539,23 @@ pub fn load(user_data: &Path, deal: &Deal) -> Deck {
                     frames::post_record(&made, p.id),
                 ),
             ),
-            DeckCard::Scene(s) if s.source == scenes::Source::Slr.name() => {
-                if let Ok(id) = s.id.parse::<u64>() {
-                    let rec = scenes::scenes(scenes::Source::Slr, slr)
-                        .find(|(sid, _)| *sid == s.id)
-                        .map_or(&Value::Null, |(_, rec)| rec);
-                    frames::append(
-                        &mut s.images,
-                        frames::urls(user_data, frames::Source::Slr, id, rec),
-                    );
-                }
+            DeckCard::Scene(s) => {
+                let slr_frames = match s.id.parse::<u64>() {
+                    Ok(id) if s.source == scenes::Source::Slr.name() => {
+                        let rec = scenes::scenes(scenes::Source::Slr, slr)
+                            .find(|(sid, _)| *sid == s.id)
+                            .map_or(&Value::Null, |(_, rec)| rec);
+                        frames::urls(user_data, frames::Source::Slr, id, rec)
+                    }
+                    _ => Vec::new(),
+                };
+                (&mut s.images, slr_frames)
             }
-            DeckCard::Scene(_) => {}
+        };
+        checks.keep(images);
+        if !made_frames.is_empty() {
+            frames::append(images, made_frames);
+            checks.keep(images);
         }
         files.creators.add_people(user_data, card);
     }
@@ -1727,14 +1744,8 @@ mod tests {
         assert_eq!(own.score, Some(10.0));
         assert_eq!(own.site, "eroscripts");
         assert_eq!(own.runtime_ms, Some(90_000));
-        assert_eq!(
-            own.images,
-            [
-                "pictures/ann/es-500.jpg",
-                "pictures/ann/ig-1.jpg",
-                "pictures/ann/es-9.jpg"
-            ]
-        );
+        // Only her post's picture: neither her own pictures nor her other posts'.
+        assert_eq!(own.images, ["pictures/ann/es-500.jpg"]);
         assert_eq!(d.remaining, plain.remaining + 1);
         // The swiped want counts until it's in the library.
         assert_eq!(d.wanted, plain.wanted + 1);
