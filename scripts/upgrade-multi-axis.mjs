@@ -16,11 +16,11 @@
 // skipped, unless --replace: then an existing `.generated.` companion is
 // written again, the previous file kept as `<file>.<its generator>`
 // (`v0-random` when it doesn't name one). --only=roll,… limits the axes.
-// A folder where any stroke script has hand-made axes (a companion
-// that isn't `.generated.`, or axes embedded in the stroke script) is
-// skipped entirely, sibling videos included: hand-made axis scripts always
-// win (`npm run prune:generated` copies them to siblings whose timing
-// matches). Companions are named `<stem>.generated.<axis>.funscript` and
+// An axis with a hand-made script anywhere in the folder (a companion that
+// isn't `.generated.`, or an axis embedded in a stroke script) is skipped
+// for every script there, sibling videos included: hand-made beats
+// generated per axis (`npm run prune:generated` copies hand-made axes to
+// siblings whose timing matches). Companions are named `<stem>.generated.<axis>.funscript` and
 // written next to the video when one is known, otherwise next to the
 // funscript.
 //
@@ -213,7 +213,7 @@ async function generatorTag(file) {
   return 'v0-random';
 }
 
-/** Hand-made axes that keep a job from generating anything.
+/** Hand-made axes of the job's folder, which it doesn't generate.
  *  `own`: its scene's (every stroke script of the same video in the script's
  *  folder, variants included, plus companions of the output anchor).
  *  `elsewhere`: other stroke scripts with hand-made axes in the script's or
@@ -256,7 +256,8 @@ quieter late; a 0% rest sits at centre and cannot last more than 10 seconds.
 Does not overwrite the stroke file. Skips an axis whose companion already exists, unless
 --replace: an existing .generated. companion is written again, the old file kept as
 <file>.<its generator>. --only limits the axes written.
-Skips a folder where any script has hand-made axes (companion files or axes embedded in the script).`);
+Skips an axis that has a hand-made script anywhere in the folder (a companion file or an
+axis embedded in a script): hand-made beats generated per axis.`);
     process.exit(paths.length === 0 ? 1 : 0);
   }
   if (!Number.isFinite(seed)) {
@@ -286,7 +287,6 @@ Skips a folder where any script has hand-made axes (companion files or axes embe
   const userData = defaultUserDataDir();
   const caches = { probe: readProbeCache(userData), stereo: readStereoCache(userData) };
   const planned = [];
-  let handmadeSkips = 0;
   for (const job of jobs) {
     let raw;
     try {
@@ -309,7 +309,7 @@ Skips a folder where any script has hand-made axes (companion files or axes embe
     if (replace) {
       for (const suffix of existing) {
         if (only && !only.includes(suffix)) continue;
-        // A hand-made companion of this axis means hand-made axes: the job is skipped below.
+        // An axis with a hand-made script in the folder is skipped by planUpgrade.
         if (await fileExists(companionPathForScript(anchor, suffix))) {
           existing.delete(suffix);
           replaced.add(suffix);
@@ -329,19 +329,16 @@ Skips a folder where any script has hand-made axes (companion files or axes embe
       seed: sceneSeed(anchor),
       only,
     });
-    if (plan.error === 'handmade-axes') {
-      if (handmade.own.length > 0) {
-        console.log(`skip ${job.script}: has hand-made axes (${handmade.own.join(', ')}), nothing generated`);
-      } else {
-        const where = [...handmade.elsewhere].map(([p, axes]) => `${path.basename(p)}: ${axes.join(', ')}`).join('; ');
-        console.log(`skip ${job.script}: hand-made axes in its folder (${where}), nothing generated`);
-      }
-      handmadeSkips++;
-      continue;
-    }
     if (plan.error) {
       console.log(`skip ${job.script}: ${plan.error}`);
       continue;
+    }
+    for (const s of plan.skipped) {
+      if (s.reason !== 'handmade') continue;
+      const where = handmade.own.includes(s.suffix)
+        ? 'its scene'
+        : [...handmade.elsewhere].filter(([, axes]) => axes.includes(s.suffix)).map(([p]) => path.basename(p)).join(', ');
+      s.why = `hand-made ${s.suffix} in ${where}`;
     }
     planned.push({ ...job, anchor, plan, replaced });
   }
@@ -349,10 +346,6 @@ Skips a folder where any script has hand-made axes (companion files or axes embe
   const writes = planned.flatMap((p) => p.plan.writes);
   const skipped = planned.flatMap((p) => p.plan.skipped);
   if (writes.length === 0 && skipped.length === 0) {
-    if (handmadeSkips > 0) {
-      console.log('\nnothing to write');
-      return;
-    }
     console.error('nothing to write');
     process.exit(1);
   }
@@ -364,7 +357,7 @@ Skips a folder where any script has hand-made axes (companion files or axes embe
     console.log(`${replacing.has(w.path) ? 'replace' : 'write'}  ${w.path}  (${MODE_LABEL[w.mode] || w.mode}${w.generator ? `: ${w.generator}` : ''})`);
   }
   for (const s of skipped) {
-    console.log(`skip   ${s.path}  (${s.reason === 'exists' ? 'already exists' : 'stroke too short'})`);
+    console.log(`skip   ${s.path}  (${s.why || (s.reason === 'exists' ? 'already exists' : 'stroke too short')})`);
   }
   if (dryRun) {
     console.log(`\n${writes.length} to write (${replacing.size} replacing), ${skipped.length} skipped (dry run)`);

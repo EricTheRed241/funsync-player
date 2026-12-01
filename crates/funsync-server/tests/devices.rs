@@ -59,7 +59,8 @@ async fn phone_playback_drives_a_tcode_websocket_device() {
         br#"{"actions":[{"at":0,"pos":0},{"at":500,"pos":100},{"at":1000,"pos":0},{"at":60000,"pos":100}]}"#,
     )
     .unwrap();
-    // A variant with its own hand-made twist and a generated roll.
+    // A variant with its own hand-made twist, a generated twist (at 0) and a
+    // generated roll.
     let flat = br#"{"actions":[{"at":0,"pos":100},{"at":60000,"pos":100}]}"#;
     for f in [
         "Scene (Soft).funscript",
@@ -68,6 +69,11 @@ async fn phone_playback_drives_a_tcode_websocket_device() {
     ] {
         std::fs::write(lib.path().join(f), flat).unwrap();
     }
+    std::fs::write(
+        lib.path().join("Scene (Soft).generated.twist.funscript"),
+        br#"{"actions":[{"at":0,"pos":0},{"at":60000,"pos":0}]}"#,
+    )
+    .unwrap();
     let (_srv, port, _data) = serve(serde_json::json!({"settings": {
         "library": {"sources": [{"id": "1", "name": "Lib", "path": lib.path(), "enabled": true}]},
         "tcode": {"transport": "websocket", "wsUrl": format!("ws://127.0.0.1:{dev_port}"),
@@ -143,8 +149,8 @@ async fn phone_playback_drives_a_tcode_websocket_device() {
             .is_err()
     );
 
-    // Switch to the variant: its own hand-made twist plays, not its
-    // generated roll.
+    // Switch to the variant: its hand-made twist plays, not its generated
+    // one; its generated roll plays too (no hand-made roll).
     phone
         .send(Message::text(r#"{"type":"switch-variant","label":"Soft"}"#))
         .await
@@ -172,7 +178,7 @@ async fn phone_playback_drives_a_tcode_websocket_device() {
             break f;
         }
     };
-    assert_eq!(f, "L09999I17 R09999I17\n");
+    assert_eq!(f, "L09999I17 R19999I17 R09999I17\n");
 
     // The status API and the dashboard (this computer only).
     let status = get(port, "/api/status").await;

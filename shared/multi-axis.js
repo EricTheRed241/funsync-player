@@ -179,9 +179,9 @@ export function listCompanionFiles(primaryPath, allFiles) {
  * Detect companion axis files from a list of filenames in the same directory.
  * Given a primary funscript (e.g. 'video.funscript'), finds all companion axes.
  *
- * Hand-made axis scripts always win: once the primary has any hand-made
- * companion, its generated companions (`video.generated.twist.funscript`)
- * are left out entirely, whatever order `allFiles` is in.
+ * Hand-made beats generated per axis: a generated companion
+ * (`video.generated.twist.funscript`) is left out when the primary has a
+ * hand-made companion of the same axis, whatever order `allFiles` is in.
  *
  * @param {string} primaryPath — path to the primary .funscript file
  * @param {string[]} allFiles — all filenames in the same directory
@@ -189,8 +189,10 @@ export function listCompanionFiles(primaryPath, allFiles) {
  */
 export function detectCompanionFiles(primaryPath, allFiles) {
   const all = listCompanionFiles(primaryPath, allFiles);
-  const handmade = all.filter((c) => !c.generated);
-  return (handmade.length > 0 ? handmade : all).map(({ path, axis }) => ({ path, axis }));
+  const handmade = new Set(all.filter((c) => !c.generated).map((c) => c.axis.suffix));
+  return all
+    .filter((c) => !c.generated || !handmade.has(c.axis.suffix))
+    .map(({ path, axis }) => ({ path, axis }));
 }
 
 /**

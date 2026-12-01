@@ -3,13 +3,12 @@
  * No DOM required — skips jsdom construction. See notes/CLAUDE.md
  * "Test environments" before changing this or adding DOM here.
  */
-// Hand-made axis scripts always win: the shared rule.
+// Which axes of a stroke script are hand-made: the shared rule.
 import { describe, it, expect } from 'vitest';
 import {
   handmadeAxisSuffixes,
   hasHandmadeAxes,
   generatedCompanionFiles,
-  preferHandmadeAxes,
   filesBeside,
 } from '../../shared/handmade-axes.js';
 
@@ -94,33 +93,6 @@ describe('generatedCompanionFiles', () => {
       '._Title.generated.pitch.funscript',
       'Title.GENERATED.Pitch.funscript',
     ])).toEqual(['Title.generated.twist.funscript', 'Title.GENERATED.Pitch.funscript']);
-  });
-});
-
-describe('preferHandmadeAxes', () => {
-  const dir = '/lib/T';
-  it('drops generated paths and fills from hand-made companions', () => {
-    const axes = { twist: `${dir}/Title.generated.twist.funscript`, roll: `${dir}/Title.generated.roll.funscript` };
-    const allFiles = [`${dir}/Title.generated.twist.funscript`, `${dir}/Title.generated.roll.funscript`, `${dir}/Title.twist.funscript`];
-    expect(preferHandmadeAxes(axes, { primaryPath: `${dir}/Title.funscript`, allFiles }))
-      .toEqual({ twist: `${dir}/Title.twist.funscript` });
-  });
-
-  it('drops every generated path when the axes are embedded', () => {
-    const axes = { twist: `${dir}/Title.generated.twist.funscript` };
-    const parsed = { actions: two, channels: { twist: two } };
-    expect(preferHandmadeAxes(axes, { primaryPath: `${dir}/Title.funscript`, parsed })).toEqual({});
-  });
-
-  it('returns the same object when there is nothing hand-made', () => {
-    const axes = { twist: `${dir}/Title.generated.twist.funscript` };
-    expect(preferHandmadeAxes(axes, { primaryPath: `${dir}/Title.funscript`, allFiles: Object.values(axes) })).toBe(axes);
-  });
-
-  it('keeps a user-picked hand-made file for an axis', () => {
-    const axes = { twist: '/elsewhere/Custom.twist.funscript' };
-    const allFiles = [`${dir}/Title.twist.funscript`];
-    expect(preferHandmadeAxes(axes, { primaryPath: `${dir}/Title.funscript`, allFiles })).toBe(axes);
   });
 });
 

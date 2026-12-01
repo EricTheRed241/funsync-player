@@ -3,10 +3,11 @@
  * No DOM required — skips jsdom construction. See notes/CLAUDE.md
  * "Test environments" before changing this or adding DOM here.
  */
-// Hand-made axis scripts always win, per folder: `npm run upgrade:axes`
-// never writes into a folder with hand-made axes, and `npm run
-// prune:generated` extracts embedded axes, copies hand-made axes to sibling
-// videos whose timing matches and archives the folder's generated files.
+// Hand-made beats generated per axis, per folder: `npm run upgrade:axes`
+// never writes an axis that has a hand-made script in the folder, and `npm
+// run prune:generated` extracts embedded axes, copies hand-made axes to
+// sibling videos whose timing matches and archives the folder's generated
+// files of those axes.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -41,11 +42,11 @@ beforeEach(() => { tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'handmade-wins-')
 afterEach(() => { fs.rmSync(tmp, { recursive: true, force: true }); });
 
 describe('planUpgrade', () => {
-  it('writes nothing for a script with hand-made axes', () => {
+  it('skips the hand-made axes and plans the others', () => {
     const plan = planUpgrade({ primaryPath: '/v/Title.funscript', strokeActions: STROKE, handmadeAxes: ['twist'] });
-    expect(plan.writes).toEqual([]);
-    expect(plan.skipped).toEqual([]);
-    expect(plan.error).toBe('handmade-axes');
+    expect(plan.error).toBeNull();
+    expect(plan.writes.map((w) => w.suffix)).toEqual(['roll', 'pitch']);
+    expect(plan.skipped).toEqual([expect.objectContaining({ suffix: 'twist', reason: 'handmade' })]);
   });
 
   it('plans as before with no hand-made axes', () => {
@@ -76,26 +77,28 @@ describe('scenes', () => {
   });
 });
 
-describe('upgrade:axes skips scenes with hand-made axes', () => {
-  it('a hand-made companion: nothing written, and it says why', () => {
+describe('upgrade:axes skips the hand-made axes of a scene', () => {
+  const generatedIn = (dir) => fs.readdirSync(p(dir)).filter((n) => n.includes('.generated.')).sort();
+
+  it('a hand-made companion: that axis is skipped, and it says why', () => {
     put('lib/A/A.mp4');
     put('lib/A/A.funscript', stroke());
     put('lib/A/A.roll.funscript', { actions: two });
     const r = run('upgrade-multi-axis.mjs', [p('lib')]);
     expect(r.code).toBe(0);
-    expect(r.out).toContain('has hand-made axes (roll), nothing generated');
-    expect(fs.readdirSync(p('lib/A')).filter((n) => n.includes('.generated.'))).toEqual([]);
+    expect(r.out).toContain(`skip   ${p('lib/A/A.generated.roll.funscript')}  (hand-made roll in its scene)`);
+    expect(generatedIn('lib/A')).toEqual(['A.generated.pitch.funscript', 'A.generated.twist.funscript']);
   });
 
-  it('axes embedded as `channels`: nothing written', () => {
+  it('an axis embedded as `channels` counts as hand-made', () => {
     put('lib/B/B.mp4');
     put('lib/B/B.funscript', stroke({ channels: { twist: { actions: two } } }));
     const r = run('upgrade-multi-axis.mjs', [p('lib')]);
-    expect(r.out).toContain('has hand-made axes (twist)');
-    expect(fs.readdirSync(p('lib/B')).filter((n) => n.includes('.generated.'))).toEqual([]);
+    expect(r.out).toContain('(hand-made twist in its scene)');
+    expect(generatedIn('lib/B')).toEqual(['B.generated.pitch.funscript', 'B.generated.roll.funscript']);
   });
 
-  it("a variant of a video with hand-made axes is skipped too; other scenes still upgrade", () => {
+  it("a variant of a video with a hand-made axis skips it too; other scenes get every axis", () => {
     put('lib/C/C.mp4');
     put('lib/C/C.funscript', stroke());
     put('lib/C/C.pitch.funscript', { actions: two });
@@ -104,9 +107,12 @@ describe('upgrade:axes skips scenes with hand-made axes', () => {
     put('lib/D/D.funscript', stroke());
     const r = run('upgrade-multi-axis.mjs', [p('lib')]);
     expect(r.code).toBe(0);
-    expect(r.out).toContain(`skip ${p('lib/C/C_hard.funscript')}: has hand-made axes (pitch)`);
-    expect(fs.readdirSync(p('lib/C')).filter((n) => n.includes('.generated.'))).toEqual([]);
-    expect(fs.readdirSync(p('lib/D')).filter((n) => n.includes('.generated.')).sort())
+    expect(r.out).toContain(`skip   ${p('lib/C/C_hard.generated.pitch.funscript')}  (hand-made pitch in its scene)`);
+    expect(generatedIn('lib/C')).toEqual([
+      'C.generated.roll.funscript', 'C.generated.twist.funscript',
+      'C_hard.generated.roll.funscript', 'C_hard.generated.twist.funscript',
+    ]);
+    expect(generatedIn('lib/D'))
       .toEqual(['D.generated.pitch.funscript', 'D.generated.roll.funscript', 'D.generated.twist.funscript']);
   });
 });
@@ -145,22 +151,24 @@ describe('prune:generated', () => {
     expect(r.code).toBe(0);
     expect(r.out).toContain(`scene    ${p('Lib/Studio/Hand/Hand.mp4')}`);
     expect(r.out).toContain(`extract  ${p('Lib/Emb/Emb.twist.funscript')}`);
-    expect(r.out).toContain(`archive  ${p('Lib/Studio/Hand/Hand_hard.generated.pitch.funscript')}`);
-    expect(r.out).toContain(`→  ${path.join(archive(), 'Lib/Studio/Hand/Hand.generated.roll.funscript')}`);
+    expect(r.out).toContain(`archive  ${p('Lib/Studio/Hand/Hand.generated.twist.funscript')}`);
+    expect(r.out).toContain(`→  ${path.join(archive(), 'Lib/Emb/Emb.generated.twist.funscript')}`);
+    expect(r.out).not.toContain('Hand.generated.roll');
+    expect(r.out).not.toContain('Hand_hard.generated.pitch');
     expect(r.out).not.toContain('Plain');
     expect(r.out).not.toContain('Apple');
     expect(r.out).toContain('2 folders with hand-made axes (2 with changes), 2 scenes with hand-made axes, 2 embedded axes to extract, '
-      + '0 hand-made axes to copy to 0 siblings, 0 siblings not timing-compatible, 4 generated files to archive (dry run');
+      + '0 hand-made axes to copy to 0 siblings, 0 siblings not timing-compatible, 2 generated files to archive (dry run');
     expect(fs.readdirSync(p('Lib'), { recursive: true }).sort()).toEqual(before);
     expect(exists('Archive')).toBe(false);
   });
 
-  it('a real run extracts, archives and writes the manifest; never overwrites', () => {
+  it('a real run extracts, archives the hand-made axes\' generated files and writes the manifest; never overwrites', () => {
     library();
     put('Lib/Emb/Emb.suck.funscript', 'pre-existing');
     const r = run('prune-generated.mjs', ['--archive', archive(), p('Lib')]);
     expect(r.code).toBe(0);
-    expect(r.out).toContain('1 embedded axes extracted, 0 hand-made axes copied to siblings, 0 siblings not timing-compatible, 4 generated files archived');
+    expect(r.out).toContain('1 embedded axes extracted, 0 hand-made axes copied to siblings, 0 siblings not timing-compatible, 2 generated files archived');
 
     // Extracted with canonical suffix; existing files and aliases kept as they were.
     expect(JSON.parse(read('Lib/Emb/Emb.twist.funscript')).actions).toEqual(two);
@@ -169,23 +177,24 @@ describe('prune:generated', () => {
     expect(exists('Lib/Emb/Emb.pitch.funscript')).toBe(false);
     expect(JSON.parse(read('Lib/Emb/Emb.funscript')).channels).toBeDefined();
 
-    // Generated companions moved, keeping the path below the library's parent.
+    // Generated companions of hand-made axes moved, keeping the path below the library's parent.
     for (const rel of [
       'Lib/Studio/Hand/Hand.generated.twist.funscript',
-      'Lib/Studio/Hand/Hand.generated.roll.funscript',
-      'Lib/Studio/Hand/Hand_hard.generated.pitch.funscript',
       'Lib/Emb/Emb.generated.twist.funscript',
     ]) {
       expect(exists(rel)).toBe(false);
       expect(exists(path.join('Archive', rel))).toBe(true);
     }
+    // Axes nothing hand-made covers keep their generated files.
+    expect(exists('Lib/Studio/Hand/Hand.generated.roll.funscript')).toBe(true);
+    expect(exists('Lib/Studio/Hand/Hand_hard.generated.pitch.funscript')).toBe(true);
     expect(exists('Lib/Studio/Hand/Hand.twist.funscript')).toBe(true);
     expect(exists('Lib/Studio/Hand/._Hand.generated.pitch.funscript')).toBe(true);
     expect(exists('Lib/Plain/Plain.generated.twist.funscript')).toBe(true);
     expect(exists('Lib/Apple/Apple.generated.twist.funscript')).toBe(true);
 
     const manifest = read('Archive/MANIFEST.txt').trim().split('\n');
-    expect(manifest).toHaveLength(5);
+    expect(manifest).toHaveLength(3);
     expect(manifest.slice(1)).toContain(
       `${p('Lib/Emb/Emb.generated.twist.funscript')}\t${path.join(archive(), 'Lib/Emb/Emb.generated.twist.funscript')}`,
     );
@@ -193,7 +202,7 @@ describe('prune:generated', () => {
     // A second run has nothing left to do and keeps the manifest.
     const again = run('prune-generated.mjs', ['--archive', archive(), p('Lib')]);
     expect(again.out).toContain('0 embedded axes extracted, 0 hand-made axes copied to siblings, 0 siblings not timing-compatible, 0 generated files archived');
-    expect(read('Archive/MANIFEST.txt').trim().split('\n')).toHaveLength(5);
+    expect(read('Archive/MANIFEST.txt').trim().split('\n')).toHaveLength(3);
   });
 
   it('planPrune leaves a scene without hand-made axes out', async () => {
@@ -220,10 +229,10 @@ describe('prune:generated', () => {
   });
 });
 
-describe('sibling videos: hand-made axes win per folder', () => {
+describe('sibling videos: hand-made axes win per folder, per axis', () => {
   const archive = () => p('Archive');
   const shifted = (ms, drop = 0) => STROKE.slice(0, STROKE.length - drop).map((a) => ({ at: a.at + ms, pos: a.pos }));
-  // FP_hard has hand-made axes; FP (another version of the scene) only generated ones.
+  // FP_hard has hand-made twist and roll; FP (another version of the scene) only generated twist and pitch.
   function folder(siblingActions, { embedded = false } = {}) {
     put('Lib/FP/FP_hard.mp4');
     if (embedded) {
@@ -254,16 +263,16 @@ describe('sibling videos: hand-made axes win per folder', () => {
     expect(timingMatch(src, null)).toBe(null);
   });
 
-  it('identical actions: the hand-made set is copied to the sibling and its generated files are archived', () => {
+  it('identical actions: the hand-made set is copied to the sibling and its generated twist is archived', () => {
     folder(STROKE.map(({ at, pos }) => ({ pos, at })));
     const r = run('prune-generated.mjs', ['--archive', archive(), p('Lib')]);
     expect(r.code).toBe(0);
     expect(r.out).toContain(`sibling  ${p('Lib/FP/FP.mp4')}\n         from FP_hard.funscript (identical actions)`);
-    expect(r.out).toContain('2 hand-made axes copied to siblings, 0 siblings not timing-compatible, 2 generated files archived');
+    expect(r.out).toContain('2 hand-made axes copied to siblings, 0 siblings not timing-compatible, 1 generated files archived');
     expect(read('Lib/FP/FP.twist.funscript')).toBe(read('Lib/FP/FP_hard.twist.funscript'));
     expect(read('Lib/FP/FP.R1.funscript')).toBe(read('Lib/FP/FP_hard.R1.funscript'));
-    expect(generatedLeft()).toEqual([]);
-    expect(exists('Archive/Lib/FP/FP.generated.pitch.funscript')).toBe(true);
+    expect(generatedLeft()).toEqual(['FP.generated.pitch.funscript']);
+    expect(exists('Archive/Lib/FP/FP.generated.twist.funscript')).toBe(true);
     expect(exists('Lib/Other/Other.generated.twist.funscript')).toBe(true);
     const again = run('prune-generated.mjs', ['--archive', archive(), p('Lib')]);
     expect(again.out).toContain('1 folders with hand-made axes (0 with changes), 2 scenes with hand-made axes');
@@ -277,14 +286,14 @@ describe('sibling videos: hand-made axes win per folder', () => {
     expect(plan.siblings[0].copy.map((c) => path.basename(c.path)).sort()).toEqual(['FP.R1.funscript', 'FP.twist.funscript']);
   });
 
-  it('a mismatch copies nothing and says so, but the generated files still go', () => {
+  it('a mismatch copies nothing and says so, but the generated twist still goes', () => {
     folder(shifted(125));
     const r = run('prune-generated.mjs', ['--archive', archive(), p('Lib')]);
     expect(r.code).toBe(0);
     expect(r.out).toContain(`sibling  ${p('Lib/FP/FP.mp4')}\n         sibling not timing-compatible, nothing copied`);
-    expect(r.out).toContain('0 hand-made axes copied to siblings, 1 siblings not timing-compatible, 2 generated files archived');
-    expect(fs.readdirSync(p('Lib/FP')).filter((n) => n.startsWith('FP.')).sort()).toEqual(['FP.funscript', 'FP.mp4']);
-    expect(generatedLeft()).toEqual([]);
+    expect(r.out).toContain('0 hand-made axes copied to siblings, 1 siblings not timing-compatible, 1 generated files archived');
+    expect(fs.readdirSync(p('Lib/FP')).filter((n) => n.startsWith('FP.')).sort())
+      .toEqual(['FP.funscript', 'FP.generated.pitch.funscript', 'FP.mp4']);
   });
 
   it('never overwrites a file that appears before the copy', async () => {
@@ -308,13 +317,14 @@ describe('sibling videos: hand-made axes win per folder', () => {
     expect(JSON.parse(read('Lib/FP/FP_hard.twist.funscript')).actions).toEqual(two);
   });
 
-  it('upgrade:axes skips the whole folder', () => {
+  it("upgrade:axes skips the folder's hand-made axes for every scene in it", () => {
     folder(shifted(125));
     for (const n of generatedLeft()) fs.rmSync(p('Lib/FP', n));
     const r = run('upgrade-multi-axis.mjs', [p('Lib')]);
     expect(r.code).toBe(0);
-    expect(r.out).toContain(`skip ${p('Lib/FP/FP.funscript')}: hand-made axes in its folder (FP_hard.funscript: roll, twist), nothing generated`);
-    expect(generatedLeft()).toEqual([]);
+    expect(r.out).toContain(`skip   ${p('Lib/FP/FP.generated.twist.funscript')}  (hand-made twist in FP_hard.funscript)`);
+    expect(r.out).toContain(`skip   ${p('Lib/FP/FP.generated.roll.funscript')}  (hand-made roll in FP_hard.funscript)`);
+    expect(generatedLeft().sort()).toEqual(['FP.generated.pitch.funscript', 'FP_hard.generated.pitch.funscript']);
     expect(fs.readdirSync(p('Lib/Other')).filter((n) => n.includes('.generated.')).length).toBeGreaterThan(1);
   });
 });

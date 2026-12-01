@@ -138,7 +138,7 @@ pub(super) struct Scene<'a> {
     pub tags: Vec<String>,
     pub likes: f64,
     pub vr: bool,
-    pub multi_axis: bool,
+    pub handmade_twist: bool,
     pub artist_in_library: bool,
     pub favourite: bool,
 }
@@ -158,7 +158,7 @@ pub(super) fn candidate_score(c: &Scene, eff: &HashMap<String, f64>, favourite_s
             ranking("artistInLibrary"),
         )
         + on(c.favourite, favourite_score)
-        + on(c.multi_axis, ranking("multiAxis"))
+        + on(c.handmade_twist, ranking("multiAxis"))
         + ranking("likesMax").min(c.likes / ranking("likesPer"))
         - on(hentai_only, ranking("hentaiOnly"))
         + tag_score_sum(&c.tags, c.title, eff);
@@ -208,7 +208,7 @@ pub(super) fn preference_scores(lib: &mut Library, cx: &Ctx) {
             tags,
             likes: record["likes"].as_f64().unwrap_or(0.0),
             vr: cx.vr[v.path.as_str()],
-            multi_axis: axis_kind(v, cx.embedded) == Some("handmade"),
+            handmade_twist: axis_kind(v, cx.embedded) == Some("handmade"),
             artist_in_library: favourite
                 || artist
                     .as_ref()
@@ -323,7 +323,7 @@ mod tests {
             "favourite counts as an artist too"
         );
         assert_eq!(base(&|s| s.artist_in_library = true), 2.0);
-        assert_eq!(base(&|s| s.multi_axis = true), 4.0);
+        assert_eq!(base(&|s| s.handmade_twist = true), 4.0);
         assert_eq!(base(&|s| s.likes = 30.0), 1.5);
         assert_eq!(base(&|s| s.likes = 500.0), 3.0, "likes capped");
         assert_eq!(

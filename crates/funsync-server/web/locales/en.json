@@ -1268,7 +1268,7 @@
       "group": "{group} group",
       "builtIn": "Built in: {rules}",
       "rules": {
-        "multiAxis": "Hand-made axes {score}",
+        "multiAxis": "Hand-made twist {score}",
         "vr": "VR {score}",
         "artistInLibrary": "Known artist {score}",
         "favouriteArtist": "Favourite artist {score}",

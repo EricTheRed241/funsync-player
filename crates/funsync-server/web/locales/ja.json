@@ -805,7 +805,7 @@
       "group": "{group} グループ",
       "builtIn": "固定: {rules}",
       "rules": {
-        "multiAxis": "手作りの軸 {score}",
+        "multiAxis": "手作りのツイスト {score}",
         "vr": "VR {score}",
         "artistInLibrary": "既知のアーティスト {score}",
         "favouriteArtist": "お気に入りアーティスト {score}",

@@ -2,7 +2,7 @@
 // scores, changed by the user; a tag without one counts 0), added to every
 // video's ◆ preference score, plus Recalculate scores. Tags of one group
 // (riding, cowgirl …) count once per video; the built-in weights that
-// aren't about a tag (VR, hand-made axes …) are shown read-only.
+// aren't about a tag (VR, hand-made twist …) are shown read-only.
 //
 // Like triage, the phone never edits the library: each change is a library
 // edit the desktop applies (queued while it isn't connected), and the desktop
@@ -59,7 +59,7 @@ export function parseTagScores(data) {
 // Built-in weights in the order the Tags view lists them.
 const RULE_ORDER = ['multiAxis', 'vr', 'artistInLibrary', 'favouriteArtist', 'likes', 'hentaiOnly'];
 
-/** The built-in weights as one line (`Hand-made axes +4 · VR +3 …`); '' when none are known. */
+/** The built-in weights as one line (`Hand-made twist +4 · VR +3 …`); '' when none are known. */
 export function formatRules(rules = {}) {
   return RULE_ORDER.filter((id) => typeof rules[id] === 'number' && rules[id] !== 0)
     .map((id) => t(`webRemote.tagScores.rules.${id}`, { score: formatTagScore(rules[id]) }))

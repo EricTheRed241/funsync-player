@@ -677,7 +677,7 @@
       "group": "Gruppe {group}",
       "builtIn": "Fest eingebaut: {rules}",
       "rules": {
-        "multiAxis": "Handgemachte Achsen {score}",
+        "multiAxis": "Handgemachter Twist {score}",
         "vr": "VR {score}",
         "artistInLibrary": "Bekannter Künstler {score}",
         "favouriteArtist": "Lieblingskünstler {score}",

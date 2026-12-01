@@ -49,7 +49,7 @@ const SECTION_ORDER: [&str; 13] = [
     "Short (<5m)",
     "Medium (5-15m)",
     "Long (15m+)",
-    "Hand-made",
+    "Hand-made twist",
     "Recently Added",
 ];
 const TRIAGE_ORDER: [&str; 4] = ["Favorites", "Top Rated", "Unrated", "Watched"];
@@ -61,13 +61,14 @@ pub struct Facts {
     pub is_3d: bool,
     pub avg_speed: f64,
     pub duration: f64,
+    /// A hand-made twist (`prefs::axis_kind`).
     pub handmade: bool,
     pub date_added: f64,
     pub score: Option<f64>,
 }
 
 impl Facts {
-    /// `embedded`: videos whose main script carries axes (`Snapshot::embedded_axes`).
+    /// `embedded`: videos whose main script embeds twist (`Snapshot::embedded_twist`).
     pub fn of(lib: &Library, v: &Video, fmt: Format, embedded: &HashSet<String>) -> Self {
         let l = lib.lib();
         let speed = v
@@ -79,7 +80,7 @@ impl Facts {
             is_3d: fmt.is_3d,
             avg_speed: speed.unwrap_or(0.0),
             duration: duration(lib, &v.path),
-            handmade: embedded.contains(&v.path) || v.axes.iter().any(|a| !a.generated),
+            handmade: crate::prefs::axis_kind(v, embedded) == Some("handmade"),
             date_added: v.date_added,
             score: l["preferenceScores"][&v.path]
                 .as_f64()
@@ -119,7 +120,7 @@ impl Facts {
         out.extend(self.speed());
         out.extend(self.length());
         if self.handmade {
-            out.push("Hand-made");
+            out.push("Hand-made twist");
         }
         if self.date_added > 0.0 && now - self.date_added <= RECENT_MS {
             out.push("Recently Added");
@@ -137,13 +138,13 @@ impl Facts {
         out
     }
 
-    /// `Format:`, `Speed:`, `Length:` and the hand-made tag.
+    /// `Format:`, `Speed:`, `Length:` and the hand-made twist tag.
     fn filter_tags(&self) -> Vec<String> {
         let mut t = vec![format!("Format:{}", if self.is_3d { "VR" } else { "Flat" })];
         t.extend(self.speed().map(|s| format!("Speed:{s}")));
         t.extend(self.length().map(|s| format!("Length:{s}")));
         if self.handmade {
-            t.push("Feature:Hand-made multi-axis".into());
+            t.push("Feature:Hand-made twist".into());
         }
         t
     }
@@ -340,7 +341,7 @@ async fn listing(st: &AppState, filter: &str) -> (Vec<(Video, Facts)>, f64) {
         .iter()
         .filter_map(|v| {
             let dims = st.media.cached(&v.path).map(|m| (m.width, m.height));
-            let f = Facts::of(&lib, v, vr::detect(&lib, v, dims), &snap.embedded_axes);
+            let f = Facts::of(&lib, v, vr::detect(&lib, v, dims), &snap.embedded_twist);
             let keep = match filter {
                 "vr" => f.is_3d,
                 "flat" => !f.is_3d,
@@ -452,7 +453,7 @@ async fn scene(st: &AppState, id: &str) -> Option<Scene> {
     let lib = st.library.read().await;
     let queued = crate::queue::queued_paths(&lib, &snap.videos, now_ms() as f64);
     let fmt = vr::detect(&lib, &v, Some((width, height)));
-    let facts = Facts::of(&lib, &v, fmt, &snap.embedded_axes);
+    let facts = Facts::of(&lib, &v, fmt, &snap.embedded_twist);
     let (rating, favorite) = rating_entry(&lib, &v.path);
     Some(Scene {
         width,
@@ -795,13 +796,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn embedded_axes_count_as_hand_made() {
+    fn hand_made_means_a_hand_made_or_embedded_twist() {
         let v: Video = serde_json::from_value(json!({"id": "x", "name": "n", "path": "/e.mp4", "ext": ".mp4",
             "funscriptPath": "/e.funscript", "fuzzyMatched": false, "subtitlePath": null, "variants": [],
-            "axes": [], "sourceName": "s", "dateAdded": 0.0, "size": 0}))
+            "axes": [{"axis": "roll", "path": "/e.roll.funscript", "generated": false},
+                     {"axis": "twist", "path": "/e.generated.twist.funscript", "generated": true}],
+            "sourceName": "s", "dateAdded": 0.0, "size": 0}))
         .unwrap();
         let lib = Library::default();
-        assert!(!Facts::of(&lib, &v, vr::FLAT, &HashSet::new()).handmade);
+        assert!(
+            !Facts::of(&lib, &v, vr::FLAT, &HashSet::new()).handmade,
+            "hand-made roll, generated twist"
+        );
         assert!(Facts::of(&lib, &v, vr::FLAT, &HashSet::from([v.path.clone()])).handmade);
     }
 
@@ -858,7 +864,7 @@ mod tests {
                 ("Flat", vec!["a", "d", "c"]),
                 ("Fast", vec!["b"]),
                 ("Long (15m+)", vec!["b"]),
-                ("Hand-made", vec!["b"]),
+                ("Hand-made twist", vec!["b"]),
                 ("Recently Added", vec!["b", "c"]),
                 ("Favorites", vec!["b"]),
                 ("Top Rated", vec!["b"]),

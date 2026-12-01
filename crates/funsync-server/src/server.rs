@@ -37,9 +37,9 @@ pub struct Snapshot {
     pub videos: Vec<Video>,
     pub unmatched_funscripts: usize,
     pub failed_paths: Vec<String>,
-    /// Videos whose main script carries axes of its own (read once per scan).
+    /// Videos whose main script embeds a twist axis (read once per scan).
     #[serde(default)]
-    pub embedded_axes: HashSet<String>,
+    pub embedded_twist: HashSet<String>,
 }
 
 impl Snapshot {
@@ -115,19 +115,19 @@ impl AppState {
             let mut r = scan::scan_library(&sources);
             crate::associate::apply(&associations, &mut r.videos);
             let ms = started.elapsed().as_millis() as u64;
-            let embedded = crate::prefs::embedded_axes(&r.videos);
+            let embedded = crate::prefs::embedded_twist(&r.videos);
             (r, ms, embedded)
         })
         .await;
         let out = match res {
-            Ok((r, scan_ms, embedded_axes)) => {
+            Ok((r, scan_ms, embedded_twist)) => {
                 let snap = Snapshot {
                     scanned_at: Some(now_ms()),
                     scan_ms,
                     unmatched_funscripts: r.unmatched_funscripts.len(),
                     failed_paths: r.failed_paths,
                     videos: r.videos,
-                    embedded_axes,
+                    embedded_twist,
                 };
                 let bytes = serde_json::to_vec(&snap).map_err(|e| e.to_string());
                 *self.snapshot.write().await = Arc::new(snap);
@@ -251,7 +251,7 @@ impl AppState {
         next.scan_ms = snap.scan_ms;
         next.unmatched_funscripts = snap.unmatched_funscripts;
         next.failed_paths = snap.failed_paths.clone();
-        next.embedded_axes = snap.embedded_axes.clone();
+        next.embedded_twist = snap.embedded_twist.clone();
         *snap = Arc::new(next);
     }
 

@@ -805,10 +805,13 @@ mod tests {
     }
 
     #[test]
-    fn categories_follow_tags_vr_and_axes_once() {
+    fn categories_follow_tags_vr_and_twist_once() {
         let mut vs: Vec<Video> = ["/L/a", "/L/b", "/L/c"].map(video).into();
         vs[0].axes =
             serde_json::from_value(json!([{"axis": "twist", "path": "t", "generated": true}]))
+                .unwrap();
+        vs[2].axes =
+            serde_json::from_value(json!([{"axis": "roll", "path": "r", "generated": false}]))
                 .unwrap();
         let mut lib = library(json!({
             "scriptTags": {"/L/a": {"tags": ["creampie", "male-pov"]}, "/L/b": {"tags": ["anal"]}},
@@ -837,13 +840,17 @@ mod tests {
             "deleted by the user: not made again"
         );
         assert_eq!(cat(&lib, "VR"), ["/L/a"]);
-        assert_eq!(cat(&lib, "Generated axes"), ["/L/a"]);
+        assert_eq!(cat(&lib, "Generated twist"), ["/L/a"]);
         assert_eq!(
-            cat(&lib, "Hand-made axes"),
+            cat(&lib, "Hand-made twist"),
             ["/L/b"],
-            "embedded axes are hand-made"
+            "embedded twist is hand-made"
         );
-        assert_eq!(cat(&lib, "Single-axis"), ["/L/c"]);
+        assert_eq!(
+            cat(&lib, "Stroke only"),
+            ["/L/c"],
+            "a hand-made roll alone plays no twist"
+        );
 
         // Taken out by hand: stays out. Not VR any more but not marked flat: stays.
         let creampie = list(&lib.config["categories"], "Creampie").unwrap()["id"].clone();
@@ -858,8 +865,8 @@ mod tests {
         // Hand-made now: moves from Generated to Hand-made.
         vs[0].axes[0].generated = false;
         categories(&mut lib, &cx(&vs, &[], &emb));
-        assert_eq!(cat(&lib, "Hand-made axes"), ["/L/a", "/L/b"]);
-        assert!(cat(&lib, "Generated axes").is_empty());
+        assert_eq!(cat(&lib, "Hand-made twist"), ["/L/a", "/L/b"]);
+        assert!(cat(&lib, "Generated twist").is_empty());
     }
 
     #[test]

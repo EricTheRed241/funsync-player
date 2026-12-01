@@ -2,15 +2,15 @@
 // scripter made?", shared by the player, `npm run upgrade:axes` and
 // `npm run prune:generated`.
 //
-// Policy: hand-made axis scripts always win. A scene (a stroke script and
-// its video) has hand-made axes when either
+// Policy: hand-made beats generated per axis. An axis of a scene (a stroke
+// script and its video) is hand-made when either
 //   - a companion `<stem>.<axis>.funscript` exists that is not a
 //     `<stem>.generated.<axis>.funscript`, or
-//   - the main script embeds extra axes (any of the six formats read by
+//   - the main script embeds that axis (any of the six formats read by
 //     `extractEmbeddedAxes`; an axis needs at least 2 actions).
-// Such a scene never plays, gets or keeps generated companions.
+// That axis never plays, gets or keeps a generated companion; the others may.
 
-import { getAxisBySuffix, isGeneratedCompanion, listCompanionFiles } from './multi-axis.js';
+import { getAxisBySuffix, listCompanionFiles } from './multi-axis.js';
 import { extractEmbeddedAxes } from './embedded-multi-axis.js';
 
 /** Embedded-extractor suffix (`suction`) → companion-file suffix (`suck`). */
@@ -71,30 +71,4 @@ export function hasHandmadeAxes(opts) {
  */
 export function generatedCompanionFiles(primaryPath, allFiles) {
   return listCompanionFiles(primaryPath, allFiles).filter((c) => c.generated).map((c) => c.path);
-}
-
-/**
- * Apply the policy to a saved multi-axis map (suffix → path). When the
- * script has hand-made axes, every generated path is dropped and the
- * script's hand-made companion files fill the axes they cover. Embedded
- * axes need no path: the player feeds them from the main script.
- *
- * @param {Object<string,string>} axes
- * @param {object} opts — as `handmadeAxisSuffixes`
- * @returns {Object<string,string>} `axes` itself when nothing changes
- */
-export function preferHandmadeAxes(axes, { primaryPath, allFiles = [], parsed = null } = {}) {
-  if (!axes || !hasHandmadeAxes({ primaryPath, allFiles, parsed })) return axes;
-  const out = {};
-  let changed = false;
-  for (const [suffix, path] of Object.entries(axes)) {
-    if (path && isGeneratedCompanion(path)) changed = true;
-    else out[suffix] = path;
-  }
-  for (const c of listCompanionFiles(primaryPath, allFiles)) {
-    if (c.generated || out[c.axis.suffix]) continue;
-    out[c.axis.suffix] = c.path;
-    changed = true;
-  }
-  return changed ? out : axes;
 }
