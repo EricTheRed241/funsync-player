@@ -51,9 +51,9 @@
     { "key": "pmv", "name": "PMV / HMV", "color": "#f39c12", "tags": ["pmv", "hmv", "cock-hero", "fap-hero", "music-video"] },
     { "key": "vr", "name": "VR", "color": "#3498db", "tags": [] },
     { "key": "pov", "name": "POV", "color": "#00cec9", "tagScoreGroup": "POV" },
-    { "key": "axes-handmade", "name": "Hand-made axes", "color": "#2ecc71", "tags": [], "axisKind": "handmade" },
-    { "key": "axes-generated", "name": "Generated axes", "color": "#95a5a6", "tags": [], "axisKind": "generated" },
-    { "key": "axes-single", "name": "Single-axis", "color": "#636e72", "tags": [], "axisKind": "single" }
+    { "key": "axes-handmade", "name": "Hand-made twist", "color": "#2ecc71", "tags": [], "axisKind": "handmade" },
+    { "key": "axes-generated", "name": "Generated twist", "color": "#95a5a6", "tags": [], "axisKind": "generated" },
+    { "key": "axes-single", "name": "Stroke only", "color": "#636e72", "tags": [], "axisKind": "single" }
   ],
   "autoCollections": [
     { "key": "hentai", "name": "Hentai", "tags": ["hentai", "2d"] },

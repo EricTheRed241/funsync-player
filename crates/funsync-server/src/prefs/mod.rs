@@ -19,8 +19,8 @@
 //! as VR / Flat, file name, cached frame size) without the old backend's
 //! look at the frames, so a VR video only the frames tell apart scores and
 //! lists as flat; it's only taken out of the VR category when the user
-//! marked it flat. The axis kind comes from the scan's companion files (axes
-//! embedded in the main script aren't read).
+//! marked it flat. The axis kind is the video's twist (`axis_kind`): its
+//! companion files and a twist embedded in the main script.
 
 mod lists;
 mod score;
@@ -88,7 +88,7 @@ pub fn refresh_with(
     }
     let cx = Ctx {
         videos: &snap.videos,
-        embedded: &snap.embedded_axes,
+        embedded: &snap.embedded_twist,
         vr: snap
             .videos
             .iter()
@@ -306,26 +306,29 @@ pub(crate) fn list_title(path: &str) -> String {
     out
 }
 
-/// `handmade` (a hand-made companion axis, or axes embedded in the main
-/// script: `embedded`, from `Snapshot::embedded_axes`), `generated` (only
-/// generated companions) or `single`; none without a script (backend
-/// `axis_kind`).
+/// The video's twist, the one extra axis the FUNSR MINI plays: `handmade`
+/// (a hand-made twist companion, or twist embedded in the main script:
+/// `embedded`, from `Snapshot::embedded_twist`), `generated` (a generated
+/// twist companion) or `single` (stroke only); none without a script.
 pub fn axis_kind(v: &Video, embedded: &HashSet<String>) -> Option<&'static str> {
     v.funscript_path.as_ref()?;
-    Some(
-        if embedded.contains(&v.path) || v.axes.iter().any(|a| !a.generated) {
-            "handmade"
-        } else if v.axes.is_empty() {
-            "single"
-        } else {
-            "generated"
-        },
-    )
+    let twist = |generated| {
+        v.axes
+            .iter()
+            .any(|a| a.axis == "twist" && a.generated == generated)
+    };
+    Some(if embedded.contains(&v.path) || twist(false) {
+        "handmade"
+    } else if twist(true) {
+        "generated"
+    } else {
+        "single"
+    })
 }
 
-/// The videos whose main script carries axes of its own (the old backend's
-/// `embeddedAxes`); reads every main script, so once per scan.
-pub fn embedded_axes(videos: &[Video]) -> HashSet<String> {
+/// The videos whose main script embeds a twist axis; reads every main
+/// script, so once per scan.
+pub fn embedded_twist(videos: &[Video]) -> HashSet<String> {
     videos
         .iter()
         .filter(|v| {
@@ -335,7 +338,7 @@ pub fn embedded_axes(videos: &[Video]) -> HashSet<String> {
             std::fs::read(p)
                 .ok()
                 .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-                .is_some_and(|s| !crate::devices::script::embedded(&s).is_empty())
+                .is_some_and(|s| crate::devices::script::embedded(&s).contains_key("twist"))
         })
         .map(|v| v.path.clone())
         .collect()
@@ -373,7 +376,7 @@ async fn axis_flags(State(st): State<Arc<AppState>>) -> Json<Value> {
     let flags: Map<String, Value> = snap
         .videos
         .iter()
-        .filter_map(|v| Some((v.path.clone(), json!(axis_kind(v, &snap.embedded_axes)?))))
+        .filter_map(|v| Some((v.path.clone(), json!(axis_kind(v, &snap.embedded_twist)?))))
         .collect();
     Json(json!({"flags": flags, "pending": 0}))
 }

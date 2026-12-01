@@ -221,17 +221,18 @@ describe('multi-axis', () => {
       expect(companions.length).toBe(2);
     });
 
-    describe('hand-made companions win over generated ones', () => {
+    describe('hand-made companions win over generated ones of the same axis', () => {
       const handmade = 'Title.twist.funscript';
       const generated = ['Title.generated.twist.funscript', 'Title.generated.roll.funscript'];
 
-      it('drops every generated companion once any hand-made one exists, in any order', () => {
+      it('drops a generated companion whose axis has a hand-made one, in any order', () => {
         for (const files of [
           ['Title.funscript', handmade, ...generated],
           ['Title.funscript', ...generated, handmade],
           [generated[1], handmade, generated[0], 'Title.funscript'],
         ]) {
-          expect(detectCompanionFiles('Title.funscript', files).map((c) => c.path)).toEqual([handmade]);
+          expect(detectCompanionFiles('Title.funscript', files).map((c) => c.path).sort())
+            .toEqual([generated[1], handmade]);
         }
       });
 

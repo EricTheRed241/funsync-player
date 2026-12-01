@@ -4,7 +4,7 @@
 //! `config.json`), their sizes from the files.
 //!
 //! Never offered: favourites, videos rated `ratings.topRatedMin` (4) or more, a favourite
-//! artist's videos, hand-made multi-axis scenes (and videos whose axes the backend hasn't
+//! artist's videos, videos with a hand-made twist (and videos whose axes the backend hasn't
 //! checked yet), videos already on their way out (rated `ratings.deleteAtOrBelow` or lower),
 //! and files not inside a library source. Both thresholds come from
 //! `shared/content-preferences.json`.
@@ -153,7 +153,7 @@ pub fn protection(v: &Value, lib: &Library, r: Ratings) -> Option<&'static str> 
         Some("favourite artist")
     } else {
         match lib.axes.get(path).map(String::as_str) {
-            Some("handmade") => Some("hand-made axes"),
+            Some("handmade") => Some("hand-made twist"),
             None => Some("axes not checked yet"),
             Some(_) => None,
         }
@@ -612,7 +612,7 @@ mod tests {
             "top rated",
             "being deleted",
             "favourite artist",
-            "hand-made axes",
+            "hand-made twist",
             "axes not checked yet",
         ] {
             assert_eq!(deck.protected.get(why), Some(&1), "{why}");

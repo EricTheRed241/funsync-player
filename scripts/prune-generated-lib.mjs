@@ -1,4 +1,4 @@
-// prune:generated — hand-made axis scripts always win, per folder.
+// prune:generated — hand-made beats generated per axis, per folder.
 //
 // For every folder where any stroke script has hand-made axes (a companion
 // that isn't `.generated.`, or axes embedded in the script; see
@@ -12,16 +12,17 @@
 //     but only when the two stroke scripts' timing provably matches
 //     (`timingMatch` in handmade-scenes.mjs). An existing file is never
 //     replaced. A sibling that doesn't match gets nothing and is reported;
-//   - every `<stem>.generated.<axis>.funscript` in the folder (any stem) is
-//     moved into the archive at `<archive>/<path relative to the library
-//     folder's parent>`, and `original<TAB>archived` is appended to
-//     `<archive>/MANIFEST.txt`.
+//   - every `<stem>.generated.<axis>.funscript` in the folder (any stem)
+//     whose axis has a hand-made script in the folder is moved into the
+//     archive at `<archive>/<path relative to the library folder's
+//     parent>`, and `original<TAB>archived` is appended to
+//     `<archive>/MANIFEST.txt`. Generated files of other axes stay.
 // macOS `._` AppleDouble files are ignored. Nothing is ever deleted.
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { extractEmbeddedAxes, buildCompanionFiles } from '../shared/embedded-multi-axis.js';
-import { getBaseName, isGeneratedCompanion, listCompanionFiles } from '../shared/multi-axis.js';
+import { getBaseName, isGeneratedCompanion, listCompanionFiles, parseAxisSuffix } from '../shared/multi-axis.js';
 import { handmadeAxisSuffixes, canonicalAxisSuffix } from '../shared/handmade-axes.js';
 import { groupScenes, readStrokeScript, sceneHandmadeAxes, timingMatch } from './handmade-scenes.mjs';
 
@@ -200,7 +201,8 @@ export async function planFolder(dir, archiveDir, relativeTo, names = null) {
     });
   }
 
-  const archive = listing.filter((n) => isGeneratedCompanion(n)).map((n) => {
+  const handmadeHere = new Set(scenes.flatMap((s) => s.handmade));
+  const archive = listing.filter((n) => isGeneratedCompanion(n) && handmadeHere.has(parseAxisSuffix(n)?.suffix)).map((n) => {
     const from = path.join(dir, n);
     return { from, to: archiveTarget(from, archiveDir, relativeTo) };
   });

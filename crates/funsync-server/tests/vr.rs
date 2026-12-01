@@ -124,7 +124,7 @@ fn heresphere_listing_and_scene() {
             "Queue:Up next",
             "Playlist:Picks",
             "Category:VR",
-            "Category:Single-axis",
+            "Category:Stroke only",
             "Tag:a",
             "Tag:b",
             "Score:23.0",

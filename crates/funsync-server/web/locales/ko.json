@@ -805,7 +805,7 @@
       "group": "{group} 그룹",
       "builtIn": "기본 제공: {rules}",
       "rules": {
-        "multiAxis": "수작업 축 {score}",
+        "multiAxis": "수작업 트위스트 {score}",
         "vr": "VR {score}",
         "artistInLibrary": "알려진 아티스트 {score}",
         "favouriteArtist": "즐겨찾는 아티스트 {score}",

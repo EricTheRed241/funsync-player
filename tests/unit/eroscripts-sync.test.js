@@ -372,14 +372,15 @@ describe('--install-axes guard', () => {
     return { dir, local, link, forum: forumFor(api), archiveDir: path.join(tmp, 'Archive', '_pruned-2026-10-22') };
   }
 
-  it('installs confirmed axes under the scan spelling, then archives the generated companions', async () => {
+  it('installs confirmed axes under the scan spelling, then archives the generated companions of those axes', async () => {
     const { dir, local, link, forum, archiveDir } = await setup();
     const plan = availableAxes(link, local);
     expect(plan.missing.every((m) => m.installable)).toBe(true);
     const r = await installAxes({ forum, local, plan, archiveDir, relativeTo: tmp });
     expect(r.installed.map((p) => path.basename(p)).sort()).toEqual(['Scene.surge.funscript', 'Scene.twist.funscript']);
     expect(fs.existsSync(path.join(dir, 'Scene.generated.twist.funscript'))).toBe(false);
-    expect(fs.existsSync(path.join(archiveDir, 'Library', 'S', 'Scene', 'Scene.generated.roll.funscript'))).toBe(true);
+    expect(fs.existsSync(path.join(archiveDir, 'Library', 'S', 'Scene', 'Scene.generated.twist.funscript'))).toBe(true);
+    expect(fs.existsSync(path.join(dir, 'Scene.generated.roll.funscript')), 'no hand-made roll: kept').toBe(true);
     const manifest = fs.readFileSync(path.join(archiveDir, 'MANIFEST.txt'), 'utf8');
     expect(manifest).toContain(`${path.join(dir, 'Scene.generated.twist.funscript')}\t`);
     expect(installSuffix('v0')).toBe('vib');
@@ -430,7 +431,7 @@ describe('--install-axes guard', () => {
     expect(plan.ambiguous[0].groups).toEqual(['Other A', 'Other B']);
   });
 
-  it("then copies them to timing-compatible sibling videos and archives the folder's generated files", async () => {
+  it("then copies them to timing-compatible sibling videos and archives the folder's generated files of those axes", async () => {
     const { dir, local, link, forum, archiveDir } = await setup({ existing: {
       'Scene_4k.mp4': '',
       'Scene_4k.funscript': script(100_000),
@@ -446,8 +447,9 @@ describe('--install-axes guard', () => {
     expect(f.copied.map((p) => path.basename(p)).sort()).toEqual(['Scene_4k.surge.funscript', 'Scene_4k.twist.funscript']);
     expect(fs.readFileSync(path.join(dir, 'Scene_4k.twist.funscript'), 'utf8')).toBe(fs.readFileSync(path.join(dir, 'Scene.twist.funscript'), 'utf8'));
     expect(f.refused).toEqual([path.join(dir, 'Scene_VR.mp4')]);
-    expect(f.archived.map((x) => path.basename(x.from)).sort()).toEqual(['Scene_4k.generated.roll.funscript', 'Scene_VR.generated.twist.funscript']);
-    expect(fs.readdirSync(dir).filter((n) => n.includes('.generated.'))).toEqual([]);
+    expect(f.archived.map((x) => path.basename(x.from)).sort()).toEqual(['Scene_VR.generated.twist.funscript']);
+    expect(fs.readdirSync(dir).filter((n) => n.includes('.generated.')).sort())
+      .toEqual(['Scene.generated.roll.funscript', 'Scene_4k.generated.roll.funscript']);
     const md = renderReport({ state: {}, summary: { checked: 0, skipped: 0, noScript: 0, errors: [], stopped: null }, siblings, roots: [tmp], now: NOW });
     expect(md).toContain('`Scene_VR.mp4`: sibling not timing-compatible, nothing copied');
   });

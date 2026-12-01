@@ -805,7 +805,7 @@
       "group": "Grupo {group}",
       "builtIn": "Integrado: {rules}",
       "rules": {
-        "multiAxis": "Ejes hechos a mano {score}",
+        "multiAxis": "Twist hecho a mano {score}",
         "vr": "VR {score}",
         "artistInLibrary": "Artista conocido {score}",
         "favouriteArtist": "Artista favorito {score}",

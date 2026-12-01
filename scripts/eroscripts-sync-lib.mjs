@@ -786,7 +786,7 @@ export function availableAxes(link, local) {
 
 /**
  * Install the missing axes of one scene, then archive the stem's generated
- * companions. Never overwrites; refuses files that aren't scripts or run
+ * companions of the axes it now has hand-made. Never overwrites; refuses files that aren't scripts or run
  * past the local script.
  *
  * @returns {Promise<{installed: string[], skipped: Array<{axis: string, reason: string}>, archived: Array<{from: string, to: string}>}>}
@@ -815,8 +815,9 @@ export async function installAxes({ forum, local, plan, archiveDir, relativeTo, 
   }
   let archived = [];
   if (installed.length > 0) {
-    const files = dryRun ? local.files : fs.readdirSync(local.dir).filter((n) => !n.startsWith('._')).map((n) => path.join(local.dir, n));
-    const generated = generatedCompanionFiles(local.video.funscriptPath, files);
+    const files = dryRun ? [...local.files, ...installed] : fs.readdirSync(local.dir).filter((n) => !n.startsWith('._')).map((n) => path.join(local.dir, n));
+    const handmade = new Set([...local.handmade, ...handmadeAxisSuffixes({ primaryPath: local.video.funscriptPath, allFiles: files })]);
+    const generated = generatedCompanionFiles(local.video.funscriptPath, files).filter((f) => handmade.has(parseAxisSuffix(f)?.suffix));
     if (generated.length) archived = await archiveFiles(generated, { archiveDir, relativeTo, dryRun });
   }
   return { installed, skipped, archived };
@@ -825,7 +826,8 @@ export async function installAxes({ forum, local, plan, archiveDir, relativeTo, 
 /**
  * The folder rule after `installAxes` (see prune-generated-lib.mjs): in each
  * folder that got hand-made axes, copy them to sibling videos whose stroke
- * script's timing provably matches and archive every generated file left.
+ * script's timing provably matches and archive the generated files of axes
+ * now hand-made in the folder.
  *
  * @param {Array<{dir: string, archiveDir: string, relativeTo: string}>} folders
  * @returns {Promise<Array<{dir: string, copied: string[], refused: string[],

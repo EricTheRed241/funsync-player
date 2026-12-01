@@ -805,7 +805,7 @@
       "group": "{group} 组",
       "builtIn": "内置：{rules}",
       "rules": {
-        "multiAxis": "手工轴 {score}",
+        "multiAxis": "手工扭转 {score}",
         "vr": "VR {score}",
         "artistInLibrary": "已知作者 {score}",
         "favouriteArtist": "收藏作者 {score}",

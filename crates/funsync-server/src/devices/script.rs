@@ -1,6 +1,7 @@
 //! A video's scripts as TCode axes: the main script (L0), its companion
 //! axis files and the axes embedded in it (`shared/embedded-multi-axis.js`).
-//! Hand-made axes win: once any exists, generated companions are not played.
+//! Hand-made beats generated per axis: a generated companion plays only for
+//! an axis with no hand-made file and nothing embedded.
 
 use std::collections::BTreeMap;
 
@@ -156,8 +157,8 @@ fn companions(script: &str) -> Vec<Axis> {
 
 /// `(TCode axis, actions)` for every axis the video plays (its main script,
 /// or the variant labelled `variant` with that variant's own axes; the
-/// video's hand-made axes fill in, and beat generated ones); None without a
-/// playable script.
+/// video's hand-made axes fill in, and beat generated ones of the same axis);
+/// None without a playable script.
 pub fn load(v: &Video, variant: Option<&str>) -> Option<Vec<(String, Vec<Action>)>> {
     let (path, axes_files) = match variant {
         None => {
@@ -178,12 +179,19 @@ pub fn load(v: &Video, variant: Option<&str>) -> Option<Vec<(String, Vec<Action>
     let main = read(&path)?;
     let mut axes = vec![("L0".to_string(), actions(&main["actions"])?)];
     let mut by_suffix = embedded(&main);
-    let hand_made = !by_suffix.is_empty() || axes_files.iter().any(|a| !a.generated);
+    let mut generated = Vec::new();
     for a in &axes_files {
         let Some(k) = suffix_of(&a.axis) else {
             continue;
         };
-        if hand_made && a.generated {
+        if a.generated {
+            generated.push((k, a));
+        } else if let Some(acts) = read(&a.path).as_ref().and_then(actions) {
+            by_suffix.insert(k, acts);
+        }
+    }
+    for (k, a) in generated {
+        if by_suffix.contains_key(k) {
             continue;
         }
         if let Some(acts) = read(&a.path).as_ref().and_then(actions) {

@@ -96,7 +96,7 @@ fn import_then_serve() {
     let flags: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(flags["flags"][path], false);
     let (_, body) = http(port, "GET", "/api/remote/categories", "");
-    assert!(String::from_utf8_lossy(&body).contains("Hand-made axes"));
+    assert!(String::from_utf8_lossy(&body).contains("Hand-made twist"));
     // Pin a frame as the thumbnail (T in the player), then take the pin away.
     let pin = |body: &str| {
         let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();

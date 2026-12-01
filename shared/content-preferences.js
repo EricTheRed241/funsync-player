@@ -113,9 +113,9 @@ export const PMV_TAGS = new Set(['pmv', 'hmv', 'cock-hero', 'fap-hero', 'music-v
 export const PMV_TITLE = /(?<![\p{L}\p{N}])(pmv|hmv|cock ?hero|fap ?hero)(?![\p{L}\p{N}])/iu;
 // Both scouts take single-axis and multi-axis scenes (user, 2026-11-07:
 // hand-made axes are a preference, not a requirement). Single-axis scenes
-// get generated twist / roll / pitch; hand-made axes always win, rank
-// RANKING.multiAxis higher and download first. FapTap has no multi-axis
-// scripts, so all of its scenes come in single-axis.
+// get generated twist / roll / pitch; hand-made beats generated per axis,
+// and multi-axis posts rank RANKING.multiAxis higher and download first.
+// FapTap has no multi-axis scripts, so all of its scenes come in single-axis.
 /** Most unwatched (unrated) videos the library holds: at this many, a scout `--fetch` downloads nothing more (watch and rate, delete scenes or raise it). */
 export const LIBRARY_MAX_VIDEOS = data.libraryMaxVideos;
 /** Gigabytes (10⁹ bytes) the library drive keeps free: a scout download that would leave less is skipped (scripts/disk-space.mjs). */
@@ -162,7 +162,8 @@ export const MUSIC_TAGS = new Set(groupTags('Music'));
 /**
  * Candidate score for what isn't a single tag; higher downloads first. Likes
  * add likes / likesPer, up to likesMax; 2D hentai only loses hentaiOnly.
- * multiAxis applies to EroScripts only (FapTap has no multi-axis scripts).
+ * multiAxis applies to EroScripts only (FapTap has no multi-axis scripts);
+ * in the library's preference score it goes to videos with a hand-made twist.
  * A favourite artist's post counts as artistInLibrary and also gets
  * favouriteArtist on top (the user changes it in the web remote's Artists
  * view: `library.favouriteArtistScore`, same range and steps as a tag score).
@@ -361,10 +362,11 @@ export const AUTO_CATEGORIES = [
   { key: 'pmv', name: 'PMV / HMV', color: '#f39c12', tags: [...PMV_TAGS] },
   { key: 'vr', name: 'VR', color: '#3498db', tags: [] },
   { key: 'pov', name: 'POV', color: '#00cec9', tags: [...POV_TAGS] },
-  // One of these per scripted video, by its axes (backend `GET /api/media/axis-flags`).
-  { key: 'axes-handmade', name: 'Hand-made axes', color: '#2ecc71', tags: [], axisKind: 'handmade' },
-  { key: 'axes-generated', name: 'Generated axes', color: '#95a5a6', tags: [], axisKind: 'generated' },
-  { key: 'axes-single', name: 'Single-axis', color: '#636e72', tags: [], axisKind: 'single' },
+  // One of these per scripted video, by its twist, the one extra axis the
+  // FUNSR MINI plays (backend `GET /api/media/axis-flags`).
+  { key: 'axes-handmade', name: 'Hand-made twist', color: '#2ecc71', tags: [], axisKind: 'handmade' },
+  { key: 'axes-generated', name: 'Generated twist', color: '#95a5a6', tags: [], axisKind: 'generated' },
+  { key: 'axes-single', name: 'Stroke only', color: '#636e72', tags: [], axisKind: 'single' },
 ];
 
 // ── Video tags ──────────────────────────────────────────────────────────

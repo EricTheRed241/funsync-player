@@ -7,8 +7,8 @@
 // and so on) that FunSync's library scanner already round-trips.
 //
 // The original stroke file is never written. An axis whose companion already
-// exists is skipped. A script with any hand-made axes (see handmade-axes.js)
-// gets nothing at all: hand-made axis scripts always win.
+// exists is skipped, and so is an axis with a hand-made script anywhere in
+// the folder (see handmade-axes.js): hand-made beats generated per axis.
 //
 // Twist and roll come from guided-axis.js (guided by the stroke, shaped like
 // the liked scenes' hand-made axis, seeded randomness); pitch from
@@ -183,14 +183,15 @@ function applyDepth(actions, segments, noise, phase) {
 }
 
 /**
- * Plan companion writes for a stroke-only script. Pure — no I/O.
+ * Plan companion writes for a stroke script. Pure — no I/O.
  *
  * @param {object} opts
  * @param {string} opts.primaryPath — stroke .funscript path (never overwritten)
  * @param {Array<{at:number, pos:number}>} opts.strokeActions
  * @param {Iterable<string>|Set<string>} [opts.existingSuffixes]
- * @param {Iterable<string>} [opts.handmadeAxes] — the script's hand-made axis
- *        suffixes (`handmadeAxisSuffixes`); any → no writes, error 'handmade-axes'
+ * @param {Iterable<string>} [opts.handmadeAxes] — hand-made axis suffixes of
+ *        the script's folder (`handmadeAxisSuffixes`); those axes are skipped
+ *        (reason 'handmade'), the others planned
  * @param {Iterable<string>|Set<string>} [opts.enabledTcodes]
  * @param {(t:number)=>number} [opts.noise] — inject a seeded field; do not use Math.random
  * @param {boolean} [opts.vr] — the video is VR (twist and roll have VR and flat settings)
@@ -221,10 +222,7 @@ export function planUpgrade({
   if (!primaryPath) {
     return { writes: [], skipped: [], error: 'no-path' };
   }
-  const handmade = [...(handmadeAxes || [])];
-  if (handmade.length > 0) {
-    return { writes: [], skipped: [], error: 'handmade-axes', handmadeAxes: handmade };
-  }
+  const handmade = new Set(handmadeAxes || []);
   let actionCount = 0;
   for (const a of stroke) {
     if (a && Number.isFinite(a.at)) actionCount++;
@@ -239,6 +237,10 @@ export function planUpgrade({
   for (const axis of resolveUpgradeAxes(enabledTcodes)) {
     if (onlySet && !onlySet.has(axis.suffix)) continue;
     const path = companionPathForScript(primaryPath, axis.suffix);
+    if (handmade.has(axis.suffix)) {
+      skipped.push({ suffix: axis.suffix, tcode: axis.tcode, path, reason: 'handmade' });
+      continue;
+    }
     if (existing.has(axis.suffix)) {
       skipped.push({ suffix: axis.suffix, tcode: axis.tcode, path, reason: 'exists' });
       continue;

@@ -805,7 +805,7 @@
       "group": "Группа {group}",
       "builtIn": "Встроенные: {rules}",
       "rules": {
-        "multiAxis": "Оси вручную {score}",
+        "multiAxis": "Твист вручную {score}",
         "vr": "VR {score}",
         "artistInLibrary": "Известный автор {score}",
         "favouriteArtist": "Любимый автор {score}",
