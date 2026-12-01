@@ -26,9 +26,9 @@
 //! `<userData>/eroscripts-scout-fetch.lock` held by a live pid), the post waits: a try every
 //! minute, three hours at most ([`LOCK_WAIT`]).
 //!
-//! The video quota is checked before every download and the library cap (`libraryMaxVideos`)
-//! before every item; a scene's video only downloads when the library drive keeps
-//! `swipeDeck.minFreeGb` free after it (`crate::disk`; a scene that doesn't fit is left for
+//! The video quota is checked before every download; a scene's video only downloads when
+//! the library drive keeps `disk.minFreePercent` (5%) of its size free after it
+//! (`crate::disk`; a scene that doesn't fit is left for
 //! later and the run exits 2; posts are checked by eroscripts:scout). At the end the app is
 //! asked to rescan. `--dry-run` prints the plan (and the disk check) and sends no download
 //! request.
@@ -582,19 +582,8 @@ impl Fetch<'_> {
             other,
             staging,
         };
-        let cap = self.prefs.library_max_videos;
-        let mut held = library::video_count(&user);
         let (mut fetched, mut failed, mut skipped, mut code) = (0, 0, 0, 0);
         for item in queue {
-            if held >= cap {
-                writeln!(
-                    out,
-                    "Library holds {held} unwatched videos, the cap is {cap} (libraryMaxVideos): nothing more downloaded. Watch and rate, delete scenes or raise the cap."
-                )
-                .map_err(io)?;
-                code = 2;
-                break;
-            }
             if let Some(topic) = post_topic(&item) {
                 let title = item.title.as_deref().unwrap_or("");
                 writeln!(out, "EroScripts #{topic} {title}").map_err(io)?;
@@ -607,7 +596,6 @@ impl Fetch<'_> {
                 let c = self.hand_over(topic, out)?;
                 if self.dry_run {
                     ctx.quota.videos.remaining -= 1;
-                    held += 1;
                     continue;
                 }
                 // eroscripts:scout spent the quota out of process: read what's left.
@@ -618,7 +606,6 @@ impl Fetch<'_> {
                 }
                 file.quota = Some(ctx.quota.clone());
                 store::write(self.user_data, &file)?;
-                held = library::video_count(&user);
                 match c {
                     0 => {
                         fetched += 1;
@@ -706,7 +693,6 @@ impl Fetch<'_> {
             }
             spend(&mut ctx.quota, &planned.script);
             ctx.quota.videos.remaining -= 1;
-            held += 1;
             if self.dry_run {
                 continue;
             }

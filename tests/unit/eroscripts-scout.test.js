@@ -15,7 +15,7 @@ import {
   contentRuleBreak, isHentaiOnly, judgeFirstPost, lessPreferred, candidateScore, isBlockedCreator, hasBlockedTag,
   manualDownloads, manualListText, findLocalCopy, archiveScenes, unpackedScenes, isArchiveName, megaKeyOk, sceneNameOf, vrbangersSceneName, leaveOutSlr,
   scriptPreview, mainScriptOf, candidatesMissingPreview, HEAT_BINS, IMAGES_VERSION, creatorWants, nextFetchUnit, HOST_SLOTS,
-  megaBandwidthUntil, permanentFailure,
+  megaBandwidthUntil, permanentFailure, pixeldrainFileId, withPixeldrainCaptcha,
 } from '../../scripts/eroscripts-scout-lib.mjs';
 import { SLR_HOST } from '../../scripts/slr-host.mjs';
 import { MIN_VIDEO_MS, RANKING } from '../../shared/content-preferences.js';
@@ -1117,6 +1117,24 @@ describe('megaBandwidthUntil', () => {
   it('reads when MEGA\'s free bandwidth resets', () => {
     expect(megaBandwidthUntil('Bandwidth limit reached: 1520 seconds until it resets', Date.parse('2026-11-30T10:00:00Z'))).toBe('2026-11-30T10:25:20.000Z');
     expect(megaBandwidthUntil('mega: x.mp4 is gone')).toBeNull();
+  });
+});
+
+describe('pixeldrain CAPTCHA record', () => {
+  it('reads the file id of a download link or page', () => {
+    expect(pixeldrainFileId('https://pixeldrain.com/api/file/AbC123?download')).toBe('AbC123');
+    expect(pixeldrainFileId('https://pixeldrain.net/u/xY9')).toBe('xY9');
+    expect(pixeldrainFileId('https://mega.nz/file/x')).toBeNull();
+  });
+
+  it('marks a file and clears it once downloaded, keeping the other hosts', () => {
+    const hosts = { mega: { until: '2026-12-01T10:00:00Z' } };
+    const marked = withPixeldrainCaptcha(hosts, 'AbC', '2026-12-01T09:00:00Z');
+    expect(marked).toEqual({ mega: hosts.mega, pixeldrain: { captcha: { AbC: '2026-12-01T09:00:00Z' } } });
+    expect(withPixeldrainCaptcha(marked, 'AbC', '2026-12-02T09:00:00Z')).toBeNull();
+    expect(withPixeldrainCaptcha(marked, 'AbC', null)).toEqual({ mega: hosts.mega, pixeldrain: { captcha: {} } });
+    expect(withPixeldrainCaptcha(hosts, 'AbC', null)).toBeNull();
+    expect(withPixeldrainCaptcha(null, 'z', 'x')).toEqual({ pixeldrain: { captcha: { z: 'x' } } });
   });
 });
 

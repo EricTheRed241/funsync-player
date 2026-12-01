@@ -19,7 +19,7 @@
 // crates/age-screen, crates/pornstar-tags, crates/slr-scout, crates/pmvhaven-scout,
 // crates/scout-report). The ones the app uses are exported here like the rest (`pornstarTags`,
 // `slrScout` and `pmvhavenScout` are read by Rust only); change them there: the ratings thresholds, the underage
-// screener, LIBRARY_MAX_VIDEOS, the VR / flat caps, FAVOURITES, RANKING,
+// screener, DISK, the VR / flat caps, FAVOURITES, RANKING,
 // TAG_SCORE_GROUPS (whose tag lists MUSIC_TAGS, POV_TAGS, MONSTER_TAGS,
 // FEET_TAGS and FFM_TAGS are), ANIMATION_TAGS and the screening values
 // (EXCLUDED_TEXT's words, BLOCKED_CREATORS, BLOCKED_TAGS, BLOCKED_TITLE's
@@ -28,9 +28,9 @@
 // thresholds are mirrored in backend/services/vr_sections.py, NEEDS_REVIEW_PLAYLIST
 // there and in backend/web-remote/review-on-end.js, DEFAULT_SORT in
 // backend/web-remote/sort-default.js (the phone can't import this file).
-// `swipeDeck.minFreeGb` (MIN_FREE_GB here; read by crates/scout-report too): the swipe deck's download
-// tabs stop swiping while the library drive has less free space than this, and the JS scouts' downloads
-// (scripts/disk-space.mjs) keep this much free after each one.
+// `disk` (DISK here; read by crates/scout-report and the Rust scouts too): the library drive keeps
+// minFreePercent of its size free (every scout download that would leave less is skipped, scripts/disk-space.mjs
+// and slr_scout::disk; the swipe deck's download tabs stop swiping below it) and warns below warnFreePercent.
 // `swipeDeck.yesCreatorBonus` (JSON only, read by crates/scout-report): score points the swipe
 // deck adds to cards of the creators you said yes to on the Creators site (swiped yes,
 // favourites, pornstar list).
@@ -116,10 +116,8 @@ export const PMV_TITLE = /(?<![\p{L}\p{N}])(pmv|hmv|cock ?hero|fap ?hero)(?![\p{
 // get generated twist / roll / pitch; hand-made beats generated per axis,
 // and multi-axis posts rank RANKING.multiAxis higher and download first.
 // FapTap has no multi-axis scripts, so all of its scenes come in single-axis.
-/** Most unwatched (unrated) videos the library holds: at this many, a scout `--fetch` downloads nothing more (watch and rate, delete scenes or raise it). */
-export const LIBRARY_MAX_VIDEOS = data.libraryMaxVideos;
-/** Gigabytes (10⁹ bytes) the library drive keeps free: a scout download that would leave less is skipped (scripts/disk-space.mjs). */
-export const MIN_FREE_GB = data.swipeDeck.minFreeGb;
+/** The library drive's free space rule, in percent of its size: downloads keep `minFreePercent` free, below `warnFreePercent` the swipe page and downloads box warn. */
+export const DISK = data.disk;
 /** FapTap (single-axis only): a video needs at least FAPTAP_FOCUS_MIN of these themes, by tag or title (VR also by FapTap's flag); favourites need none. */
 export const FAPTAP_FOCUS = [
   { name: 'PMV / HMV', tags: [...PMV_TAGS], title: PMV_TITLE },

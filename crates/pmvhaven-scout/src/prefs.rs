@@ -1,7 +1,7 @@
 //! `pmvhavenScout` in the shared preferences
 //! (`shared/content-preferences.json`): the PMVHaven-only words and
 //! scales. Everything the other scouts share (screening, ranking, tag
-//! scores, favourites, the library cap) comes through `slr_scout::prefs`.
+//! scores, favourites) comes through `slr_scout::prefs`.
 //! Embedded at compile time; no value lives in Rust.
 
 use serde::Deserialize;

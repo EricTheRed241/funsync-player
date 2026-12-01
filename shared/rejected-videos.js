@@ -135,7 +135,8 @@ function deleteRejectedVideo(videoPath, { sources, userDataDir, now = Date.now()
   let names;
   try { names = fs.readdirSync(dir); } catch { return { deleted: [], removedDirs: [] }; }
   const wanted = companionNames(path.basename(resolved));
-  const hits = names.filter((n) => !isAppleDoubleSidecar(n) && wanted.has(fold(n)));
+  // A versioned generated companion (`.generated-v3.`) counts as `.generated.`.
+  const hits = names.filter((n) => !isAppleDoubleSidecar(n) && wanted.has(fold(n.replace(/\.generated-v\d+\./i, '.generated.'))));
   if (!hits.some((n) => fold(n) === fold(path.basename(resolved)))) return { deleted: [], removedDirs: [] };
 
   const readSidecar = (name) => {

@@ -269,7 +269,7 @@ function render() {
   }
   renderJob();
   renderQuota();
-  // Why the download runs fetch nothing (more): library cap, drive space, SLR quota.
+  // Why the download runs fetch nothing (more): drive space, SLR quota.
   const why = (data && data.blocked) || [];
   $('blocked').hidden = !why.length;
   $('blocked').replaceChildren(...(why.length

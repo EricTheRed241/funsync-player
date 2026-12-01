@@ -1,10 +1,11 @@
-//! The library drive's free space. A right swipe queues a download, so the download tabs stop
-//! swiping while the drive holding the library sources (config.json) has less than
-//! `swipeDeck.minFreeGb` free (the shared preferences, `shared/content-preferences.json`,
-//! embedded at compile time). Measured with `df` (crate::free_space::drives) on every request;
-//! with sources on several drives, the one with the least free space counts. The Free space
-//! tab's marks are never refused: deleting is how the drive gets room again. GB here are 10^9
-//! bytes, as everywhere on the page.
+//! The library drive's free space. The library drive keeps `disk.minFreePercent` (5) of its
+//! size free and warns below `disk.warnFreePercent` (10) (the shared preferences,
+//! `shared/content-preferences.json`, embedded at compile time). A right swipe queues a
+//! download, so the download tabs stop swiping while the drive holding the library sources
+//! (config.json) is under the minimum. Measured with `df` (crate::free_space::drives) on every
+//! request; with sources on several drives, the one with the smallest share free counts. The
+//! Free space tab's marks are never refused: deleting is how the drive gets room again. GB
+//! here are 10^9 bytes, as everywhere on the page.
 
 use crate::free_space::{self, Drive};
 use serde::{Deserialize, Serialize};
@@ -13,39 +14,63 @@ use std::path::Path;
 pub(crate) const SHARED: &str = include_str!("../../../shared/content-preferences.json");
 
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct Shared {
-    swipe_deck: SwipeDeck,
+    disk: DiskLimits,
 }
 
-#[derive(Deserialize)]
+/// `disk` in the shared preferences: percent of the drive's size to keep free, and to warn under.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct SwipeDeck {
-    min_free_gb: f64,
+pub struct DiskLimits {
+    pub min_free_percent: f64,
+    pub warn_free_percent: f64,
 }
 
-/// `swipeDeck.minFreeGb` in bytes.
-pub fn min_free_bytes() -> Result<u64, String> {
+impl DiskLimits {
+    /// Bytes a drive of `total` bytes keeps free (downloads never go below, swipes stop under).
+    pub fn min_free_bytes(&self, total: u64) -> u64 {
+        (total as f64 * self.min_free_percent / 100.0) as u64
+    }
+
+    /// Bytes under which a drive of `total` bytes is low (a warning only).
+    pub fn warn_free_bytes(&self, total: u64) -> u64 {
+        (total as f64 * self.warn_free_percent / 100.0) as u64
+    }
+}
+
+/// `disk` from shared/content-preferences.json.
+pub fn limits() -> Result<DiskLimits, String> {
     let shared: Shared = serde_json::from_str(SHARED)
         .map_err(|e| format!("shared/content-preferences.json: {e}"))?;
-    let gb = shared.swipe_deck.min_free_gb;
-    if !(gb.is_finite() && gb >= 0.0) {
-        return Err("content-preferences.json: swipeDeck.minFreeGb must be 0 or more".into());
+    let d = shared.disk;
+    let ok = |p: f64| p.is_finite() && (0.0..100.0).contains(&p);
+    if !(ok(d.min_free_percent) && ok(d.warn_free_percent)) {
+        return Err(
+            "content-preferences.json: disk.minFreePercent and disk.warnFreePercent must be 0 to under 100"
+                .into(),
+        );
     }
-    Ok((gb * 1e9) as u64)
+    Ok(d)
 }
 
 /// What the page shows and the swipe routes obey (`GET /api/drive`).
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
-    /// The library drive with the least free space; None when no source is mounted (then a
+    /// The library drive with the smallest share free; None when no source is mounted (then a
     /// line in `problems`).
     pub drive: Option<Drive>,
-    /// Swiping stops below this (`swipeDeck.minFreeGb`); None when the preferences can't be read.
+    /// Swiping stops below this (`disk.minFreePercent` of the drive); None without a drive or
+    /// when the preferences can't be read.
     pub min_free_bytes: Option<u64>,
+    /// Below this the drive is low (`disk.warnFreePercent`); None as `min_free_bytes`.
+    pub warn_free_bytes: Option<u64>,
+    pub min_free_percent: Option<f64>,
+    pub warn_free_percent: Option<f64>,
     /// The drive has less than `min_free_bytes` free: post and scene swipes are refused.
     pub full: bool,
+    /// The drive has less than `warn_free_bytes` free: a warning only.
+    pub low: bool,
     pub problems: Vec<String>,
 }
 
@@ -62,18 +87,40 @@ pub fn status(user_data: &Path) -> Status {
     if drives.is_empty() && problems.is_empty() {
         problems.push("no library source is mounted".into());
     }
-    let min_free = min_free_bytes().map_err(|e| problems.push(e)).ok();
-    judge(drives, min_free, problems)
+    let limits = limits().map_err(|e| problems.push(e)).ok();
+    judge(drives, limits, problems)
 }
 
-/// The tightest of `drives`, and whether it's below `min_free` (never full without a limit).
-pub fn judge(drives: Vec<Drive>, min_free: Option<u64>, problems: Vec<String>) -> Status {
-    let drive = drives.into_iter().min_by_key(|d| d.free);
-    let full = matches!((&drive, min_free), (Some(d), Some(min)) if d.free < min);
+/// The free share of `d` (0 for a drive of no size).
+fn share(d: &Drive) -> f64 {
+    if d.total == 0 {
+        0.0
+    } else {
+        d.free as f64 / d.total as f64
+    }
+}
+
+/// The tightest of `drives` (smallest free/total), and whether it's under the limits (never
+/// full or low without them).
+pub fn judge(drives: Vec<Drive>, limits: Option<DiskLimits>, problems: Vec<String>) -> Status {
+    let drive = drives
+        .into_iter()
+        .min_by(|a, b| share(a).total_cmp(&share(b)));
+    let min_free = limits
+        .zip(drive.as_ref())
+        .map(|(l, d)| l.min_free_bytes(d.total));
+    let warn_free = limits
+        .zip(drive.as_ref())
+        .map(|(l, d)| l.warn_free_bytes(d.total));
+    let below = |limit: Option<u64>| matches!((&drive, limit), (Some(d), Some(m)) if d.free < m);
     Status {
-        drive,
+        full: below(min_free),
+        low: below(warn_free),
         min_free_bytes: min_free,
-        full,
+        warn_free_bytes: warn_free,
+        min_free_percent: limits.map(|l| l.min_free_percent),
+        warn_free_percent: limits.map(|l| l.warn_free_percent),
+        drive,
         problems,
     }
 }
@@ -83,25 +130,48 @@ mod tests {
     use super::*;
 
     const GB: u64 = 1_000_000_000;
+    const LIMITS: DiskLimits = DiskLimits {
+        min_free_percent: 5.0,
+        warn_free_percent: 10.0,
+    };
 
-    #[test]
-    fn the_tightest_drive_decides_and_full_is_strictly_below_the_limit() {
-        let d = |mount: &str, free| Drive {
+    fn d(mount: &str, free: u64, total: u64) -> Drive {
+        Drive {
             mount: mount.into(),
             free,
-            total: 2000 * GB,
-        };
+            total,
+        }
+    }
+
+    #[test]
+    fn the_shared_limits_are_5_and_10_percent() {
+        assert_eq!(limits().unwrap(), LIMITS);
+        assert_eq!(LIMITS.min_free_bytes(2000 * GB), 100 * GB);
+        assert_eq!(LIMITS.warn_free_bytes(2000 * GB), 200 * GB);
+    }
+
+    #[test]
+    fn the_tightest_share_decides_and_full_is_strictly_below_the_limit() {
+        // /b has more GB free but a smaller share.
         let s = judge(
-            vec![d("/a", 80 * GB), d("/b", 30 * GB)],
-            Some(50 * GB),
+            vec![d("/a", 80 * GB, 500 * GB), d("/b", 90 * GB, 2000 * GB)],
+            Some(LIMITS),
             vec![],
         );
-        assert_eq!((s.drive.unwrap().mount.as_str(), s.full), ("/b", true));
-        assert!(!judge(vec![d("/a", 50 * GB)], Some(50 * GB), vec![]).full);
-        assert!(judge(vec![d("/a", 50 * GB - 1)], Some(50 * GB), vec![]).full);
-        // No drive measured, or no limit: swiping stays on.
-        assert!(!judge(vec![], Some(50 * GB), vec![]).full);
-        assert!(!judge(vec![d("/a", 0)], None, vec![]).full);
+        assert_eq!(s.drive.as_ref().unwrap().mount, "/b");
+        assert_eq!(
+            (s.full, s.low, s.min_free_bytes, s.warn_free_bytes),
+            (true, true, Some(100 * GB), Some(200 * GB))
+        );
+        let one = |free| judge(vec![d("/a", free, 1000 * GB)], Some(LIMITS), vec![]);
+        assert_eq!((one(50 * GB).full, one(50 * GB).low), (false, true));
+        assert!(one(50 * GB - 1).full);
+        assert_eq!((one(100 * GB).full, one(100 * GB).low), (false, false));
+        assert!(one(100 * GB - 1).low);
+        // No drive measured, or no limits: swiping stays on.
+        assert!(!judge(vec![], Some(LIMITS), vec![]).full);
+        let s = judge(vec![d("/a", 0, GB)], None, vec![]);
+        assert_eq!((s.full, s.low, s.min_free_bytes), (false, false, None));
     }
 
     #[test]
@@ -117,6 +187,7 @@ mod tests {
         let s = status(&dir);
         let drive = s.drive.expect("the temp dir's drive");
         assert!(drive.total > 0 && drive.free <= drive.total);
+        assert_eq!(s.min_free_bytes, Some(LIMITS.min_free_bytes(drive.total)));
         assert_eq!(s.problems, Vec::<String>::new());
 
         std::fs::remove_dir_all(&lib).unwrap();

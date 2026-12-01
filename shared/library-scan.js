@@ -169,7 +169,7 @@ async function scanLibrary(dirPathOrPaths, sourceMap, { log = SILENT_LOG } = {})
       : underscoreVariant(nameNoExt, videoStemsByDir.get(entryDir(entry)));
     if (isAxis) {
       let stem = nameNoExt.slice(0, dotIdx);
-      if (stem.toLowerCase().endsWith('.generated')) stem = stem.slice(0, -'.generated'.length);
+      stem = stem.replace(/\.generated(?:-v\d+)?$/i, ''); // GENERATED_MARK_RE in multi-axis.js
       videoBase = normalizeName(stem);
       variantLabel = null; // axis, not a variant
     } else if (parenMatch) {

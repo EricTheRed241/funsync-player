@@ -16,19 +16,25 @@
 //! creampie come from the scouts' files (`score`, `tagScores`, `creampie`); Rust only adds
 //! the yes-creator bonus (`swipeDeck.yesCreatorBonus`) to a yes creator's cards. Dealt cards
 //! name the creators in them (`people`, crate::creators::Creators::add_people), each with her
-//! best picture, which also joins the card's images.
+//! best picture, which also joins the card's images; dealt posts say what the next download
+//! would do with each of their videos (`download`, crate::hosts).
+//!
+//! Each tab's scored deck is kept between requests until one of its files changes
+//! (crate::cache); a request only applies its seed, years window and `exclude`.
 
 use crate::creators::{Creators, Person};
-use crate::frames;
-use crate::picture_checks;
+use crate::hosts::{self, Download};
+use crate::picture_checks::Checks;
 use crate::report::{self, id_of, str_of, strings_of};
 use crate::scenes::{self, Covered, SceneCard};
-use crate::swipes::{self, Dir, Swipes};
+use crate::swipes::{Dir, Swipes};
+use crate::{cache, frames};
 use serde::{Serialize, Serializer};
 use serde_json::Value;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
+use std::sync::Arc;
 
 pub const DEFAULT_LIMIT: usize = 20;
 pub const MAX_LIMIT: usize = 100;
@@ -69,7 +75,7 @@ pub const EROSCRIPTS: &str = "eroscripts";
 /// Free space tab: library videos to delete (crate::free_space); `Dupes` the Duplicates tab:
 /// pairs of library videos (crate::duplicates). Neither is ever a post or scene, so `build`
 /// deals them nothing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Stack {
     #[default]
     Multi,
@@ -253,7 +259,7 @@ pub fn today() -> i64 {
 }
 
 /// One card; its `source` says where its swipe goes.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(untagged)]
 pub enum DeckCard {
     /// A waiting EroScripts post (`source: "eroscripts"`): `/api/swipe`.
@@ -310,10 +316,9 @@ impl DeckCard {
     }
 
     fn set_new_bonus(&mut self, bonus: Option<f64>) {
-        let rounded = bonus.map(|b| (b * 10.0).round() / 10.0);
         match self {
-            DeckCard::Post(p) => p.new_bonus = rounded,
-            DeckCard::Scene(s) => s.new_bonus = rounded,
+            DeckCard::Post(p) => p.new_bonus = bonus,
+            DeckCard::Scene(s) => s.new_bonus = bonus,
         }
     }
 
@@ -348,7 +353,7 @@ fn fnv1a(bytes: &[u8]) -> u64 {
     })
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Card {
     /// Always `eroscripts`.
@@ -402,6 +407,10 @@ pub struct Card {
     /// The creators in the post (crate::creators::Person), at most two, each with her picture.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub people: Vec<Person>,
+    /// Each video's download state now (crate::hosts): MEGA out of bandwidth, a pixeldrain
+    /// file to save by hand, gone, broken, …; set on dealt cards.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub download: Vec<Download>,
 }
 
 /// A post's video on SexLikeReal (the scout's `scene.video` with `host: "slr"`).
@@ -453,51 +462,25 @@ pub struct TagScore {
     pub score: f64,
 }
 
-/// Everything a deck is built from, parsed (missing files are `Null` / empty).
+/// Everything a deck is built from, parsed (missing files are `Null` / empty); crate::cache
+/// keeps them between requests.
 #[derive(Debug, Default)]
 pub struct Files {
     /// eroscripts-scout-state.json: titles, authors, images, dates, lastScanAt.
-    pub state: Value,
+    pub state: Arc<Value>,
     /// eroscripts-scout.json: the waiting posts.
-    pub waiting: Value,
+    pub waiting: Arc<Value>,
     /// The library's videos per topic id (crate::library::topic_videos).
-    pub videos: HashMap<u64, usize>,
+    pub videos: Arc<HashMap<u64, usize>>,
     /// eroscripts-scout-swipes.json.
-    pub post_swipes: Swipes,
+    pub post_swipes: Arc<Swipes>,
     /// Each scene scout's file with its swipes.
-    pub scenes: Vec<(scenes::Source, Value, Swipes)>,
+    pub scenes: Vec<(scenes::Source, Arc<Value>, Arc<Swipes>)>,
     /// creators.json, creator-swipes.json and the yes-creator bonus.
-    pub creators: Creators,
+    pub creators: Arc<Creators>,
 }
 
 impl Files {
-    /// Read every file the deck uses; problems go to `problems`.
-    pub fn read(user_data: &Path, problems: &mut Vec<String>) -> Files {
-        let state = report::read_json(user_data, report::STATE_FILE, problems);
-        let waiting = report::read_json(user_data, report::WAITING_FILE, problems);
-        let config = report::read_json(user_data, "config.json", problems);
-        let links = report::read_json(user_data, crate::library::LINKS_FILE, problems);
-        let post_swipes = report::read_swipes(user_data, swipes::EROSCRIPTS, problems);
-        let videos = crate::library::topic_videos(&config, &links, problems);
-        let scenes = scenes::Source::ALL
-            .into_iter()
-            .map(|src| {
-                let file = report::read_json(user_data, src.file(), problems);
-                let swipes = report::read_swipes(user_data, src.swipes(), problems);
-                (src, file, swipes)
-            })
-            .collect();
-        let creators = Creators::read(user_data, problems);
-        Files {
-            state,
-            waiting,
-            videos,
-            post_swipes,
-            scenes,
-            creators,
-        }
-    }
-
     fn scene_file(&self, source: scenes::Source) -> &Value {
         self.scenes
             .iter()
@@ -506,39 +489,62 @@ impl Files {
     }
 }
 
-/// Read the files and deal the cards `deal` asks for. Every dealt card leaves out the
-/// pictures deck:pictures found useless or repeated (crate::picture_checks), then posts get
+/// Deal the cards `deal` asks for from the files (crate::cache). Every dealt card leaves out
+/// the pictures deck:pictures found useless or repeated (crate::picture_checks), then posts get
 /// their frames (the post's record in frames::EROSCRIPTS_FILE) and SLR scenes theirs (the
 /// scene's `frames` in slr-scout.json) after their images, checked the same way, then every
-/// dealt card the creators in it (`people`) and their pictures.
+/// dealt card the creators in it (`people`) and their pictures, and every dealt post its
+/// videos' download states (`download`).
 pub fn load(user_data: &Path, deal: &Deal) -> Deck {
-    let mut problems = Vec::new();
-    let checks = picture_checks::Checks::read(user_data, &mut problems);
-    let mut deck = load_with(user_data, deal, &checks);
-    problems.append(&mut deck.problems);
-    deck.problems = problems;
-    deck
+    let snap = cache::snapshot(user_data, deal.stack);
+    load_from(user_data, &snap, deal, &snap.checks)
 }
 
 /// `load` with these picture checks (deck:pictures passes none, to see every picture).
-pub fn load_with(user_data: &Path, deal: &Deal, checks: &picture_checks::Checks) -> Deck {
-    let mut problems = Vec::new();
-    let files = Files::read(user_data, &mut problems);
-    let made = report::read_json(user_data, frames::EROSCRIPTS_FILE, &mut problems);
-    let mut deck = build(&files, deal.stack);
-    deck.deal(deal);
+pub fn load_with(user_data: &Path, deal: &Deal, checks: &Checks) -> Deck {
+    load_from(
+        user_data,
+        &cache::snapshot(user_data, deal.stack),
+        deal,
+        checks,
+    )
+}
+
+fn load_from(user_data: &Path, snap: &cache::Snapshot, deal: &Deal, checks: &Checks) -> Deck {
+    let mut deck = snap.deck.dealt(deal);
+    let files = &snap.files;
     let slr = files.scene_file(scenes::Source::Slr);
+    let dealt_posts: HashSet<u64> = deck
+        .cards
+        .iter()
+        .filter_map(|c| match c {
+            DeckCard::Post(p) => Some(p.id),
+            DeckCard::Scene(_) => None,
+        })
+        .collect();
+    let post_scenes: HashMap<u64, &[Value]> = candidates(&files.waiting)
+        .filter(|(id, _)| dealt_posts.contains(id))
+        .map(|(id, cand)| (id, cand_scenes(cand)))
+        .collect();
+    let now = hosts::now_ms();
     for card in &mut deck.cards {
         let (images, made_frames) = match card {
-            DeckCard::Post(p) => (
-                &mut p.images,
-                frames::urls(
+            DeckCard::Post(p) => {
+                p.download = hosts::status(
+                    p.id,
+                    post_scenes.get(&p.id).copied().unwrap_or_default(),
+                    &snap.hosts,
+                    &snap.rejected,
+                    now,
+                );
+                let made = frames::urls(
                     user_data,
                     frames::Source::Eroscripts,
                     p.id,
-                    frames::post_record(&made, p.id),
-                ),
-            ),
+                    frames::post_record(&snap.frames, p.id),
+                );
+                (&mut p.images, made)
+            }
             DeckCard::Scene(s) => {
                 let slr_frames = match s.id.parse::<u64>() {
                     Ok(id) if s.source == scenes::Source::Slr.name() => {
@@ -559,67 +565,108 @@ pub fn load_with(user_data: &Path, deal: &Deal, checks: &picture_checks::Checks)
         }
         files.creators.add_people(user_data, card);
     }
-    deck.problems = problems;
+    deck.problems = snap.problems.clone();
     deck
 }
 
 impl Deck {
-    /// With `today`: leave out cards older than the years window (`older` says what the next
-    /// window back adds; `remaining` counts the window) and give each card its recency bonus.
-    /// Then order by score + recency bonus (+ the seeded jitter), leave out `exclude`
-    /// (`remaining` still counts them), and keep the first `limit`.
-    pub fn deal(&mut self, deal: &Deal) {
-        self.deal_with(deal, Recency::shared());
+    /// The cards `deal` asks for, from this (a tab's every card in score order). With `today`:
+    /// leave out cards older than the years window (`older` says what the next window back
+    /// adds; `remaining` counts the window) and give each card its recency bonus. Then order by
+    /// score + recency bonus (+ the seeded jitter), leave out `exclude` (`remaining` still
+    /// counts them), and keep the first `limit`. Only those are copied.
+    pub fn dealt(&self, deal: &Deal) -> Deck {
+        self.dealt_with(deal, Recency::shared())
     }
 
-    fn deal_with(&mut self, deal: &Deal, recency: Recency) {
+    fn dealt_with(&self, deal: &Deal, recency: Recency) -> Deck {
+        // Indexes into `cards`, with the recency bonus each is dealt with.
+        let mut picked: Vec<(usize, Option<f64>)> =
+            (0..self.cards.len()).map(|i| (i, None)).collect();
+        let (mut remaining, mut years_used, mut older) = (self.remaining, self.years, None);
         if let Some(today) = deal.today {
             let years = deal
                 .years
                 .or((deal.stack == Stack::Flat).then_some(FLAT_YEARS))
                 .filter(|y| *y > 0);
             if let Some(years) = years {
-                let within = |c: &DeckCard| {
-                    c.day()
-                        .is_some_and(|d| today - d < i64::from(years) * DAYS_PER_YEAR)
-                };
-                let (keep, older): (Vec<DeckCard>, Vec<DeckCard>) =
-                    self.cards.drain(..).partition(within);
-                self.cards = keep;
-                self.older = next_window(today, &older);
-                self.years = Some(years);
-                self.remaining = self.cards.len();
+                let mut older_days = Vec::new();
+                picked.retain(|&(i, _)| {
+                    let day = self.cards[i].day();
+                    let within = day.is_some_and(|d| today - d < i64::from(years) * DAYS_PER_YEAR);
+                    if !within {
+                        older_days.push(day);
+                    }
+                    within
+                });
+                older = next_window(today, &older_days);
+                years_used = Some(years);
+                remaining = picked.len();
             }
-            for c in &mut self.cards {
-                let bonus = c.day().map(|d| recency.bonus(today - d));
-                c.set_new_bonus(bonus);
+            for (i, bonus) in &mut picked {
+                *bonus = self.cards[*i]
+                    .day()
+                    .map(|d| (recency.bonus(today - d) * 10.0).round() / 10.0);
             }
         }
         if deal.seed.is_some() || deal.today.is_some() {
             let amp = deal.jitter.unwrap_or_else(|| deal.stack.jitter());
             let seed = deal.seed;
-            sort(&mut self.cards, |c| {
-                c.score() + c.new_bonus() + seed.map_or(0.0, |s| jitter(s, c.jitter_id(), amp))
+            let mut keyed: Vec<(f64, usize, Option<f64>)> = picked
+                .iter()
+                .map(|&(i, bonus)| {
+                    let c = &self.cards[i];
+                    let new = if deal.today.is_some() {
+                        bonus.unwrap_or(0.0)
+                    } else {
+                        c.new_bonus()
+                    };
+                    let shift = seed.map_or(0.0, |s| jitter(s, c.jitter_id(), amp));
+                    (c.score() + new + shift, i, bonus)
+                })
+                .collect();
+            keyed.sort_by(|(ka, a, _), (kb, b, _)| {
+                kb.total_cmp(ka)
+                    .then_with(|| self.cards[*a].tie(&self.cards[*b]))
             });
+            picked = keyed.into_iter().map(|(_, i, bonus)| (i, bonus)).collect();
         }
-        if !deal.exclude.is_empty() {
-            self.cards.retain(|c| !deal.exclude.contains(&c.key()));
+        let cards = picked
+            .into_iter()
+            .filter(|&(i, _)| {
+                deal.exclude.is_empty() || !deal.exclude.contains(&self.cards[i].key())
+            })
+            .take(deal.limit)
+            .map(|(i, bonus)| {
+                let mut c = self.cards[i].clone();
+                if deal.today.is_some() {
+                    c.set_new_bonus(bonus);
+                }
+                c
+            })
+            .collect();
+        Deck {
+            remaining,
+            wanted: self.wanted,
+            last_scan_at: self.last_scan_at.clone(),
+            generated_at: self.generated_at.clone(),
+            quota: self.quota.clone(),
+            quota_error: self.quota_error.clone(),
+            problems: self.problems.clone(),
+            years: years_used,
+            older: older.or_else(|| self.older.clone()),
+            cards,
         }
-        self.cards.truncate(deal.limit);
     }
 }
 
-/// The next years window back from the cards a window left out: the smallest one that adds a
-/// dated card, else (only undated cards left) every card.
-fn next_window(today: i64, older: &[DeckCard]) -> Option<Older> {
+/// The next years window back from the days of the cards a window left out (None: undated):
+/// the smallest one that adds a dated card, else (only undated cards left) every card.
+fn next_window(today: i64, older: &[Option<i64>]) -> Option<Older> {
     if older.is_empty() {
         return None;
     }
-    let ages: Vec<i64> = older
-        .iter()
-        .filter_map(|c| c.day())
-        .map(|d| today - d)
-        .collect();
+    let ages: Vec<i64> = older.iter().flatten().map(|d| today - d).collect();
     match ages.iter().min() {
         Some(&youngest) => {
             let years = (youngest / DAYS_PER_YEAR + 1).min(i64::from(MAX_YEARS)) as u32;
@@ -762,12 +809,16 @@ pub fn build(f: &Files, stack: Stack) -> Deck {
     }
 }
 
+/// A waiting post's scenes (one video each).
+fn cand_scenes(cand: &Value) -> &[Value] {
+    cand.get("scenes")
+        .and_then(Value::as_array)
+        .map_or(&[], Vec::as_slice)
+}
+
 fn card(id: u64, cand: &Value, rec: Option<&Value>, shared: &HashMap<&str, usize>) -> Card {
     let rec = rec.unwrap_or(&Value::Null);
-    let scenes: &[Value] = cand
-        .get("scenes")
-        .and_then(Value::as_array)
-        .map_or(&[], Vec::as_slice);
+    let scenes = cand_scenes(cand);
     let tags = post_tags(cand);
     Card {
         source: EROSCRIPTS,
@@ -803,6 +854,7 @@ fn card(id: u64, cand: &Value, rec: Option<&Value>, shared: &HashMap<&str, usize
         }),
         creator: None,
         people: Vec::new(),
+        download: Vec::new(),
     }
 }
 
@@ -984,7 +1036,7 @@ pub(crate) fn top_tags(tags: &[TagScore]) -> Vec<TagScore> {
 mod tests {
     use super::*;
     use crate::scenes::Source;
-    use crate::swipes::Swipe;
+    use crate::swipes::{self, Swipe};
     use serde_json::json;
 
     fn waiting() -> Value {
@@ -1076,7 +1128,7 @@ mod tests {
         ]})
     }
 
-    fn swipes(entries: &[(&str, Dir)]) -> Swipes {
+    fn swipes(entries: &[(&str, Dir)]) -> Arc<Swipes> {
         let mut s = Swipes::default();
         for (id, dir) in entries {
             s.swipes.insert(
@@ -1087,14 +1139,14 @@ mod tests {
                 },
             );
         }
-        s
+        s.into()
     }
 
     fn files() -> Files {
         Files {
-            state: state(),
-            waiting: waiting(),
-            videos: HashMap::from([(12, 1), (11, 0), (19, 1)]),
+            state: state().into(),
+            waiting: waiting().into(),
+            videos: HashMap::from([(12, 1), (11, 0), (19, 1)]).into(),
             post_swipes: swipes(&[
                 ("13", Dir::Right),
                 ("14", Dir::Left),
@@ -1104,18 +1156,26 @@ mod tests {
             scenes: vec![
                 (
                     Source::Slr,
-                    slr(),
+                    slr().into(),
                     swipes(&[
                         ("902", Dir::Right),
                         ("66249", Dir::Right),
                         ("901", Dir::Right),
                     ]),
                 ),
-                (Source::Vrb, vrb(), swipes(&[("a5", Dir::Left)])),
-                (Source::Pmvhaven, pmvhaven(), swipes(&[("p3", Dir::Right)])),
-                (Source::Faptap, faptap(), swipes(&[("f3", Dir::Right)])),
+                (Source::Vrb, vrb().into(), swipes(&[("a5", Dir::Left)])),
+                (
+                    Source::Pmvhaven,
+                    pmvhaven().into(),
+                    swipes(&[("p3", Dir::Right)]),
+                ),
+                (
+                    Source::Faptap,
+                    faptap().into(),
+                    swipes(&[("f3", Dir::Right)]),
+                ),
             ],
-            creators: Creators::default(),
+            creators: Arc::default(),
         }
     }
 
@@ -1189,7 +1249,7 @@ mod tests {
         }
         // Without the posts they stand on their own.
         let mut f = files();
-        f.waiting = json!({"candidates": []});
+        f.waiting = json!({"candidates": []}).into();
         assert_eq!(&keys(&build(&f, Stack::Slr))[..2], ["slr:51207", "slr:900"]);
         assert_eq!(keys(&build(&f, Stack::Vr))[0], "vrb:a1");
         // 66249's right swipe counts once no post brings it.
@@ -1235,7 +1295,7 @@ mod tests {
         assert_eq!(c["scenes"][0]["host"], "slr");
         // Only https links.
         let mut f = files();
-        f.post_swipes = Swipes::default();
+        f.post_swipes = Arc::default();
         let d = build(&f, Stack::Slr);
         assert_eq!(
             post(&d, 18).slr_video,
@@ -1400,12 +1460,10 @@ mod tests {
             })
             .collect();
         let f = Files {
-            waiting: json!({"candidates": cands}),
+            waiting: json!({"candidates": cands}).into(),
             ..Files::default()
         };
-        let mut d = build(&f, deal.stack);
-        d.deal(deal);
-        d
+        build(&f, deal.stack).dealt(deal)
     }
 
     const STACKS: [Stack; 4] = [Stack::Multi, Stack::Vr, Stack::Flat, Stack::Slr];
@@ -1503,9 +1561,8 @@ mod tests {
     fn excludes_by_source_and_id_and_mixes_sources_when_seeded() {
         // eroscripts:11 isn't faptap:11.
         let mut f = files();
-        f.scenes[3].1 = json!({"candidates": [{"id": 11, "score": 5.0}]});
-        let mut d = build(&f, Stack::Flat);
-        d.deal(&Deal {
+        f.scenes[3].1 = json!({"candidates": [{"id": 11, "score": 5.0}]}).into();
+        let d = build(&f, Stack::Flat).dealt(&Deal {
             exclude: HashSet::from(["eroscripts:11".to_string(), "pmvhaven:p1".to_string()]),
             stack: Stack::Flat,
             ..Deal::default()
@@ -1530,8 +1587,7 @@ mod tests {
             base.cards.iter().map(|c| (c.key(), c.score())).collect();
         let mut moved = false;
         for seed in 0..50 {
-            let mut d = build(&files(), Stack::Vr);
-            d.deal(&Deal {
+            let d = build(&files(), Stack::Vr).dealt(&Deal {
                 seed: Some(seed),
                 stack: Stack::Vr,
                 ..Deal::default()
@@ -1680,9 +1736,73 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn dealt_posts_say_how_each_video_downloads() {
+        let dir = std::env::temp_dir().join(format!("scout-report-deck-dl-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let scene = |name: &str, host: &str, url: &str| json!({"base": name, "video": {"name": name, "host": host, "url": url}});
+        std::fs::write(
+            dir.join(report::WAITING_FILE),
+            json!({"candidates": [{"id": 40, "score": 1.0, "scenes": [
+                scene("m.mp4", "mega", "https://mega.nz/file/m"),
+                scene("p.mp4", "pixeldrain", "https://pixeldrain.com/api/file/Cap1?download"),
+                scene("g.mp4", "rule34video", "https://rule34video.com/video/1/"),
+                scene("f.mp4", "forum", "https://discuss.eroscripts.com/uploads/f.mp4")
+            ]}]})
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join(hosts::REJECTED_FILE),
+            json!({"version": 1, "entries": [{"key": "40|g.mp4", "reason": "gone"}]}).to_string(),
+        )
+        .unwrap();
+        let write_hosts = |until: &str| {
+            std::fs::write(
+                dir.join(hosts::HOSTS_FILE),
+                json!({"mega": {"until": until},
+                    "pixeldrain": {"captcha": {"Cap1": "2026-12-01T10:00:00.000Z"}}})
+                .to_string(),
+            )
+            .unwrap();
+        };
+        let states = || -> Value {
+            let d = load(
+                &dir,
+                &Deal {
+                    stack: Stack::Flat,
+                    ..Deal::default()
+                },
+            );
+            let card = serde_json::to_value(&d.cards[0]).unwrap();
+            card["download"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| json!([v["video"], v["host"], v["state"], v["until"]]))
+                .collect()
+        };
+        let future = "2999-01-01T00:00:00.000Z";
+        write_hosts(future);
+        assert_eq!(
+            states(),
+            json!([
+                ["m.mp4", "mega", "mega-wait", future],
+                ["p.mp4", "pixeldrain", "by-hand", null],
+                ["g.mp4", "rule34video", "gone", null],
+                ["f.mp4", "forum", "ok", null]
+            ])
+        );
+        // MEGA's bandwidth back (the file rewritten): its video is ok again.
+        write_hosts("2000-01-01T00:00:00.000Z");
+        assert_eq!(states()[0], json!(["m.mp4", "mega", "ok", null]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn with_creators() -> Files {
         let mut f = files();
-        f.creators = Creators::new(
+        f.creators = Arc::new(Creators::new(
             json!({"creators": {
                 "ann": {"name": "Ann", "sources": ["favourite"],
                     "pictures": [{"file": "es-9.jpg", "source": "eroscripts"}, {"file": "ig-1.jpg", "source": "instagram"}],
@@ -1703,7 +1823,7 @@ mod tests {
             json!({"version": 1, "creators": {"cat": {"choice": "no", "at": "t"}},
                 "posts": {"eroscripts:502": {"choice": "want", "at": "t", "creator": "ann"}}}),
             4.0,
-        );
+        ));
         f
     }
 
@@ -1766,12 +1886,12 @@ mod tests {
     fn a_creator_post_handed_to_the_waiting_list_counts_as_swiped() {
         let before = build(&with_creators(), Stack::Flat);
         let mut f = with_creators();
-        f.creators = Creators::new(
+        f.creators = Arc::new(Creators::new(
             json!({"creators": {"ann": {"name": "Ann", "sources": ["favourite"],
                 "posts": [{"kind": "eroscripts", "id": 11, "downloadable": true}]}}}),
             json!({"version": 1, "posts": {"eroscripts:11": {"choice": "want", "at": "t", "creator": "ann"}}}),
             4.0,
-        );
+        ));
         let d = build(&f, Stack::Flat);
         assert!(before.cards.iter().any(|c| c.key() == "eroscripts:11"));
         assert!(!d.cards.iter().any(|c| c.key() == "eroscripts:11"));
@@ -1847,8 +1967,7 @@ mod tests {
         let keys = |d: &Deck| d.cards.iter().map(DeckCard::id).collect::<Vec<_>>();
         // Multi: no window; a week-old 6 (+7.7) and a 5-month-old 9 (+3.4) pass a 1½-year-old 12
         // (+0.3); undated cards get no bonus.
-        let mut d = deck_of(cards());
-        d.deal_with(
+        let d = deck_of(cards()).dealt_with(
             &Deal {
                 today: Some(today),
                 ..Deal::default()
@@ -1869,8 +1988,7 @@ mod tests {
         assert_eq!((d.years, &d.older, d.remaining), (None, &None, 6));
         // Flat: the last year only; the next window back (2 years) adds old-best.
         let flat = |years| {
-            let mut d = deck_of(cards());
-            d.deal_with(
+            deck_of(cards()).dealt_with(
                 &Deal {
                     stack: Stack::Flat,
                     today: Some(today),
@@ -1878,8 +1996,7 @@ mod tests {
                     ..Deal::default()
                 },
                 recency,
-            );
-            d
+            )
         };
         let d = flat(None);
         assert_eq!(keys(&d), ["new", "mid"]);

@@ -389,7 +389,7 @@ fn a_video_without_disk_room_is_left_for_later_and_a_smaller_one_fits() {
         r#"{"version": 1, "swipes": {"aaa": {"dir": "right", "at": "x"}, "bbb": {"dir": "right", "at": "x"}}}"#,
     )
     .unwrap();
-    // 52 GB free: 3 GB would leave less than swipeDeck.minFreeGb (50).
+    // 52 GB free of 1 TB: 3 GB would leave less than 5% (50 GB).
     let fetch = |dry: bool| {
         let mut args = vec!["--user-data", ud_s, "--fetch"];
         if dry {
@@ -403,7 +403,7 @@ fn a_video_without_disk_room_is_left_for_later_and_a_smaller_one_fits() {
             .output()
             .unwrap()
     };
-    let short = "not enough disk space (52 GB free, 53 GB needed to keep 50 GB free)";
+    let short = "not enough disk space (52 GB free, 53 GB needed to keep 5% (50 GB) free)";
     let o = fetch(true);
     let out = stdout(&o);
     assert_eq!(o.status.code(), Some(0), "{out}{}", stderr(&o));

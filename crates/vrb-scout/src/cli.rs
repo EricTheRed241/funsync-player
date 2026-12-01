@@ -47,15 +47,15 @@ Chrome signed in to the site, profile <userData>/vrb-scout-chrome): the best wit
 VR caps (videoCaps: 8K, 60 fps), stereo before mono, curl into <library parent>/_staging,
 then <Other>/<first performer>/<Performers> - <Title> (<Site>)_<projection>/ with a
 vrb.json sidecar; generated twist / roll / pitch (scripts/upgrade-multi-axis.mjs);
-fetchedAt in vrb-scout.json; at the end the app is asked to rescan. It stops at the
-library cap (libraryMaxVideos). A video only downloads when the library drive keeps
-swipeDeck.minFreeGb (content-preferences.json) free after it; one that doesn't fit is
+fetchedAt in vrb-scout.json; at the end the app is asked to rescan. A video only
+downloads when the library drive keeps disk.minFreePercent (5%, content-preferences.json)
+of its size free after it; one that doesn't fit is
 left for later and the next tried (--dry-run prints the check). VRConk scenes need a
 VRConk membership: when the account can't sign in there or gets no download links,
 they are skipped.
 
-Exit codes: 0 ok, 1 error, 2 rate limited (HTTP 429), or --fetch stopped by the library
-cap or --limit or left a video for lack of disk space, 3 not logged in (VRBangers
+Exit codes: 0 ok, 1 error, 2 rate limited (HTTP 429), or --fetch stopped by
+--limit or left a video for lack of disk space, 3 not logged in (VRBangers
 refused the account).
 ";
 

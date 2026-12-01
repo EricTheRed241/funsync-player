@@ -759,8 +759,8 @@ fn fetch_leaves_scenes_without_disk_room_for_later() {
     let tmp = TempDir::new();
     let (ud, fixtures) = fetch_setup(&tmp, 2, 3);
     let ud = ud.to_str().unwrap();
-    // 55 GB free: a 7 GB video would leave less than swipeDeck.minFreeGb (50).
-    let short = "not enough disk space (55 GB free, 57 GB needed to keep 50 GB free)";
+    // 55 GB free of 1 TB (FUNSYNC_FAKE_TOTAL_BYTES unset): a 7 GB video would leave less than 5% (50 GB).
+    let short = "not enough disk space (55 GB free, 57 GB needed to keep 5% (50 GB) free)";
     let o = run_free(
         &["--user-data", ud, "--fetch", "--dry-run"],
         &fixtures,
@@ -862,17 +862,16 @@ fn a_handed_over_post_waits_while_another_eroscripts_run_downloads() {
 }
 
 #[test]
-fn fetch_stops_at_the_library_cap_and_without_a_session() {
+fn a_big_library_does_not_stop_the_fetch_but_no_session_does() {
     let tmp = TempDir::new();
-    let cap = 1000; // libraryMaxVideos
-    let (ud, fixtures) = fetch_setup(&tmp, 35, cap);
+    // No cap on the library's size any more: 1000 unwatched videos still fetch.
+    let (ud, fixtures) = fetch_setup(&tmp, 35, 1000);
     let o = run(
         &["--user-data", ud.to_str().unwrap(), "--fetch", "--dry-run"],
         Some(&fixtures),
     );
-    assert_eq!(o.status.code(), Some(2), "{}", stderr(&o));
-    assert!(stdout(&o).contains("Library holds 1000 unwatched videos, the cap is 1000"));
-    assert!(!stdout(&o).contains("#11"));
+    assert!(stdout(&o).contains("#11"), "{}", stdout(&o));
+    assert!(!stdout(&o).contains("Library holds"));
 
     fs::remove_file(ud.join("slr-session.json")).unwrap();
     let o = run(
