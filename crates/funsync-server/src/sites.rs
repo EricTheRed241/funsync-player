@@ -226,8 +226,8 @@ fn down(site: &Site, why: &str, html: bool) -> Response {
         format!(
             "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content=\"width=device-width, initial-scale=1\">\
              <title>{0}</title><script src=\"/site-nav.js\" defer></script></head><body style=\"font:15px -apple-system,sans-serif;padding:24px\">\
-             <p><b>{0}</b> isn't answering ({why}).</p><p>The app that runs it (the desktop app, or this server with \
-             <code>--supervise</code>) starts it again within seconds.</p></body></html>",
+             <p><b>{0}</b> isn't answering ({why}).</p><p>This server (with <code>--supervise</code>) starts it again \
+             within seconds.</p></body></html>",
             site.name
         )
     } else {
@@ -268,9 +268,9 @@ pub fn routes() -> Router<Arc<AppState>> {
     r
 }
 
-/// Run every site and the job runner like the desktop app does: build, run,
-/// restart a while after an exit. A site whose port already answers (the
-/// desktop app runs it) is left alone and checked again later.
+/// Run every site and the job runner: build, run, restart a while after an
+/// exit. A site whose port already answers (started some other way) is left
+/// alone and checked again later.
 pub fn supervise(user_data: &Path) {
     for s in sites() {
         let args = vec![

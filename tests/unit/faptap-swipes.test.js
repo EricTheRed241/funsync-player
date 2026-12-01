@@ -1,7 +1,6 @@
 /**
  * @vitest-environment node
- * No DOM required — skips jsdom construction. See notes/CLAUDE.md
- * "Test environments" before changing this or adding DOM here.
+ * No DOM required — skips jsdom construction.
  */
 // npm run faptap:scout --fetch takes only the videos swiped right in npm run scout:report's
 // deck (<userData>/faptap-scout-swipes.json), or the ones --ids names: the swipe reader and the

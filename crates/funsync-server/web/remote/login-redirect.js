@@ -1,4 +1,4 @@
-// Access PIN (backend/routes/access.py). Once a PIN is set, the backend
+// Access PIN (the server's `access.rs`). Once a PIN is set, the server
 // answers 401 (WebSockets: close code 4401) when this device's 30-day login
 // has run out or the PIN was changed; the remote then goes to the login page,
 // which comes back to /remote/ after the PIN.

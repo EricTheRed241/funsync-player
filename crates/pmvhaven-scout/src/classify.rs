@@ -68,7 +68,7 @@ pub fn drop_reason(v: &Video, p: &PmvhavenScout) -> Option<Drop> {
 }
 
 /// The VR layout's file-name suffix (HereSphere / DeoVR tokens, read by the
-/// app's `vr-detect.js` too), or `None` for a flat video:
+/// server's `vr::detect_vr_format` too), or `None` for a flat video:
 ///
 /// - a frame 32:9 or wider (aspect ≥ 3.4) is two 16:9 eyes side by side
 ///   (the "VR 3D SBS" conversions): `_SBS_FULL`, VR with or without a word;

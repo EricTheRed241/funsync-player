@@ -3,7 +3,7 @@ Verdict: auto-with-limits (rule34video, hmvmania: plain Node `fetch`; iwara, han
 
 Status (2026-11-09): **rule34video is implemented** in `npm run eroscripts:scout` (`scripts/stream-hosts.mjs`, `planWithStreams` in `scripts/eroscripts-scout-lib.mjs`; see the README's scout section). The other sites aren't.
 
-Status (2026-11-09): **vrbangers.com (paid member downloads) is implemented** too: `npm run vrbangers:scout` / `scripts/vrbangers-host.mjs` (public scene page at scan time, signed links through headless Chrome at download time; see the README's scout section).
+Status (2026-11-09): **vrbangers.com (paid member downloads) is implemented** too: `scripts/vrbangers-host.mjs`, used by `npm run eroscripts:scout` (public scene page at scan time, signed links through headless Chrome at download time; see the README's scout section).
 
 Status (2026-11-17): **pmvhaven.com is implemented** in `npm run eroscripts:scout` (`scripts/stream-hosts.mjs`, RULES_VERSION 15). Page links are `https://pmvhaven.com/video/<slug>_<id>` (24 hex digits; the pre-2025 site's `…/video/Title-Words_<id>` ids still work, any slug does). The open JSON API `GET https://pmvhaven.com/api/videos/<id>` (no login, no cookie) returns `{success, data}` with `videoUrl` (public mp4 on `pmvhavencloud.s3.eu-west-par.io.cloud.ovh.net`, HEAD/Range work, `Content-Length` = `data.fileSize`), `durationSeconds`, `width` / `height`, `title`, `uploader`, `originalCreator`, `tags`, `thumbnailUrl`, `timelineThumbnails`; a missing id answers 404 `{"error":true,"statusMessage":"Video not found"}`. One quality per video (HLS variants exist too, not used). No VR flag in the API.
 

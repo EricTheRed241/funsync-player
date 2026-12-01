@@ -2,7 +2,7 @@
 
 Research on 2026-11-03: how each file host and video site that EroScripts posts link to can be downloaded, probed live (listing calls, ≤ 2 MB range reads). One report per host, same layout: verdict, how often it shows up on EroScripts, how downloads work, limits, probe results, workarounds, a recommendation for the scout (URL regex, listing, download, retry, manual-list fallback, Node sketch) and browser steps.
 
-Today the scout (`scripts/eroscripts-scout.mjs`) fetches only forum uploads, MEGA and pixeldrain, and reads links from the **first post** only; everything else ends up `no-video` (1,038 judged posts) or stuck in the candidate list. Nothing here is implemented yet.
+Status: the scout (`scripts/eroscripts-scout.mjs`) downloads forum uploads, MEGA, pixeldrain (CAPTCHA files by hand, `--manual-list`) and the video sites rule34video, pmvhaven, VRBangers, SexLikeReal and Pornhub (see [video-sites.md](video-sites.md) and the README's scout section), and reads video links from the **first post** only. The other hosts below (Gofile, Google Drive, Workupload, MediaFire, Dropbox, OneDrive, files.fm, TeraBox) aren't implemented: their posts end up `no-video` or on the manual list.
 
 | Host | Verdict | Why it matters | Report |
 |---|---|---|---|
@@ -21,5 +21,5 @@ Today the scout (`scripts/eroscripts-scout.mjs`) fetches only forum uploads, MEG
 Cross-cutting findings:
 - **Read every post of a topic, not only the first:** Gofile (8 of 11 candidates), Drive and Workupload links are mostly in replies.
 - **`EXTERNAL_HOSTS`** in `shared/eroscripts-api.js` misses several domains (TeraBox mirrors, `dl.dropboxusercontent.com`, `photos.onedrive.com`, `*.sharepoint.com`, `mega.co.nz`).
-- **Dead links** (404 / 403 / ENOENT) should mark a file gone instead of putting it on the manual list.
+- **Dead links** are done: a download that can't come is recorded as a scene-level rejection (`gone`, `broken`, `wrong-video`; `permanentFailure` in `scripts/eroscripts-scout-lib.mjs`) and never fetched again.
 - The manual list (`--manual-list`, `npm run manual:open`) is the fallback for any host; its instructions are in the README under "Downloads by hand".

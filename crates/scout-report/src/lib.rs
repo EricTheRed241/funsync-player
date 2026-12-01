@@ -27,7 +27,7 @@
 //! Creators site writes its `creators`), `free-space-swipes.json` (the Free space tab's marks) and
 //! `duplicate-swipes.json` (the Duplicates tab's); the previous copy of each kept as `.bak`;
 //! and the job runner's start requests (`job-runner/requests/<job>`, Scan now).
-//! Videos are deleted only by the app, through its backend. Bound to 127.0.0.1, or to every
+//! Videos are deleted only by the FunSync server. Bound to 127.0.0.1, or to every
 //! interface with `--lan`; other devices need the access PIN when one is set
 //! (`access-pin.json`, crate::gate).
 

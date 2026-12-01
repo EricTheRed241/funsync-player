@@ -1,20 +1,15 @@
-// Web-remote i18n — sibling to renderer/js/i18n.js.
-//
-// Architectural decisions mirror the desktop (see
-// notes/features/IMPL-multi-language.md), with two web-remote-only
-// adjustments:
+// Web-remote i18n.
 //
 //   - Variant policy: language base only (`zh`, not `zh-CN`).
 //   - Default locale: 'en'.
-//   - Active locale comes from the backend (`/api/remote/locale`),
-//     which reads the desktop's persisted setting. The phone does NOT
-//     present its own picker — option-2 scope from
-//     notes/features/SCOPE-web-remote-i18n.md.
+//   - Active locale comes from the server (`/api/remote/locale`), which
+//     reads the saved language setting. The phone does NOT present its own
+//     picker.
 //   - Fallback chain: missing key → English bundle → raw key string.
-//   - Locale bundles are served by the backend at `/locales/<lang>.json`
-//     (mounted from the same renderer/locales/ source the desktop uses).
+//   - Locale bundles are served by the server at `/locales/<lang>.json`
+//     (`web/locales/`).
 //   - ICU MessageFormat plurals via the vendored
-//     intl-messageformat.iife.js — same library the renderer uses.
+//     intl-messageformat.iife.js.
 //
 // No SUPPORTED_LOCALES check on input: if the backend reports a code we
 // don't recognise, the bundle fetch fails and we fall back to 'en'.
@@ -107,9 +102,7 @@ export function getCurrentLocale() { return _currentLocale; }
 
 async function _loadBundle(locale) {
   try {
-    // Cache-bust per app version so phones don't hold a stale bundle
-    // when the desktop ships new strings. Backend serves the JSON via
-    // a StaticFiles mount; query params don't affect the file resolved.
+    // No-cache so phones don't hold a stale bundle after an update.
     const url = `/locales/${locale}.json`;
     const res = await fetch(url, { cache: 'no-cache' });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -122,7 +115,7 @@ async function _loadBundle(locale) {
 
 /**
  * Walk the document tree and translate every element carrying a
- * data-i18n* attribute. Mirrors renderer/js/i18n.js::translatePage.
+ * data-i18n* attribute.
  *
  * Attributes recognised:
  *   data-i18n              → textContent

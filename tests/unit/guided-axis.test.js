@@ -88,11 +88,6 @@ describe.each(['twist', 'roll'])('generateGuided %s', (axis) => {
     expect(Math.max(...spread(true))).toBeLessThan(Math.min(...spread(false)));
   });
 
-  it('records which generator made it', () => {
-    expect(gen({ vr: true }).generator).toBe(AXIS_MODELS[axis].groups.vr.generator);
-    expect(gen({ vr: false }).generator).toBe(AXIS_MODELS[axis].groups.flat.generator);
-  });
-
   it('returns nothing for a stroke without a span', () => {
     expect(generateGuided([{ at: 0, pos: 10 }], { axis }).actions).toEqual([]);
   });

@@ -2,8 +2,7 @@
 //
 // Opens /api/remote/sync when a video starts, streams the phone's <video>
 // element state (play / pause / seek / throttled timeupdate / ended) to the
-// backend. The desktop's sync engines bind to our state and drive connected
-// devices.
+// server, whose sync engine follows our state and drives connected devices.
 //
 // Handles:
 //  - Visibility change: pauses devices when the phone is backgrounded (iOS
@@ -14,10 +13,9 @@
 //  - Buffering stalls: `state.paused` reports EFFECTIVE playback (paused
 //    OR seeking OR starved buffer), not just `video.paused`. During a
 //    network seek the element stops firing timeupdate while `paused`
-//    stays false — without this the desktop proxy extrapolates through
-//    the stall and devices play a timeline the video has already left.
-//  - Reconnect on transient network drops with capped backoff (the
-//    desktop side has its own 3s grace before stopping devices).
+//    stays false — without this the server extrapolates through the stall
+//    and devices play a timeline the video has already left.
+//  - Reconnect on transient network drops with capped backoff.
 //  - Server kick (`kicked` payload): closes cleanly and surfaces a UI hook.
 //  - Close code 4401 (access PIN login expired): goes to the login page.
 
@@ -149,8 +147,8 @@ export class RemoteSyncClient {
   }
 
   /**
-   * Tell the desktop to switch to a different funscript variant for the
-   * currently-playing video. Fire-and-forget — the desktop performs the
+   * Ask the server to switch to a different funscript variant for the
+   * currently-playing video. Fire-and-forget — the server performs the
    * switch (loads the script, re-arms the devices) and broadcasts
    * a `variant-changed` reply that `onServerMessage` receives. The UI
    * should treat this as a request and only reflect the change after
@@ -164,7 +162,7 @@ export class RemoteSyncClient {
   /**
    * Orgasm Switch remote trigger (F2). Hold mode: active=true on press,
    * false on release. Toggle mode: send active=true per tap — the
-   * desktop's mode handler flips start/stop itself (single source of
+   * server flips start/stop itself (single source of
    * truth; the `orgasm-state` broadcast keeps the button honest).
    */
   sendOrgasmHold(active) {
@@ -173,8 +171,8 @@ export class RemoteSyncClient {
 
   /**
    * Per-device offset adjustment from the phone (F4). `device` is the
-   * kind key the desktop's device-status list uses (tcode);
-   * ms is clamped desktop-side (untrusted LAN input).
+   * kind key of the device status (tcode); ms is clamped server-side
+   * (untrusted LAN input).
    */
   sendSetOffset(device, ms) {
     if (typeof device !== 'string' || !device) return;

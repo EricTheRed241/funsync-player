@@ -277,7 +277,7 @@ const USAGE = `Usage: node scripts/vrbangers-browser.mjs <command> [options]
   --public <slug>        print what the public scene page says (no login, no browser)
 Options:
   --show-url             also print the chosen signed URL (secret: anyone holding it can download)
-  --user-data <dir>      app data folder holding the Chrome profile (default: $FUNSYNC_USER_DATA, else the desktop app's)
+  --user-data <dir>      app data folder holding the Chrome profile (default: $FUNSYNC_USER_DATA, else the funsync-player userData folder)
   --credentials <file>   account file (default: ${DEFAULT_CREDENTIALS})
   --headful              show the Chrome window
 Exit codes: 0 done, 1 error, 3 not logged in.`;

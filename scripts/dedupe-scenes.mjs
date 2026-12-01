@@ -53,7 +53,7 @@ picture or identical script) and keep one: the video by ${DEDUPE_KEEP_ORDER.join
 its scripts by ${DEDUPE_SCRIPT_ORDER.join(', ')} (moved over from another copy when needed).
   --apply                delete the extra copies (default: only list them)
   --quiet                print only the summary line (used after scout downloads)
-  --user-data <dir>      app data folder (default: $FUNSYNC_USER_DATA, else the desktop app's)`;
+  --user-data <dir>      app data folder (default: $FUNSYNC_USER_DATA, else the funsync-player userData folder)`;
 
 function parseArgs(argv) {
   const opts = { apply: false, quiet: false };

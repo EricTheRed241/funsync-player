@@ -1,5 +1,5 @@
 {
-  "_comment": "Values that live only in renderer/js/content-preferences.js (and TAG_SCORE_MAX / TAG_SCORE_STEP of preference-score.js), mirrored for the Rust app until they move into content-preferences.json. Keep in step with the JS. Title patterns are regex alternations matched as whole words (no letter or digit either side), case-insensitive; `titleAnywhere` matches anywhere; `werewolfToken` is case-sensitive.",
+  "_comment": "Values that live only in shared/content-preferences.js (and TAG_SCORE_MAX / TAG_SCORE_STEP of shared/preference-score.js), mirrored for the Rust app until they move into content-preferences.json. Keep in step with the JS. Title patterns are regex alternations matched as whole words (no letter or digit either side), case-insensitive; `titleAnywhere` matches anywhere; `werewolfToken` is case-sensitive.",
   "tagScoreMax": 10,
   "tagScoreStep": 0.5,
   "flatHentaiTags": ["hentai", "2d", "anime"],

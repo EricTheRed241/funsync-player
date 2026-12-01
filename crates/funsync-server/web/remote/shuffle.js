@@ -1,10 +1,7 @@
-// Shuffle helpers — PORT of renderer/js/shuffle.js (desktop) for the phone
-// queue (SCOPE-web-remote-2.md F1). Per the search-parity rule, this port
-// carries the ALGORITHMS and the call-site semantics: Fisher–Yates bag
-// shuffle (uniform, shrinking-range partner) and the balanced variant
-// (same-key items collapse to one slot with a random representative —
-// zaikechi's weighting fix). Keep in sync with the desktop module when it
-// changes.
+// Shuffle helpers for the phone queue (ported from the old desktop app):
+// Fisher–Yates bag shuffle (uniform, shrinking-range partner) and the
+// balanced variant (same-key items collapse to one slot with a random
+// representative — zaikechi's weighting fix).
 
 /** Uniform Fisher–Yates. New array; non-array input → []. */
 export function shuffle(arr) {

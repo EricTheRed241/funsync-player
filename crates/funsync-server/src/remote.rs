@@ -170,7 +170,6 @@ pub fn video_json(lib: &Library, v: &Video, categories: &HashMap<String, Vec<Str
         "subtitleUrl": v.subtitle_path.as_ref().map(|_| format!("/api/media/subtitle/{}", v.id)),
         "thumbUrl": thumb_url(lib, v),
         "variants": variants,
-        "manualVRType": l["manualVRType"].get(&v.path),
         "isVR": vr::is_vr(lib, v),
         "tags": chip_tags(&l["scriptTags"][&v.path]["tags"]),
         "categories": categories.get(&v.path).cloned().unwrap_or_default(),
@@ -225,13 +224,7 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/api/remote/collections", get(collections))
         .route("/api/remote/categories", get(categories))
         .route("/api/remote/locale", get(locale))
-        .route("/api/remote/page-load", post(ok))
-        .route("/api/remote/seek-timing", post(ok))
         .route("/api/remote/request-rescan", post(request_rescan))
-}
-
-async fn ok() -> Json<Value> {
-    Json(json!({"ok": true}))
 }
 
 async fn request_rescan(State(st): State<Arc<AppState>>) -> Json<Value> {

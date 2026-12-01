@@ -1,7 +1,6 @@
 /**
  * @vitest-environment node
- * No DOM required — skips jsdom construction. See notes/CLAUDE.md
- * "Test environments" before changing this or adding DOM here.
+ * No DOM required — skips jsdom construction.
  */
 // npm run eroscripts:sync — reverse search from library videos to their
 // EroScripts posts (scripts/eroscripts-sync-lib.mjs). The forum is faked;
@@ -14,7 +13,7 @@ import {
   cleanVideoName, queryVariants, normalisedBase, scriptLengthMs,
   classifyScript, createPacer, createForum, loadLocalScene, matchVideo, runSync,
   isStale, planVideo, availableAxes, installAxes, pruneInstalledFolders, installSuffix, renderReport, isRelevant,
-  creatorOf, parseInterval, launchdPlist, LAUNCHD_LABEL, SEARCH_INTERVAL_MS,
+  creatorOf, parseInterval, SEARCH_INTERVAL_MS,
   RateLimitedError, SessionExpiredError,
 } from '../../scripts/eroscripts-sync-lib.mjs';
 import { actionsHash } from '../../scripts/handmade-scenes.mjs';
@@ -468,20 +467,12 @@ describe('report', () => {
   });
 });
 
-describe('launchd schedule', () => {
+describe('parseInterval', () => {
   it('parses intervals', () => {
     expect(parseInterval('3d')).toBe(259200);
     expect(parseInterval('12h')).toBe(43200);
     expect(parseInterval('90m')).toBe(5400);
     expect(parseInterval('3')).toBe(null);
     expect(parseInterval('0d')).toBe(null);
-  });
-
-  it('writes an agent that runs the sync with logs in userData', () => {
-    const plist = launchdPlist({ nodePath: '/n/node', scriptPath: '/r/scripts/eroscripts-sync.mjs', workingDirectory: '/r', intervalSeconds: 259200, logPath: '/u/logs/eroscripts-sync.log' });
-    expect(plist).toContain(`<string>${LAUNCHD_LABEL}</string>`);
-    expect(plist).toContain('<integer>259200</integer>');
-    expect(plist).toContain('<string>/r/scripts/eroscripts-sync.mjs</string>');
-    expect(plist).toContain('<key>StandardOutPath</key>\n  <string>/u/logs/eroscripts-sync.log</string>');
   });
 });

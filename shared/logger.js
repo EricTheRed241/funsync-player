@@ -1,6 +1,6 @@
 // Logger for the shared modules (eroscripts-api.js …): console output, which a
-// CLI turns off by setting `transports.console.level = false` (the electron-log
-// shape the CLIs already use; `transports.file` is accepted and ignored).
+// CLI turns off by setting `transports.console.level = false` (electron-log's
+// old shape, which the CLIs still use; `transports.file` is accepted and ignored).
 const transports = { console: { level: 'info' }, file: { level: false } };
 
 const emit = (method) => (...args) => {

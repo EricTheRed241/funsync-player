@@ -1,7 +1,6 @@
 /**
  * @vitest-environment node
- * No DOM required — skips jsdom construction. See notes/CLAUDE.md
- * "Test environments" before changing this or adding DOM here.
+ * No DOM required — skips jsdom construction.
  */
 // Hand-made beats generated per axis, per folder: `npm run upgrade:axes`
 // never writes an axis that has a hand-made script in the folder, and `npm

@@ -1,7 +1,7 @@
 'use strict';
 
-// Triage deletions: a video the user rates 2 stars or lower (desktop, web
-// remote or HereSphere; see renderer/js/reject-rule.js) is deleted from
+// Triage deletions: a video the user rates 2 stars or lower (web remote or
+// HereSphere; the server's copy is crates/funsync-server/src/delete.rs) is deleted from
 // disk, together with its scripts, axis companions (hand-made and
 // generated) and subtitles. A scene folder left with nothing but its scout
 // sidecar (`eroscripts.json` or `faptap.json`) goes too, and so does a

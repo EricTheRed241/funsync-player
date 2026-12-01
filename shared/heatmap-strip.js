@@ -1,22 +1,6 @@
-// HeatmapStrip — compact funscript speed graph for list rows.
-// Renders mirrored vertical bars around a horizontal center line. Bar height
-// is proportional to speed at each time bin. Bar color is driven by CSS
-// (`color: var(--accent)`) so theme changes propagate automatically; falls
-// back to a coral accent if the canvas isn't attached to a styled tree yet.
+// Funscript speed per time bin, for the scout's script previews (heat strip).
 
 const DEFAULT_BINS = 100;
-const FALLBACK_COLOR = '#e94560';
-const MAX_SPEED = 0.5; // pos-units per ms; anything faster saturates the bar height
-
-function resolveFillColor(canvas) {
-  try {
-    if (typeof window !== 'undefined' && window.getComputedStyle) {
-      const c = window.getComputedStyle(canvas).color;
-      if (c && c !== 'rgba(0, 0, 0, 0)' && c !== 'transparent') return c;
-    }
-  } catch { /* ignore */ }
-  return FALLBACK_COLOR;
-}
 
 export function computeBins(actions, binCount = DEFAULT_BINS) {
   if (!actions || actions.length < 2 || binCount < 1) return new Float32Array(0);
@@ -50,32 +34,4 @@ export function computeBins(actions, binCount = DEFAULT_BINS) {
     if (counts[i] > 0) bins[i] /= counts[i];
   }
   return bins;
-}
-
-export function renderBins(canvas, bins) {
-  if (!canvas || !bins || bins.length === 0) return;
-  const ctx = canvas.getContext && canvas.getContext('2d');
-  if (!ctx) return;
-
-  const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
-  const cssW = canvas.clientWidth || canvas.width / dpr || bins.length;
-  const cssH = canvas.clientHeight || canvas.height / dpr || 24;
-
-  canvas.width = Math.max(1, Math.round(cssW * dpr));
-  canvas.height = Math.max(1, Math.round(cssH * dpr));
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, cssW, cssH);
-
-  ctx.fillStyle = resolveFillColor(canvas);
-
-  const binW = cssW / bins.length;
-  for (let i = 0; i < bins.length; i++) {
-    const speed = bins[i];
-    if (speed <= 0) continue;
-    const normalized = Math.min(speed / MAX_SPEED, 1);
-    // Minimum 1px so sparse-but-present activity stays visible
-    const barH = Math.max(1, cssH * normalized);
-    const y = (cssH - barH) / 2;
-    ctx.fillRect(i * binW, y, binW + 0.5, barH);
-  }
 }

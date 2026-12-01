@@ -1,7 +1,6 @@
 /**
  * @vitest-environment node
- * No DOM required — skips jsdom construction. See notes/CLAUDE.md
- * "Test environments" before changing this or adding DOM here.
+ * No DOM required — skips jsdom construction.
  */
 // SexLikeReal scenes as videos for npm run eroscripts:scout
 // (scripts/slr-host.mjs): leads, the title search's length check, the VR

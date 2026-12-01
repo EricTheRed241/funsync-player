@@ -125,7 +125,7 @@ export function focusOf({ tags = [], title = '', vr = false }) {
 
 const MAX_HEIGHT = { flat: FLAT_MAX_HEIGHT, vr: VR_MAX_HEIGHT };
 // FapTap projection → the file-name suffix HereSphere / DeoVR (and the
-// backend's detect_vr_format) read. Flat and flat 3D get none.
+// server's VR detection) read. Flat and flat 3D get none.
 const PROJECTION_SUFFIX = {
   STEREO_180_LR: '_180_LR',
   STEREO_180_LR_SPHERICAL: '_180_LR',

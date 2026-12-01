@@ -1,10 +1,8 @@
 // The shared play queue, seen from the phone.
 //
-// The desktop app owns the queue (manual items the user added, then items
-// it auto-fills). The phone reads it from `GET /api/remote/queue` and
-// changes it through the backend like every other library edit
-// (`routes/remote.py` → the desktop): a write may answer
-// `delivered: false`, meaning it applies when the desktop reconnects.
+// The server owns the queue (manual items the user added, then items it
+// auto-fills; `queue.rs`). The phone reads it from `GET /api/remote/queue`
+// and changes it through the server like every other library edit.
 //
 // "Next" on the phone = manual queue items → the phone's own Play All list
 // → auto-filled items, never the video already playing.

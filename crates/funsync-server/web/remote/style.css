@@ -1,6 +1,4 @@
-/* FunSync Web Remote — UI mirrors the desktop app's palette and
-   typography. Colour tokens match renderer/styles/player.css so the
-   two surfaces feel like one product.
+/* FunSync Web Remote — the one web UI for every screen.
 
    Layout (post-redesign 2026-04-27):
      mobile (default)   — bottom nav, content-action bar above grid
@@ -12,7 +10,7 @@
    radii, pill shapes) are unchanged from the previous design. */
 
 :root {
-  /* Palette — identical to desktop player.css */
+  /* Palette */
   --bg-primary: #1a1a2e;
   --bg-secondary: #16213e;
   --bg-card: #1c2a4a;
@@ -30,7 +28,7 @@
      --bg-primary (#1a1a2e). */
   --glass-bg: rgba(26, 26, 46, 0.78);
 
-  /* Back-compat aliases */
+  /* Short names, used throughout */
   --bg: var(--bg-primary);
   --text: var(--text-primary);
   --text-dim: var(--text-secondary);
@@ -45,7 +43,7 @@
   /* accent as rgb triple for rgba() focus rings / glows (Modern) */
   --accent-rgb: 233, 69, 96;
 
-  /* Non-colour scales — mirror renderer/styles/player.css. The web remote
+  /* Non-colour scales. The web remote
      ships Modern to everyone (decision A), so these hold the MODERN values;
      the modern layer below is gated on <html data-style="modern"> (always
      set) so a "classic remote" stays a one-line flip. See

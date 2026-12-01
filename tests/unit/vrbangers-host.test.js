@@ -1,9 +1,8 @@
 /**
  * @vitest-environment node
- * No DOM required — skips jsdom construction. See notes/CLAUDE.md
- * "Test environments" before changing this or adding DOM here.
+ * No DOM required — skips jsdom construction.
  */
-// vrbangers.com scenes as videos for npm run eroscripts:scout / vrbangers:scout
+// vrbangers.com scenes as videos for npm run eroscripts:scout
 // (scripts/vrbangers-host.mjs), their naming and the VRBangers search feed
 // (scripts/eroscripts-scout-lib.mjs). No network: the site, Chrome, the forum,
 // the clock and ffprobe are fakes.
@@ -18,10 +17,10 @@ import {
 import { parseScenePage } from '../../scripts/vrbangers-lib.mjs';
 import {
   planWithStreams, vrbangersSceneName, sceneNameOf, retitlePlan, feedPage, listFeed, emptyScoutState, ALL_FEEDS,
-  isVrbangersCandidate, videoPreference, RULES_VERSION,
+  videoPreference, RULES_VERSION,
 } from '../../scripts/eroscripts-scout-lib.mjs';
 import { RateLimitedError, SessionExpiredError, SEARCH_INTERVAL_MS } from '../../scripts/eroscripts-sync-lib.mjs';
-import { FEED_TAGS, SEARCH_FEEDS } from '../../shared/content-preferences.js';
+import { FEED_TAGS } from '../../shared/content-preferences.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SCENE_HTML = fs.readFileSync(path.join(HERE, 'fixtures/vrbangers-scene.html'), 'utf8');
@@ -181,8 +180,6 @@ describe('VRBangers scene names', () => {
     const video = vrbangersFile(PAGE, parseScenePage(SCENE_HTML, 'anal-virginity'));
     expect(sceneNameOf(c, { video })).toEqual({ creator: 'Riley Reid', stem: 'Riley Reid - Anal Virginity (VRBangers)_180x180_3dh' });
     expect(sceneNameOf(c, { video: { name: 'anal.mp4', host: 'mega' } }).creator).not.toBe('Riley Reid');
-    expect(isVrbangersCandidate({ scenes: [{ video: { host: 'mega' } }, { video }] })).toBe(true);
-    expect(isVrbangersCandidate({ scenes: [{ video: { host: 'mega' } }] })).toBe(false);
   });
 
   it('--retitle leaves a fetched VRBangers scene under its site name', () => {
@@ -210,7 +207,6 @@ describe('the vrbangers search feed', () => {
 
   it('is a feed --feeds takes, listed by forum search, with its own backfill cursor', async () => {
     expect(ALL_FEEDS).toEqual([...FEED_TAGS, 'vrbangers', 'slr']);
-    expect(SEARCH_FEEDS.vrbangers).toBe('vrbangers');
     const { api, calls } = fakeForum({
       0: { topics: [topic(338156), topic(336077)], more: true },
       1: { topics: [topic(321639)], more: true },

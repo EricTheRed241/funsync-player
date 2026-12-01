@@ -1,16 +1,19 @@
 /**
  * @vitest-environment node
- * No DOM required — skips jsdom construction. See notes/CLAUDE.md
- * "Test environments" before changing this or adding DOM here.
+ * No DOM required — skips jsdom construction.
  */
 // scripts/disk-space.mjs: the scouts keep DISK.minFreePercent of the library drive free after every download.
+// DISK is fixed at 5% here, so the cases follow the rule, not the current setting.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, it, expect } from 'vitest';
-import { driveSpace, freeBytes, roomFor } from '../../scripts/disk-space.mjs';
-import { DISK } from '../../shared/content-preferences.js';
-import shared from '../../shared/content-preferences.json' with { type: 'json' };
+import { describe, it, expect, vi } from 'vitest';
+import { driveSpace, roomFor } from '../../scripts/disk-space.mjs';
+
+vi.mock('../../shared/content-preferences.js', async (importOriginal) => ({
+  ...(await importOriginal()),
+  DISK: { minFreePercent: 5, warnFreePercent: 10 },
+}));
 
 const GB = 1e9;
 const TOTAL = 1000 * GB; // 5% = 50 GB
@@ -45,17 +48,10 @@ describe('roomFor', () => {
       const { free, total } = driveSpace(tmp);
       expect(free).toBeGreaterThan(0);
       expect(total).toBeGreaterThanOrEqual(free);
-      expect(freeBytes(path.join(tmp, 'not', 'made', 'yet'))).toBeGreaterThan(0);
+      expect(driveSpace(path.join(tmp, 'not', 'made', 'yet')).free).toBeGreaterThan(0);
       expect(roomFor({ dir: tmp, bytes: free * 4 })).toMatch(/^not enough disk space/);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
-  });
-});
-
-describe('DISK', () => {
-  it('is the shared disk rule: keep 5%, warn at 10%', () => {
-    expect(DISK).toEqual(shared.disk);
-    expect(DISK).toEqual({ minFreePercent: 5, warnFreePercent: 10 });
   });
 });

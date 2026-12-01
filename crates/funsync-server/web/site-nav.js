@@ -1,4 +1,4 @@
-// The nav bar on every page the backend serves (routes/sites.py): the web remote and each
+// The nav bar on every page the server serves (`src/sites.rs`): the web remote and each
 // local site of deploy/sites.json, the current one marked. window.FUNSYNC_NAV
 // ([{name, href}]) is prepended by the backend. The bar is the body's first child; it sets
 // `--site-nav-h` on <html> (its height) for pages that size themselves to the viewport.

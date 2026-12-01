@@ -1,6 +1,6 @@
-// Local device dashboard. Polls GET /api/device/telemetry once a second
-// (each poll also keeps the desktop's sample stream alive) and draws the
-// device link, the sync engine, the playback source and what was sent.
+// Local device dashboard. Polls GET /api/device/telemetry once a second and
+// draws the device link, the sync engine, the playback source and what was
+// sent.
 
 const POLL_MS = 1000;
 const RATE_WINDOW_MS = 15 * 60 * 1000;
@@ -157,18 +157,11 @@ function checks() {
     return out;
   }
   const s = state.status || {};
-  const desktop = s.desktop || {};
-  if (!desktop.connected) {
-    add('Desktop app', 'bad', 'not connected to the backend: the app is closed, starting, or its window is stuck');
-    return out;
-  }
-  add('Desktop app', 'ok', `connected since ${clock(desktop.connectedSince)}`);
-
   const L = state.latest;
   if (!state.streaming || !L) {
     add('Live data', 'bad', L
-      ? `the last sample is ${dur(state.latestAgeS * 1000)} old: the app's window may be frozen or busy`
-      : "the desktop app sends none. An app started before the dashboard existed doesn't: restart it");
+      ? `the last sample is ${dur(state.latestAgeS * 1000)} old`
+      : 'no samples from the server yet');
     return out;
   }
   add('Live data', 'ok', 'one sample a second');
@@ -187,22 +180,12 @@ function checks() {
 
   const src = L.source;
   const vr = L.vr || {};
-  if (src === 'heresphere' || src === 'deovr' || src === 'vr') {
+  if (src === 'vr') {
     if (!vr.connected) add('Playback source', 'bad', `${src} bridge isn't connected${vr.lastError ? `: ${vr.lastError}` : ''}`);
     else if (vr.linkState === 'waiting') add('Playback source', 'warn', `${src} at ${vr.host}: no timestamp packets for ${dur(vr.lastPacketAgeMs)}`);
     else add('Playback source', 'ok', `${src} at ${vr.host}${vr.video ? `, ${vr.video}` : ''}`);
   } else if (src === 'phone') {
     add('Playback source', s.phone?.connected ? 'ok' : 'warn', s.phone?.connected ? `web remote on ${s.phone.ip}` : 'web remote, but no phone is connected');
-  } else if (src === 'player-window') {
-    add('Playback source', 'ok', 'pop-out player window');
-  } else if (src === 'desktop') {
-    if (s.player?.video) add('Playback source', 'ok', `desktop player: ${s.player.video}`);
-    else {
-      const headset = s.headset?.lastRequestAgeS != null && s.headset.lastRequestAgeS < 900;
-      add('Playback source', 'warn', headset
-        ? `the desktop player has no video, and the headset bridge isn't connected${vr.lastError ? ` (${vr.lastError})` : ''}: in HereSphere, check the timestamp server is on and the headset is awake`
-        : 'the desktop player has no video and no headset or phone is driving the devices');
-    }
   } else {
     add('Playback source', 'bad', 'the sync engine follows no player');
   }
@@ -319,9 +302,7 @@ function renderSource() {
     vr.lastPacketAgeMs != null && ['Last packet', `${dur(vr.lastPacketAgeMs)} ago`],
     vr.jitterMs != null && ['Jitter', `${Math.round(vr.jitterMs)} ms`],
     vr.lastError && ['Bridge error', vr.lastError],
-    s.headset?.lastRequestAt && ['Headset request', `${dur(s.headset.lastRequestAgeS * 1000)} ago from ${s.headset.clientIp}${s.headset.video ? ` (${s.headset.video})` : ''}`],
     ['Phone', s.phone?.connected ? `${s.phone.ip}${s.phone.video ? `, ${s.phone.video}` : ''}` : 'not connected'],
-    ['Desktop player', s.player?.video ? `${s.player.video}${s.player.playing ? ' (playing)' : ''}` : 'no video'],
   ]);
 }
 

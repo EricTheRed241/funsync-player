@@ -4,13 +4,9 @@
 // the same the headsets get), `tags` (EroScripts / FapTap post tags without
 // the noise, lower case) and `categories` (desktop category names).
 
-import { isVRVideo } from './vr-detect.js';
-
-/** The backend's VR decision; the filename heuristic for a backend that
- *  doesn't send one yet. */
+/** The backend's VR decision. */
 export function videoIsVR(video) {
-  if (typeof video?.isVR === 'boolean') return video.isVR;
-  return isVRVideo(video?.name);
+  return video?.isVR === true;
 }
 
 const norm = (s) => String(s ?? '').trim().toLowerCase();

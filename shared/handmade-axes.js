@@ -1,6 +1,6 @@
 // Hand-made axes — the one rule for "does this stroke script have axes a
-// scripter made?", shared by the player, `npm run upgrade:axes` and
-// `npm run prune:generated`.
+// scripter made?", shared by `npm run upgrade:axes`, `npm run prune:generated`
+// and `npm run eroscripts:sync`.
 //
 // Policy: hand-made beats generated per axis. An axis of a scene (a stroke
 // script and its video) is hand-made when either
@@ -16,26 +16,6 @@ import { extractEmbeddedAxes } from './embedded-multi-axis.js';
 /** Embedded-extractor suffix (`suction`) → companion-file suffix (`suck`). */
 export function canonicalAxisSuffix(suffix) {
   return getAxisBySuffix(suffix)?.suffix || suffix;
-}
-
-const dirOf = (p) => {
-  const s = String(p || '').replace(/\\/g, '/');
-  const i = s.lastIndexOf('/');
-  return i >= 0 ? s.slice(0, i) : '';
-};
-
-/**
- * The entries of `allFiles` that sit in the same folder as any of `anchors`
- * (a scene's video and stroke script). Keeps a same-named script elsewhere
- * in the library from counting as this scene's companion.
- *
- * @param {string[]} allFiles — paths
- * @param {...string} anchors — paths; falsy entries are ignored
- * @returns {string[]}
- */
-export function filesBeside(allFiles, ...anchors) {
-  const dirs = new Set(anchors.filter(Boolean).map(dirOf));
-  return (allFiles || []).filter((f) => dirs.has(dirOf(f)));
 }
 
 /**
@@ -54,11 +34,6 @@ export function handmadeAxisSuffixes({ primaryPath, allFiles = [], parsed = null
   }
   for (const suffix of extractEmbeddedAxes(parsed).keys()) found.add(canonicalAxisSuffix(suffix));
   return [...found].sort();
-}
-
-/** True when the stroke script has any hand-made axes. Same options as `handmadeAxisSuffixes`. */
-export function hasHandmadeAxes(opts) {
-  return handmadeAxisSuffixes(opts).length > 0;
 }
 
 /**

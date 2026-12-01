@@ -35,7 +35,7 @@ pub struct Metadata {
     pub duration: f64,
     pub width: u32,
     pub height: u32,
-    /// The video stream's codec as the headsets name it (`video_info.py`):
+    /// The video stream's codec as the headsets name it:
     /// `h265`, `h264`, else ffprobe's name.
     #[serde(default = "h264")]
     pub codec: String,

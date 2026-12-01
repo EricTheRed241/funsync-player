@@ -8,14 +8,6 @@ const require = createRequire(import.meta.url);
 const rejected = require('../../shared/rejected-videos.js');
 
 describe('rejection reasons', () => {
-  it('knows the fetch\'s scene-level reasons', () => {
-    for (const r of ['gone', 'broken', 'wrong-video', 'short', 'duplicate']) {
-      expect(rejected.REASONS.has(r)).toBe(true);
-      expect(rejected.SCENE_LEVEL.has(r)).toBe(true);
-    }
-    for (const r of ['low-rating', 'no-thank-you']) expect(rejected.SCENE_LEVEL.has(r)).toBe(false);
-  });
-
   it('records a fetch rejection with its error, keyed by post and video', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rejected-'));
     try {

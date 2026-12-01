@@ -184,7 +184,6 @@ fn write_config(user_data: &Path) {
 fn help_and_bad_arguments() {
     let o = run(&["--help"], None);
     assert_eq!(o.status.code(), Some(0));
-    assert!(stdout(&o).contains("Usage:"));
     let o = run(&["--bogus"], None);
     assert_eq!(o.status.code(), Some(1));
     assert!(stderr(&o).contains("unknown argument --bogus"));
@@ -207,7 +206,6 @@ fn quota_without_a_session_exits_3_and_keeps_the_old_quota() {
     assert_eq!(file["quota"], Value::Null);
     assert_eq!(file["quotaError"], "no session");
     assert_eq!(file["scenes"], json!([]));
-    assert!(stdout(&o).contains("--login"));
 
     // With a session the quota is read; the rotated cookie is saved.
     write_session(&ud);

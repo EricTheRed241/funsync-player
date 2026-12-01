@@ -1,6 +1,6 @@
 /**
  * @vitest-environment node
- * Pure maths — no DOM. See notes/CLAUDE.md "Test environments".
+ * Pure maths — no DOM.
  */
 // motion-source — generated motion for unscripted axes (dio_likes_jojo,
 // EroScripts #306). What matters about the noise isn't its exact values but
@@ -14,7 +14,6 @@ import {
   fbm,
   noiseToPercent,
   patternValue,
-  sampleMotion,
   PATTERN_TYPES,
   DEFAULT_PATTERN,
   shapeGeneratedValue,
@@ -218,83 +217,6 @@ describe('patternValue', () => {
 
   it('falls back to sine for an unknown shape', () => {
     expect(patternValue('wobble', 1.3)).toBe(patternValue('sine', 1.3));
-  });
-});
-
-// The preview curve (Dave, 2026-08-20). Picking "sharp bounce" from a list of
-// names is picking blind, so the panel draws the shape. It has to come from
-// the same functions the engine runs, or the picture lies.
-describe('sampleMotion', () => {
-  it('draws nothing for a scripted axis', () => {
-    expect(sampleMotion(null)).toEqual([]);
-    expect(sampleMotion({ mode: 'script' })).toEqual([]);
-  });
-
-  it('returns the requested number of samples, all in axis range', () => {
-    const vals = sampleMotion({ mode: 'pattern', pattern: 'triangle' }, { samples: 40 });
-    expect(vals).toHaveLength(40);
-    for (const v of vals) {
-      expect(v).toBeGreaterThanOrEqual(0);
-      expect(v).toBeLessThanOrEqual(100);
-    }
-  });
-
-  it('matches what the engine would produce for the same shape', () => {
-    // Same maths, not a lookalike: the preview must not drift from playback.
-    const vals = sampleMotion({ mode: 'pattern', pattern: 'saw' }, { samples: 9, cycles: 1 });
-    const expected = Array.from({ length: 9 }, (_, i) => patternValue('saw', (i / 8) * 4));
-    expect(vals).toEqual(expected);
-  });
-
-  it('shows the effect of depth and half, since that is what it is for', () => {
-    const full = sampleMotion({ mode: 'pattern', pattern: 'sine' }, { samples: 64 });
-    const shallow = sampleMotion({ mode: 'pattern', pattern: 'sine', depth: 40 }, { samples: 64 });
-    const spread = (v) => Math.max(...v) - Math.min(...v);
-    expect(spread(shallow)).toBeLessThan(spread(full));
-
-    const top = sampleMotion({ mode: 'pattern', pattern: 'sine', half: 'top' }, { samples: 64 });
-    expect(Math.min(...top)).toBeGreaterThanOrEqual(50);
-  });
-
-  it('is deterministic for random, so the preview does not shimmer', () => {
-    const a = sampleMotion({ mode: 'random' }, { samples: 50 });
-    const b = sampleMotion({ mode: 'random' }, { samples: 50 });
-    expect(a).toEqual(b);
-    expect(new Set(a).size).toBeGreaterThan(5);
-  });
-
-  it('shows speed as a busier curve, not a stretched one', () => {
-    // The canvas is a fixed window of time, so turning Speed up has to fit
-    // more cycles into it — that is what it does to the axis.
-    const crossings = (vals) => vals.slice(1)
-      .filter((v, i) => (vals[i] - 50) * (v - 50) < 0).length;
-    const slow = sampleMotion({ mode: 'pattern', pattern: 'sine', speed: 0.5 }, { samples: 400 });
-    const fast = sampleMotion({ mode: 'pattern', pattern: 'sine', speed: 3 }, { samples: 400 });
-    expect(crossings(fast)).toBeGreaterThan(crossings(slow));
-    // Amplitude is Depth's job, not Speed's — the curve must not shrink.
-    const spread = (v) => Math.max(...v) - Math.min(...v);
-    expect(spread(fast)).toBeCloseTo(spread(slow), 0);
-  });
-
-  it('speed changes the random preview too', () => {
-    const a = sampleMotion({ mode: 'random', speed: 0.5 }, { samples: 200 });
-    const b = sampleMotion({ mode: 'random', speed: 3 }, { samples: 200 });
-    expect(a).not.toEqual(b);
-  });
-
-  it('leaves link mode alone — it has no speed of its own', () => {
-    // Follow stroke takes its timing from the script's keyframes, so a Speed
-    // slider reading would be a lie in the picture.
-    expect(sampleMotion({ mode: 'link', speed: 0.5 }, { samples: 60 }))
-      .toEqual(sampleMotion({ mode: 'link', speed: 3 }, { samples: 60 }));
-  });
-
-  it('draws link mode as a stroke rather than an empty box', () => {
-    // The real script isn't knowable here, so it stands in with a full
-    // stroke — enough to show what depth and half do to one.
-    const vals = sampleMotion({ mode: 'link' }, { samples: 50 });
-    expect(vals).toHaveLength(50);
-    expect(Math.max(...vals) - Math.min(...vals)).toBeGreaterThan(50);
   });
 });
 

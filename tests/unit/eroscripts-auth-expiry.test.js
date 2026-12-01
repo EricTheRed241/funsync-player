@@ -1,7 +1,6 @@
 /**
  * @vitest-environment node
- * No DOM required — skips jsdom construction. See notes/CLAUDE.md
- * "Test environments" before changing this or adding DOM here.
+ * No DOM required — skips jsdom construction.
  */
 // EroScripts session-expiry contract.
 //
@@ -16,14 +15,11 @@ import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } 
 
 // `vi.mock` CANNOT silence this module's logging: eroscripts-api.js is
 // CommonJS and does `require('./logger')`, and vi.mock only intercepts ESM
-// `import` (see the vitest-gotchas note). A mock here looks like it works
-// and doesn't — the first version of this file wrote fake "SESSION restored
-// for dave" and Cloudflare-error entries straight into the real
-// %APPDATA%/funsync-player/logs/main.log, which is a genuinely bad thing to
-// do to a log Dave reads for forensics.
+// `import`. A mock here looks like it works and doesn't, and the fake
+// "SESSION restored" and Cloudflare-error lines end up in the test output.
 //
 // Instead, grab the SAME logger instance the module under test holds and use
-// electron-log's own switch: a transport level of `false` disables it.
+// its own switch: a transport level of `false` disables it.
 const log = (await import('../../shared/logger.js')).default;
 const { EroScriptsAPI } = await import('../../shared/eroscripts-api.js');
 

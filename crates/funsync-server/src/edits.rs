@@ -51,7 +51,7 @@ pub async fn applied(st: &AppState, extra: Value) -> HttpResult {
     st.library_changed()
         .await
         .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    let mut out = json!({"ok": true, "seq": now_ms(), "delivered": true});
+    let mut out = json!({"ok": true, "seq": now_ms()});
     if let (Some(o), Some(x)) = (out.as_object_mut(), extra.as_object()) {
         o.extend(x.clone());
     }

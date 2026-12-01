@@ -1,9 +1,11 @@
-//! Shared e2e helpers: import an old `config.json` into a temp data folder
-//! and start the server on a free port.
+//! Shared e2e helpers: import an old `config.json` into a temp data folder,
+//! start the server on a free port, and call its JSON API.
 
 // Each test binary uses a part of this.
 #![allow(dead_code)]
 
+use std::io::{Read, Write};
+use std::net::TcpStream;
 use std::path::Path;
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
@@ -71,4 +73,30 @@ pub fn start(data: &Path, env: &[(&str, &str)]) -> (Kill, u16) {
         }
     }
     panic!("the server never started");
+}
+
+/// One HTTP request with an optional JSON body: the status and the JSON
+/// answer (`Null` when it isn't JSON).
+pub fn call(
+    port: u16,
+    method: &str,
+    path: &str,
+    body: Option<serde_json::Value>,
+) -> (u16, serde_json::Value) {
+    let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    let body = body.map(|b| b.to_string()).unwrap_or_default();
+    write!(
+        s,
+        "{method} {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+    let mut buf = Vec::new();
+    s.read_to_end(&mut buf).unwrap();
+    let split = buf.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+    let status = String::from_utf8_lossy(&buf[9..12]).parse().unwrap();
+    (
+        status,
+        serde_json::from_slice(&buf[split + 4..]).unwrap_or(serde_json::Value::Null),
+    )
 }

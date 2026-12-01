@@ -170,51 +170,6 @@ export function shapeGeneratedValue(pos, { depth = 100, half = 'off' } = {}) {
 }
 
 /**
- * Sample a motion config into a curve, for drawing a preview of what an axis
- * will actually do before the user commits to it.
- *
- * Same functions the engine uses, so the picture can't lie about the shape.
- * The canvas is a fixed WINDOW OF TIME, so Speed changes how many cycles fit
- * in it rather than stretching the drawing — turn it up and the curve gets
- * busier, which is what turning it up does to the axis.
- *
- * What it still can't show is the stroke's own rate: the engine emits on the
- * main script's keyframes, so real motion is this curve sampled at that rate.
- * Link mode is drawn against a synthetic full stroke for the same reason —
- * the actual script isn't knowable here, so the preview shows what Depth and
- * the travel half do to a stroke, not what any particular video will do.
- *
- * @param {{mode: string, depth?: number, half?: 'off'|'top'|'bottom',
- *          speed?: number, pattern?: string}|null} cfg
- * @param {{samples?: number, cycles?: number, noise?: (t:number)=>number}} [opts]
- *        `cycles` is the count at 1x speed; the config's own speed scales it.
- * @returns {number[]} values 0-100, or [] when there is nothing to draw
- */
-export function sampleMotion(cfg, { samples = 96, cycles = 2, noise = null } = {}) {
-  const norm = normaliseMotionConfig(cfg);
-  if (!norm) return [];
-  const n = Math.max(2, samples | 0);
-  const out = [];
-  const noiseFn = noise || createNoise1D();
-  const span = cycles * norm.speed;
-  for (let i = 0; i < n; i++) {
-    const u = i / (n - 1);                 // 0..1 across the preview width
-    let raw;
-    if (norm.mode === 'pattern') {
-      raw = patternValue(norm.pattern, u * 4 * span);
-    } else if (norm.mode === 'random') {
-      raw = noiseToPercent(fbm(noiseFn, u * 4 * span));
-    } else {
-      // Link takes its timing from the script's keyframes, so Speed means
-      // nothing to it — draw a plain stroke at the reference rate.
-      raw = patternValue('sine', u * 4 * cycles);
-    }
-    out.push(shapeGeneratedValue(raw, norm));
-  }
-  return out;
-}
-
-/**
  * Stable per-axis phase offset, so R0/R1/R2 sharing one noise clock don't all
  * wander in lockstep (which would read as one coupled motion, not three axes).
  */

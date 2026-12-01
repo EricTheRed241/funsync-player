@@ -1,7 +1,6 @@
 /**
  * @vitest-environment node
- * No DOM required — skips jsdom construction. See notes/CLAUDE.md
- * "Test environments" before changing this or adding DOM here.
+ * No DOM required — skips jsdom construction.
  */
 // What the CLIs share (scripts/host-env.mjs, scripts/discovery-io.mjs):
 // FUNSYNC_USER_DATA over the app's folder, FUNSYNC_CONFIG_READONLY never
@@ -21,13 +20,11 @@ const tempDir = () => (tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'host-env-'))
 afterEach(() => { if (tmp) fs.rmSync(tmp, { recursive: true, force: true }); tmp = null; });
 
 describe('defaultUserDataDir', () => {
-  it('is FUNSYNC_USER_DATA when set, else the app folder of the OS', () => {
+  it('is FUNSYNC_USER_DATA when set, else the funsync-player folder in Application Support', () => {
     const ud = '/Volumes/Data/funsync-player';
-    expect(defaultUserDataDir('linux', { FUNSYNC_USER_DATA: ud }, '/root')).toBe(ud);
-    expect(defaultUserDataDir('darwin', { FUNSYNC_USER_DATA: '' }, '/Users/me')).toBe('/Users/me/Library/Application Support/funsync-player');
-    expect(defaultUserDataDir('darwin', {}, '/Users/me')).toBe('/Users/me/Library/Application Support/funsync-player');
-    expect(defaultUserDataDir('linux', {}, '/home/me')).toBe('/home/me/.config/funsync-player');
-    expect(defaultUserDataDir('linux', { XDG_CONFIG_HOME: '/x' }, '/home/me')).toBe('/x/funsync-player');
+    expect(defaultUserDataDir({ FUNSYNC_USER_DATA: ud }, '/root')).toBe(ud);
+    expect(defaultUserDataDir({ FUNSYNC_USER_DATA: '' }, '/Users/me')).toBe('/Users/me/Library/Application Support/funsync-player');
+    expect(defaultUserDataDir({}, '/Users/me')).toBe('/Users/me/Library/Application Support/funsync-player');
   });
 });
 
@@ -65,15 +62,15 @@ describe('FUNSYNC_CONFIG_READONLY', () => {
   });
 });
 
-describe('appRunning (SingletonLock `<host>-<pid>`)', () => {
+describe('appRunning (SingletonLock `<name>-<pid>`)', () => {
   const withLock = (target) => {
     const ud = tempDir();
     fs.symlinkSync(target, path.join(ud, 'SingletonLock'));
     return ud;
   };
 
-  it('running while the pid lives, whatever the host', () => {
-    const ud = withLock('mac-mini.local-4242');
+  it('running while the pid lives', () => {
+    const ud = withLock('funsync-server-4242');
     expect(appRunning(ud, { env: {}, alive: (pid) => pid === 4242 })).toBe(true);
     expect(appRunning(ud, { env: {}, alive: () => false })).toBe(false);
   });
@@ -85,9 +82,8 @@ describe('appRunning (SingletonLock `<host>-<pid>`)', () => {
 });
 
 describe('pid lock files', () => {
-  it('reads `<pid>` and the old `<pid>@<host>`', () => {
+  it('reads `<pid>`', () => {
     expect(parseLock('42\n')).toEqual({ pid: 42 });
-    expect(parseLock('42@mac-mini.local')).toEqual({ pid: 42 });
     expect(parseLock('not a pid')).toBe(null);
     expect(parseLock('')).toBe(null);
     expect(lockText(7)).toBe('7');
@@ -101,8 +97,8 @@ describe('pid lock files', () => {
 
   it('takePidLock writes `<pid>`, refuses a live holder and takes over an ended one', () => {
     const file = path.join(tempDir(), 'eroscripts-scout.lock');
-    // The old format with a dead pid: taken over.
-    fs.writeFileSync(file, '99@mac-mini.local');
+    // A dead pid: taken over.
+    fs.writeFileSync(file, '99');
     expect(takePidLock(file, { alive: () => false })).toBe(null);
     expect(fs.readFileSync(file, 'utf8')).toBe(String(process.pid));
     // This process's live run: refused.

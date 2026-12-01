@@ -1,8 +1,8 @@
 // The web remote's default sort and its one-time switch to it.
 //
 // Preference score, highest first, unscored last (user, 2026-11-10); the
-// same as the desktop's DEFAULT_SORT in renderer/js/content-preferences.js
-// (the PWA can't import renderer files, so it's mirrored here).
+// same as DEFAULT_SORT in shared/content-preferences.js (the PWA can't
+// import shared files, so it's mirrored here).
 //
 // The phone saves its sort in localStorage (`funsync.remote.ui`, written on
 // every filter change, so it holds the old default `name:asc` even when the

@@ -558,7 +558,7 @@ function handLabel(h) {
   return `EroScripts #${h.topicId} (${kind})` + (h.title ? ': ' + h.title : '');
 }
 
-// The player's script heatmap colours (renderer/js/action-graph.js speedToColor): black, blue,
+// The old desktop player's script heatmap colours (speedToColor): black, blue,
 // cyan, green, yellow, red; 300 position units per second and faster is red.
 const HEAT_STOPS = [[0, 0, 0], [0, 0, 255], [0, 255, 255], [0, 255, 0], [255, 255, 0], [255, 0, 0]];
 const HEAT_MAX = 300;

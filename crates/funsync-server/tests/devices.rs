@@ -194,9 +194,8 @@ async fn phone_playback_drives_a_tcode_websocket_device() {
             .unwrap()
             .starts_with("L0")
     );
-    assert_eq!(tele["status"]["desktop"]["connected"], true);
     let page = raw(port, "/device/").await;
-    assert!(page.starts_with("HTTP/1.1 200") && page.contains("dashboard.js"));
+    assert!(page.starts_with("HTTP/1.1 200"));
 
     // A newer phone takes over; the older one is told so.
     let url = format!("ws://127.0.0.1:{port}/api/remote/sync?videoId={id}");

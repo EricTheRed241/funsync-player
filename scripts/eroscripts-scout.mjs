@@ -14,8 +14,7 @@
 //   npm run eroscripts:scout -- --daily      scan, then download the waiting
 //                                            posts swiped right in npm run scout:report (or wanted on the Creators site)
 //   npm run eroscripts:scout -- --frames     frames of unswiped waiting posts' videos for the swipe deck (scripts/scout-frames.mjs)
-//   npm run vrbangers:scout                  the same, VRBangers posts only (--vrbangers): vrbangers.com
-//                                            scenes come from the paid account (scripts/vrbangers-host.mjs)
+//   vrbangers.com scenes a post links come from the paid account (scripts/vrbangers-host.mjs)
 //   SexLikeReal scenes a post links (or, for a post naming SLR without a video, SLR's scene search finds by
 //   title and script length) come from the user's SLR account (scripts/slr-host.mjs; npm run slr:scout -- --login),
 //   only with --slr: the weekly npm run slr:scout -- --fetch hands them over post by post (account quota)
@@ -91,7 +90,6 @@ const FOLDER = 'EroScripts';
 const DOWNLOADS = path.join(os.homedir(), 'Downloads');
 
 const USAGE = `Usage: npm run eroscripts:scout -- [options]
-       npm run vrbangers:scout -- [options]   (the same, VRBangers posts only: --vrbangers)
 Scan (default; only posts not judged yet, see <userData>/eroscripts-scout-state.json):
   --pages N              most pages of new posts on the multi-axis feed (30 posts each, default 6)
   --anim-pages N         most pages of new posts on each animation feed (${prefs.FEED_TAGS.filter((f) => f !== 'multi-axis').join(', ')}; default 3)
@@ -104,8 +102,6 @@ Scan (default; only posts not judged yet, see <userData>/eroscripts-scout-state.
   --rejudge v1,v2        no listing: judge again every post with one of these verdicts (e.g. no-video) that was
                          judged under older rules (feeds only judge those again when they list them)
   --top N                candidates to print (default 40)
-  --vrbangers            VRBangers posts only: the scan reads the vrbangers feed (unless --feeds is given) and
-                         prints only posts with a vrbangers.com video; --fetch and --manual-list take only those
 Pick:
   --add 1,2,3            judge these post ids and put them on the list: only the exclusions,
                          posts the library has or the user turned down, and library duplicates count (the
@@ -193,7 +189,7 @@ Status:
                          usual pace; verdicts stay. Waiting posts also get their first video's script read for
                          its length and heat strip. For npm run scout:report. A stopped run goes on next time
 Both:
-  --user-data <dir>      app data folder (default: $FUNSYNC_USER_DATA, else the desktop app's)
+  --user-data <dir>      app data folder (default: $FUNSYNC_USER_DATA, else the funsync-player userData folder)
   --incoming <dir>       download folder (default: the EroScripts library source, else <library parent>/EroScripts)`;
 
 function parseArgs(argv) {
@@ -234,7 +230,6 @@ function parseArgs(argv) {
       case '--since': opts.since = value(i, a); i++; break;
       case '--user-data': opts.userData = path.resolve(value(i, a)); i++; break;
       case '--incoming': opts.incoming = path.resolve(value(i, a)); i++; break;
-      case '--vrbangers': opts.vrbangers = true; break;
       case '--slr': opts.slr = true; break;
       case '--vrb-credentials': opts.vrbCredentials = path.resolve(value(i, a)); i++; break;
       case '-h': case '--help': opts.help = true; break;
@@ -245,7 +240,6 @@ function parseArgs(argv) {
   const unknownFeed = opts.feeds?.find((f) => !lib.ALL_FEEDS.includes(f));
   if (unknownFeed !== undefined) throw new Error(`Unknown feed "${unknownFeed}" (feeds: ${lib.ALL_FEEDS.join(', ')})`);
   if (opts.feeds && !opts.feeds.length) throw new Error('--feeds needs at least one feed');
-  if (opts.vrbangers && !opts.feeds) opts.feeds = ['vrbangers'];
   if (opts.since !== undefined && !(/^\d{4}-\d{2}-\d{2}$/.test(opts.since) && Number.isFinite(Date.parse(opts.since)))) throw new Error('--since must be a date like 2025-01-01');
   if (!opts.wait) throw new Error('--wait must be an interval like 1h, 90m or 3d');
   if (opts.auto && !opts.fetch && !opts.manualList) throw new Error('--auto goes with --fetch or --manual-list');
@@ -620,22 +614,19 @@ async function scan(opts, { api, userData, config, incoming }) {
   const candidates = lib.mergeCandidates(previous, fresh, (id, video) => done.has(lib.fetchedKey(id, video)), turnedDown, scoring, favourites);
   writeScoutList(userData, { generatedAt: new Date().toISOString(), listed, judged, rejected, candidates });
 
-  // npm run vrbangers:scout: only the posts with a vrbangers.com video (the saved list keeps all).
-  const shown = opts.vrbangers ? candidates.filter(lib.isVrbangersCandidate) : candidates;
   const gb = (c) => c.scenes.reduce((n, sc) => n + (sc.video.size || 0), 0) / 1e9;
   const freshIds = new Set(fresh.map((c) => c.id));
   const tagScore = lib.effectiveTagScores(scoring.tagScores);
   console.log('\n| # | New | Post | Axis | Tags | Videos | GB | Host |\n|---|---|---|---|---|---|---|---|');
-  shown.slice(0, opts.top).forEach((c, i) => {
+  candidates.slice(0, opts.top).forEach((c, i) => {
     const axis = c.axisType !== 'multi' ? 'Single' : c.scenes.every((sc) => sc.packed) ? 'Multi (packed)' : `Multi (${1 + new Set(c.scenes.flatMap((sc) => sc.axes)).size})`;
     const tags = [c.vr && 'VR', ...(c.tags || []).filter((x) => (tagScore[x] ?? 0) > 0), c.favourite && `favourite: ${c.favourite}`, c.live && 'live action'].filter(Boolean).join(', ');
     console.log(`| ${i + 1} | ${freshIds.has(c.id) ? '✓' : ''} | [${c.title.replace(/[|[\]]/g, ' ').slice(0, 60)}](${c.url}) | ${axis} | ${tags} | ${c.scenes.length} | ${gb(c).toFixed(2)} | ${[...new Set(c.scenes.map((sc) => sc.video.host))].join('+')} |`);
   });
-  const multi = shown.filter((c) => c.axisType === 'multi').length;
+  const multi = candidates.filter((c) => c.axisType === 'multi').length;
   const backfill = lib.ALL_FEEDS.filter((tag) => prefs.FEED_TAGS.includes(tag) || state.feeds[tag]).map((tag) => `${tag} ${lib.feedProgress(state.feeds[tag])}`).join(', ');
   const left = Object.keys(state.pending || {}).length;
-  const waiting = `waiting to download ${shown.length}${opts.vrbangers ? ` with a vrbangers.com video (of ${candidates.length})` : ''}`;
-  console.log(`\nListed ${listed} · judged ${judged} · rejected ${JSON.stringify(rejected)} · new ${fresh.length} · ${waiting} (${multi} multi-axis, ${shown.length - multi} single-axis), ${shown.reduce((n, c) => n + c.scenes.length, 0)} videos, ${shown.reduce((n, c) => n + gb(c), 0).toFixed(1)} GB`);
+  console.log(`\nListed ${listed} · judged ${judged} · rejected ${JSON.stringify(rejected)} · new ${fresh.length} · waiting to download ${candidates.length} (${multi} multi-axis, ${candidates.length - multi} single-axis), ${candidates.reduce((n, c) => n + c.scenes.length, 0)} videos, ${candidates.reduce((n, c) => n + gb(c), 0).toFixed(1)} GB`);
   console.log(`Backfill: ${backfill} · ${Object.keys(state.topics).length} posts judged so far${left ? ` · ${left} listed, not judged yet (next run goes on with them)` : ''}`);
   console.log(`Saved: ${out}`);
   return 0;
@@ -692,7 +683,7 @@ async function addPicked(opts, { api, userData, config, incoming }) {
   const done = fetchedScenes(incoming, userData);
   const candidates = lib.mergeCandidates(saved.candidates || [], fresh, (id, video) => done.has(lib.fetchedKey(id, video)), turnedDown, scoring, favourites);
   writeScoutList(userData, { ...saved, generatedAt: new Date().toISOString(), candidates });
-  console.log(`\nAdded ${fresh.length} of ${opts.add.length}.${fresh.length ? ` Download them with: npm run ${opts.vrbangers ? 'vrbangers' : 'eroscripts'}:scout -- --fetch --ids ${fresh.map((c) => c.id).join(',')}` : ''}`);
+  console.log(`\nAdded ${fresh.length} of ${opts.add.length}.${fresh.length ? ` Download them with: npm run eroscripts:scout -- --fetch --ids ${fresh.map((c) => c.id).join(',')}` : ''}`);
   return 0;
 }
 
@@ -1190,8 +1181,8 @@ function wantedPosts(userData) {
 }
 
 /**
- * The saved list as a download queue (content-rule breaks dropped, `--ids` applied; `--vrbangers`: posts with a
- * vrbangers.com video only; `--auto`: only posts swiped right or wanted on the Creators site, wantedPosts and
+ * The saved list as a download queue (content-rule breaks dropped, `--ids` applied;
+ * `--auto`: only posts swiped right or wanted on the Creators site, wantedPosts and
  * lib.autoFetchPick), checked again against the
  * library as it is now (lib.notYetHeld). Without `--slr` its SexLikeReal scenes are left out (lib.leaveOutSlr):
  * they cost the account's weekly quota, and the weekly SLR run takes them post by post.
@@ -1210,7 +1201,7 @@ function savedQueue(opts, { userData, config, incoming }) {
   if (dropped) console.log(`Dropped ${dropped} waiting posts that break the content rules ${JSON.stringify(breaks)}`);
   const wanted = opts.auto ? wantedPosts(userData) : new Set();
   const picked = lib.downloadQueue(candidates, scoring, favourites)
-    .filter((c) => (!opts.ids || opts.ids.has(c.id)) && (!opts.vrbangers || lib.isVrbangersCandidate(c)) && (!opts.auto || lib.autoFetchPick(c, wanted)));
+    .filter((c) => (!opts.ids || opts.ids.has(c.id)) && (!opts.auto || lib.autoFetchPick(c, wanted)));
   const { library, knownTopics, turnedDown } = scoutContext(config, userData, incoming);
   const ownTopics = new Set();
   const done = fetchedScenes(incoming, userData, ownTopics);
@@ -1638,7 +1629,7 @@ async function main() {
   if (!session.cookie) { console.error('Not logged in to EroScripts. Log in from the app (EroScripts panel), then re-run.'); return 3; }
   if (kind && !lockRun(userData, kind)) return 2;
 
-  // The API module logs through electron-log; keep the CLI's output clean.
+  // The API module logs through shared/logger.js; keep the CLI's output clean.
   const log = require('../shared/logger.js');
   log.transports.file.level = false;
   log.transports.console.level = false;

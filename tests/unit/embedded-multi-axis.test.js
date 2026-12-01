@@ -1,13 +1,11 @@
 /**
  * @vitest-environment node
- * No DOM required — skips jsdom construction. See notes/CLAUDE.md
- * "Test environments" before changing this or adding DOM here.
+ * No DOM required — skips jsdom construction.
  */
 import { describe, it, expect } from 'vitest';
 import {
   extractEmbeddedAxes,
   buildCompanionFiles,
-  companionPathMap,
 } from '../../shared/embedded-multi-axis.js';
 
 describe('extractEmbeddedAxes', () => {
@@ -445,24 +443,5 @@ describe('buildCompanionFiles', () => {
     ]);
     const files = buildCompanionFiles(map);
     expect(files[0].content.actions[0]).toEqual({ at: 0, pos: 50 });
-  });
-});
-
-describe('companionPathMap', () => {
-  it('builds <stem>.<suffix>.funscript per suffix', () => {
-    const map = companionPathMap('C:/v/scene.mp4', ['twist', 'pitch']);
-    expect(map).toEqual({
-      twist: 'C:/v/scene.twist.funscript',
-      pitch: 'C:/v/scene.pitch.funscript',
-    });
-  });
-
-  it('handles paths without an extension', () => {
-    const map = companionPathMap('C:/v/scene', ['roll']);
-    expect(map.roll).toBe('C:/v/scene.roll.funscript');
-  });
-
-  it('empty videoPath → empty map', () => {
-    expect(companionPathMap('', ['twist'])).toEqual({});
   });
 });

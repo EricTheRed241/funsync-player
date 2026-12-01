@@ -1,6 +1,5 @@
 // HeatmapStrip — compact funscript speed graph.
-// Mirrors renderer/js/heatmap-strip.js so the remote preview matches the
-// desktop seekbar. Pure functions; no dependencies. Time-buckets actions
+// Pure functions; no dependencies. Time-buckets actions
 // into N bins and draws mirrored vertical bars whose height ∝ per-bin speed.
 
 const DEFAULT_BINS = 100;

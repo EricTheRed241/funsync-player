@@ -1,11 +1,9 @@
 // Content preferences: every choice about which videos and scripts the
-// library takes, ranks, keeps and how it sorts them, in one place.
+// library takes, ranks and keeps, as the JS CLIs read them.
 //
 // Read by the scouts (scripts/eroscripts-scout-lib.mjs,
-// scripts/faptap-scout-lib.mjs, scripts/scout-live.mjs), the duplicate
-// cleanup (scripts/scene-dedupe-lib.mjs) and the app (renderer/js/
-// reject-rule.js, ratings.js, artist-playlists.js, auto-categories.js,
-// auto-collections.js, score-bands.js, play-queue.js). Those modules hold the logic; the
+// scripts/faptap-scout-lib.mjs, scripts/scout-live.mjs) and the duplicate
+// cleanup (scripts/scene-dedupe-lib.mjs). Those modules hold the logic; the
 // values live here.
 // Changing a screening rule here means bumping RULES_VERSION in
 // scripts/eroscripts-scout-lib.mjs (and FAPTAP_RULES_VERSION in
@@ -17,17 +15,16 @@
 // Values the Rust CLIs read too live in content-preferences.json next to this
 // file (the shared part of the preferences: Rust embeds it at compile time,
 // crates/age-screen, crates/pornstar-tags, crates/slr-scout, crates/pmvhaven-scout,
-// crates/scout-report). The ones the app uses are exported here like the rest (`pornstarTags`,
+// crates/scout-report). The ones the JS CLIs use are exported here like the rest (`pornstarTags`,
 // `slrScout` and `pmvhavenScout` are read by Rust only); change them there: the ratings thresholds, the underage
 // screener, DISK, the VR / flat caps, FAVOURITES, RANKING,
 // TAG_SCORE_GROUPS (whose tag lists MUSIC_TAGS, POV_TAGS, MONSTER_TAGS,
 // FEET_TAGS and FFM_TAGS are), ANIMATION_TAGS and the screening values
 // (EXCLUDED_TEXT's words, BLOCKED_CREATORS, BLOCKED_TAGS, BLOCKED_TITLE's
 // words, FURRY_TAGS, SFW_TAGS, MIN_VIDEO_MS).
-// Values with a copy outside JavaScript: TOP_RATED_MIN and the SCORE_BANDS
-// thresholds are mirrored in backend/services/vr_sections.py, NEEDS_REVIEW_PLAYLIST
-// there and in backend/web-remote/review-on-end.js, DEFAULT_SORT in
-// backend/web-remote/sort-default.js (the phone can't import this file).
+// The server keeps its own copy of the library values it needs that aren't in the JSON
+// (artist aliases and playlists, score bands, smart playlists, auto categories and collections:
+// crates/funsync-server/src/prefs/mirror.json).
 // `disk` (DISK here; read by crates/scout-report and the Rust scouts too): the library drive keeps
 // minFreePercent of its size free (every scout download that would leave less is skipped, scripts/disk-space.mjs
 // and slr_scout::disk; the swipe deck's download tabs stop swiping below it) and warns below warnFreePercent.
@@ -103,7 +100,7 @@ export const LIVE_TAGS = new Set([
 export const FEED_TAGS = ['multi-axis', 'animation', '3d', 'vam', 'sfm'];
 /**
  * Feeds the forum has no tag for, listed by a search of Free Scripts first posts instead (feed → search words).
- * Not in a default scan: `--feeds vrbangers`, or `npm run vrbangers:scout` (VRBangers posts only); `--feeds slr`
+ * Not in a default scan: `--feeds vrbangers` (posts naming VRBangers); `--feeds slr`
  * (posts whose video is on SexLikeReal, all performers; downloaded with the user's SLR account).
  */
 export const SEARCH_FEEDS = { vrbangers: 'vrbangers', slr: 'sexlikereal' };
@@ -131,12 +128,11 @@ export const FAPTAP_FOCUS_MIN = 2;
 
 /**
  * Starting favourite creators and actresses: they skip the live-not-POV and
- * FapTap focus rules, they rank RANKING.favouriteArtist higher, and the app
- * gives each an artist playlist from their first video plus the
- * FAVOURITES_PLAYLIST. Matched in titles, tags, uploaders and performers
- * (scripts/scout-live.mjs favouriteIn). The user adds and removes favourites
- * in the web remote's Artists view; `library.favouriteArtists` holds only
- * those changes (renderer/js/favourite-artists.js).
+ * FapTap focus rules and they rank RANKING.favouriteArtist higher. Matched
+ * in titles, tags, uploaders and performers (scripts/scout-live.mjs
+ * favouriteIn). The user adds and removes favourites in the web remote's
+ * Artists view; `library.favouriteArtists` holds only those changes
+ * (shared/favourite-artists.js effectiveFavourites).
  */
 export const FAVOURITES = data.favourites;
 /**
@@ -243,76 +239,14 @@ export const GENRE_WORDS = new Set(data.names.genreWords);
 
 /** Rated this or lower (and not a favourite): deleted from disk, scripts and axes too, and the scouts skip the post. Shared (content-preferences.json): the age screener skips these videos. */
 export const DELETE_AT_OR_BELOW = data.ratings.deleteAtOrBelow;
-/** "Top rated" filter and the headset's Top Rated section (mirrored in backend/services/vr_sections.py). Shared (content-preferences.json): the swipe deck's Free space tab never offers these videos. */
-export const TOP_RATED_MIN = data.ratings.topRatedMin;
 
-// ── Sorting and score lists ─────────────────────────────────────────────
+// ── Artist aliases ──────────────────────────────────────────────────────
 
-/**
- * The library's sort when nothing else was chosen (desktop library and its collections,
- * web remote): preference score, highest first, unscored last (user, 2026-11-10; 10 → 15 the same day). Watched
- * videos still go last, each group by score. Mirrored in backend/web-remote/sort-default.js.
- */
-export const DEFAULT_SORT = 'score:desc';
-
-/**
- * Score lists (user, 2026-11-10): preference score bands kept as automatic collections on
- * the desktop (renderer/js/score-bands.js; the phone's Collections tab shows them), each
- * video in the band of its current score: `min <= score < below` (either end open);
- * unscored videos are in none. Cut at the library's spread (2026-11-10: median 11, top 20 %
- * from 14, top 10 % from 16.5, 9 videos at 20+): 20+ the very best, 15–19.5 the next ~15 %,
- * 10 the picking threshold for new downloads. `formerNames`: a collection made under an
- * older name is renamed (not duplicated). The headsets list the first three as sections
- * "Score 20+", "Score 15-19.5" and "Score 10-14.5"; those thresholds are mirrored in
- * backend/services/vr_sections.py (SCORE_ELITE_MIN, SCORE_TOP_MIN, SCORE_MID_MIN).
- */
-export const SCORE_BANDS = [
-  { key: 'score-20', name: 'Score 20+', min: 20 },
-  { key: 'score-15', name: 'Score 15–19.5', min: 15, below: 20, formerNames: ['Score 15+'] },
-  { key: 'score-10', name: 'Score 10–14.5', min: 10, below: 15 },
-  { key: 'score-low', name: 'Score below 10', below: 10 },
-];
-
-// ── Smart playlists ─────────────────────────────────────────────────────
-
-/**
- * Smart playlists (user, 2026-11-10; renderer/js/smart-playlists.js): app-made playlists that
- * refill themselves after each scan and whenever ratings, scores or durations change. Each
- * holds exactly its current members, in its own order, so the phone and the headsets
- * (`Playlist: <name>`) show them like any playlist. Only unwatched (unrated) videos, except
- * for `favorite`.
- * • `vr: true` — the backend's VR decision (as in the scores and the VR category).
- * • `minScore` — preference score at least this (`library.preferenceScores`).
- * • `maxSeconds` — known duration (`library.durationCache`) below this.
- * • `favorite: true` — the video's favourite heart (`library.ratings`), watched or not.
- * `order`: 'score' (highest first, title breaking ties). `formerNames`: a playlist under an
- * older name is taken over and renamed (user, 2026-11-17: "Fresh downloads" became "Favorites").
- */
-export const SMART_PLAYLISTS = [
-  { key: 'vr-picks', name: 'VR picks', vr: true, minScore: 15, order: 'score' },
-  { key: 'quick-ones', name: 'Quick ones', maxSeconds: 5 * 60, minScore: 15, order: 'score' },
-  { key: 'favorites', name: 'Favorites', favorite: true, order: 'score', formerNames: ['Fresh downloads'] },
-];
-
-// ── Artist playlists ────────────────────────────────────────────────────
-
-/** An artist folder with at least this many videos counts as a known creator for the preference score (library-scores.js). */
-export const MIN_ARTIST_VIDEOS = 5;
-/**
- * An artist folder with at least this many videos gets a playlist (user, 2026-11-10: keeps the
- * artist playlists to ~8; was MIN_ARTIST_VIDEOS). A favourite needs it too for its own playlist;
- * "Favourite artists" still takes a favourite's videos from one.
- */
-export const ARTIST_PLAYLIST_MIN = 30;
-export const FAVOURITES_PLAYLIST = 'Favourite artists';
-/** Folder names that hold videos of many artists (lower case). */
-export const NOT_AN_ARTIST = new Set(['unknown', 'misc', 'various', 'other', 'others', 'new folder', 'cock hero', 'fap hero', 'pmv', 'hmv', 'compilation', 'compilations']);
 /**
  * Other spellings of an artist folder → the artist's own name (user, 2026-11-10). Compared like
- * artist folders (NFC, trimmed, any case; artist-playlists.js canonicalArtist): the app counts an
- * alias folder's videos under the artist (Artists view, Overview, artist playlists, scores,
- * favourites), and the scouts file new downloads under the artist's folder. Folders on disk keep
- * their names. `S022` / `S069` are miffn's series codes an older scout took for artist folders.
+ * artist folders (NFC, trimmed, any case; artist-playlists.js canonicalArtist): the scouts file
+ * new downloads under the artist's folder. Folders on disk keep their names. `S022` / `S069` are
+ * miffn's series codes an older scout took for artist folders.
  */
 export const ARTIST_ALIASES = {
   'Rondoudou Media': 'Rondoudou',
@@ -322,108 +256,3 @@ export const ARTIST_ALIASES = {
   S022: 'miffn',
   S069: 'miffn',
 };
-
-// ── Play queue ──────────────────────────────────────────────────────────
-
-/**
- * The shared play queue's auto-fill (renderer/js/play-queue.js): videos are
- * appended after the user's own queue until it holds `size` in total, and a
- * video played or skipped from it comes back only after `replayAfterDays`.
- */
-export const QUEUE_AUTOFILL = { size: 10, replayAfterDays: 30 };
-
-/**
- * Review on end (user, 2026-11-17): an unrated video that played to its end on
- * the phone ("Later" on the rating sheet) or in HereSphere goes into this
- * playlist, and leaves it once it gets a rating > 0 (DataService.setRating).
- * Never auto-filled into the play queue; HereSphere lists it first. Mirrored
- * as NEEDS_REVIEW_PLAYLIST in backend/services/vr_sections.py and
- * backend/web-remote/review-on-end.js (the phone can't import this file).
- */
-export const NEEDS_REVIEW_PLAYLIST = 'Needs review';
-
-// ── Auto categories ─────────────────────────────────────────────────────
-
-/** Categories filled from post tags after each scan (VR and the axis kinds from the backend's decisions instead). */
-export const AUTO_CATEGORIES = [
-  { key: 'creampie', name: 'Creampie', color: '#e94560', tags: ['creampie', 'anal-creampie', 'oral-creampie'] },
-  { key: 'riding', name: 'Riding', color: '#f39c12', tags: ['riding', 'cowgirl', 'reverse-cowgirl'] },
-  { key: 'blowjob', name: 'Blowjob', color: '#ff6b81', tags: ['blowjob', 'bj', 'deepthroat', 'facefuck', 'throatpie', 'cum-in-mouth'] },
-  { key: 'handjob', name: 'Handjob', color: '#fd79a8', tags: ['handjob', 'milking'] },
-  { key: 'titjob', name: 'Titjob', color: '#e74c3c', tags: ['titfuck', 'titjob', 'paizuri', 'boobjob'] },
-  { key: 'footjob', name: 'Footjob', color: '#1abc9c', tags: ['footjob'] },
-  { key: 'anal', name: 'Anal', color: '#9b59b6', tags: ['anal', 'anal-creampie'] },
-  { key: 'doggy', name: 'Doggy', color: '#3498db', tags: ['doggy', 'doggy-style', 'doggystyle', 'standing-doggy', 'pronebone'] },
-  { key: 'missionary', name: 'Missionary', color: '#00cec9', tags: ['missionary'] },
-  { key: 'group', name: 'Group', color: '#2ecc71', tags: ['gangbang', 'threesome', 'foursome', 'fivesome', 'orgy', 'double-penetration', 'harem'] },
-  { key: 'monster', name: 'Monster', color: '#9b59b6', tags: ['monster', 'monstergirls', 'tentacle', 'werewolf'] },
-  { key: 'pmv', name: 'PMV / HMV', color: '#f39c12', tags: [...PMV_TAGS] },
-  { key: 'vr', name: 'VR', color: '#3498db', tags: [] },
-  { key: 'pov', name: 'POV', color: '#00cec9', tags: [...POV_TAGS] },
-  // One of these per scripted video, by its twist, the one extra axis the
-  // FUNSR MINI plays (backend `GET /api/media/axis-flags`).
-  { key: 'axes-handmade', name: 'Hand-made twist', color: '#2ecc71', tags: [], axisKind: 'handmade' },
-  { key: 'axes-generated', name: 'Generated twist', color: '#95a5a6', tags: [], axisKind: 'generated' },
-  { key: 'axes-single', name: 'Stroke only', color: '#636e72', tags: [], axisKind: 'single' },
-];
-
-// ── Video tags ──────────────────────────────────────────────────────────
-
-/**
- * The vocabulary the video tagger may add to a scene (`<userData>/video-tags.json`,
- * written by the `video-tags` CLI, merged into the scene's tags after each scan;
- * renderer/js/video-tags.js). Tags in the file outside this list are ignored.
- * Not a screening value: changing it needs no RULES_VERSION bump.
- */
-export const VIDEO_TAGGER_TAGS = ['vr', 'pov', 'creampie', 'riding'];
-
-// ── Underage screener ───────────────────────────────────────────────────
-
-/**
- * The weekly underage screener (`npm run age:screen`, crates/age-screen;
- * values in content-preferences.json). A judge rates each video's chance of
- * depicting someone under 18 (`p_minor`, 0–1): at `purgeAt` or above it's
- * rated 1★ (deleted; favourites go to the playlist instead), from `reviewAt`
- * it goes to the `playlist` for the user to decide, below that it's clear.
- * Runs every `intervalDays` with `--weekly`.
- */
-export const AGE_SCREEN = data.ageScreen;
-
-// ── Auto collections ────────────────────────────────────────────────────
-
-/**
- * Collections kept up to date after each scan, in display order. A video
- * matches by any of `tags`, by `title` (regex alternatives, whole words, on
- * the lower-cased file name), by `length` in seconds (`under` / `atLeast`;
- * the post's `lengthTags` when the duration isn't known yet), or by coming
- * from FapTap (`fapTap`).
- */
-export const AUTO_COLLECTIONS = [
-  // Medium
-  { key: 'hentai', name: 'Hentai', tags: ['hentai', '2d'] },
-  { key: 'sfm', name: 'SFM', tags: ['sfm'] },
-  { key: 'vam', name: 'VaM', tags: ['vam'] },
-  { key: 'mmd', name: 'MMD', tags: ['mmd'] },
-  { key: 'cgi', name: 'CGI / 3D', tags: ['cgi', '3d', 'blender', 'koikatsu', 'honey-select'] },
-  { key: 'ai', name: 'AI video', tags: ['ai-video', 'ai-assisted', 'ai', 'ai-generated'] },
-  // Session length
-  { key: 'quick', name: 'Quick (under 5 min)', length: { under: 300 }, lengthTags: ['len-0-2', 'len-2-5'] },
-  { key: 'sessions', name: 'Sessions (15 min+)', length: { atLeast: 900 }, lengthTags: ['len-25-60', 'len-60-plus'] },
-  { key: 'marathons', name: 'Marathons (1 hr+)', length: { atLeast: 3600 }, lengthTags: ['len-60-plus'] },
-  // Franchise
-  { key: 'overwatch', name: 'Overwatch', tags: ['overwatch'], title: 'overwatch|widowmaker|tracer|mercy|d\\.? ?va|kiriko|sombra|brigitte|pharah|symmetra|juno' },
-  { key: 'genshin', name: 'Genshin Impact', tags: ['genshin-impact', 'genshin'], title: 'genshin|raiden shogun|ganyu|yae miko|furina|hu tao|keqing|lumine|nilou|eula|yelan|shenhe|arlecchino|navia|ayaka|fischl' },
-  { key: 'zzz', name: 'Zenless Zone Zero', tags: ['zenless-zone-zero'], title: 'zenless|zzz|ellen joe|yixuan|qingyi|zhu yuan|burnice|miyabi|jane doe|nicole demara|anby|astra yao' },
-  { key: 'final-fantasy', name: 'Final Fantasy', tags: ['final-fantasy', 'ff7', 'final-fantasy-7'], title: 'final fantasy|tifa|aerith|yuna|ff ?(?:7|vii|10|x|14|xiv)' },
-  { key: 'nier', name: 'NieR (2B)', tags: ['nier', 'nier-automata', '2b'], title: 'nier|2b|yorha|a2' },
-  { key: 'hsr', name: 'Honkai: Star Rail', tags: ['honkai-star-rail', 'honkai'], title: 'honkai|star rail|silver wolf|kafka|black swan|firefly|acheron|march 7th|stelle' },
-  { key: 'lol', name: 'League of Legends', tags: ['league-of-legends', 'lol'], title: 'league of legends|ahri|akali|k[/-]?da|evelynn|miss fortune|caitlyn|seraphine' },
-  { key: 'street-fighter', name: 'Street Fighter', tags: ['street-fighter'], title: 'street fighter|chun[- ]?li|cammy|juri|kimberly jackson' },
-  { key: 'marvel-rivals', name: 'Marvel Rivals', tags: ['marvel-rivals'], title: 'marvel rivals|psylocke|black widow|scarlet witch|invisible woman|emma frost|luna snow' },
-  // Script style
-  { key: 'music', name: 'Music / beat', tags: ['music', 'beat-based', 'music-based', 'music-video', 'hybrid-based', 'pmv', 'hmv', 'cock-hero', 'fap-hero'] },
-  { key: 'action', name: 'Action', tags: ['action-based', 'hybrid-based'] },
-  { key: 'cock-hero', name: 'Cock Hero / Fap Hero', tags: ['cock-hero', 'fap-hero'], title: 'cock ?hero|fap ?hero' },
-  // Source
-  { key: 'faptap', name: 'FapTap', fapTap: true },
-];

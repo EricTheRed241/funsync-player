@@ -1,8 +1,7 @@
 // EroScripts API — Discourse REST API client for discuss.eroscripts.com
-// Runs in main process (no CORS restrictions).
+// Used by the JS CLIs (scripts/).
 
 const log = require('./logger');
-const { collectPreviewCandidates } = require('./preview-match');
 const { readCapped } = require('./read-capped');
 
 const BASE_URL = 'https://discuss.eroscripts.com';
@@ -28,15 +27,7 @@ const MAX_PIXELDRAIN_LOOKUPS = 10;
 const FORUM_HOST = new URL(BASE_URL).hostname;
 const DOWNLOAD_HOSTS = new Set([FORUM_HOST]);
 const UPLOAD_CDN_HOST = 'eroscripts-discourse.eroscripts.com';
-
-// Post preview images (a video's library thumbnail) come from the forum or
-// its upload CDN, where Discourse stores `/original/…` and `/optimized/…`
-// images. They're held in memory, so the size is capped.
-const PREVIEW_HOSTS = new Set([FORUM_HOST, UPLOAD_CDN_HOST]);
-const PREVIEW_MAX_BYTES = 15 * 1024 * 1024;
-const PREVIEW_MAX_REDIRECTS = 3;
-const PREVIEW_TIMEOUT_MS = 30_000;
-// Topic payloads reused by the preview batch (see getTopicData).
+// Topic payloads reused within a run (see getTopicData).
 const TOPIC_CACHE_MS = 10 * 60_000;
 const TOPIC_CACHE_SIZE = 50;
 
@@ -82,8 +73,8 @@ function _debugLog(msg) {
  */
 const MIN_THUMB_WIDTH = 400;
 
-// Library posters are stored 640 px wide (electron/custom-thumbs.js), so a
-// post preview imported as a video's thumbnail asks for at least that.
+// Library posters are 640 px wide, so a post preview used as a video's
+// thumbnail asks for at least that.
 const POSTER_WIDTH = 640;
 // Below this a preview makes a blurry tile. Plenty of posts set a 160×90
 // "thumbnail" for the topic list and show the real preview further down.
@@ -256,7 +247,7 @@ function postImages(data, max = 5) {
  * main against its companions by exact base name.
  *
  * Deliberately a small explicit table plus numeric refs rather than a DOM
- * round-trip: this runs in the main process, where there is no document.
+ * round-trip: this runs in Node, where there is no document.
  */
 const _ENTITIES = {
   amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', '#39': "'", '#x27': "'",
@@ -421,12 +412,6 @@ class EroScriptsAPI {
     }
   }
 
-  logout() {
-    this._cookie = null;
-    this._username = null;
-    this._sessionCookies = '';
-  }
-
   /**
    * Search for funscript topics.
    */
@@ -507,7 +492,7 @@ class EroScriptsAPI {
           let thumbnail = pickThumbnail(t.thumbnails) || t.image_url || null;
           if (thumbnail && !thumbnail.startsWith('http')) thumbnail = `${BASE_URL}${thumbnail}`;
           // The same picture at poster size, for a video's library
-          // thumbnail; null when it's too small (getTopicImage decides then).
+          // thumbnail; null when it's too small (topicPreviewUrl decides then).
           const preview = searchPreviewUrl(t.thumbnails);
 
           let avatar = post?.avatar_template || null;
@@ -722,7 +707,7 @@ class EroScriptsAPI {
         linked,
         external: [...external.values()],
         paid: slugs.get(data.category_id) === PAID_SLUG,
-        // The topic's poster-size image, as getTopicImage picks it.
+        // The topic's poster-size image (topicPreviewUrl).
         preview: topicPreviewUrl(data),
       };
     } catch (err) {
@@ -792,9 +777,8 @@ class EroScriptsAPI {
   }
 
   /**
-   * A topic's `/t/{id}.json` payload, or null. Kept for TOPIC_CACHE_MS:
-   * a creator bundle links dozens of videos to one topic, and the preview
-   * batch asks for it once per video.
+   * A topic's `/t/{id}.json` payload, or null. Kept for TOPIC_CACHE_MS,
+   * so a run asking for the same topic again doesn't refetch it.
    */
   async getTopicData(topicId) {
     const key = String(topicId);
@@ -812,79 +796,6 @@ class EroScriptsAPI {
       return data;
     } catch {
       return null;
-    }
-  }
-
-  /**
-   * The topic's preview image URL, or null. See topicPreviewUrl.
-   */
-  async getTopicImage(topicId) {
-    const data = await this.getTopicData(topicId);
-    return data ? topicPreviewUrl(data) : null;
-  }
-
-  /**
-   * Every image of the topic that could show the video, and the ones
-   * ruled out (see preview-match.js collectPreviewCandidates), or null when
-   * the topic can't be loaded. `extraUrls` (a search result's preview, a
-   * URL the sync CLI recorded) go through the same rules.
-   */
-  async getPreviewCandidates(topicId, extraUrls = []) {
-    const data = await this.getTopicData(topicId);
-    return data ? collectPreviewCandidates(data, { extraUrls }) : null;
-  }
-
-  /**
-   * Download a post's preview image into memory, to become a video's
-   * library thumbnail.
-   *
-   * https only, and only from the forum or its upload CDN. The session
-   * cookie goes to the forum alone: CDN images are public. Redirects are
-   * followed by hand so every hop passes the same checks. Refuses anything
-   * that isn't an image or is larger than PREVIEW_MAX_BYTES.
-   *
-   * @param {string} url
-   * @returns {Promise<{success: true, bytes: Buffer, contentType: string}
-   *   | {success: false, error: string}>}
-   */
-  async downloadPreviewImage(url) {
-    let current = url;
-    try {
-      for (let hop = 0; hop <= PREVIEW_MAX_REDIRECTS; hop++) {
-        let u;
-        try { u = new URL(current); } catch { return { success: false, error: 'Unsupported image link' }; }
-        if (u.protocol !== 'https:' || !PREVIEW_HOSTS.has(u.hostname)) {
-          return { success: false, error: 'Unsupported image link' };
-        }
-        const headers = { 'User-Agent': USER_AGENT, 'Accept': 'image/*' };
-        if (u.hostname === FORUM_HOST) {
-          const cookie = this._headers().Cookie;
-          if (cookie) headers.Cookie = cookie;
-        }
-        const resp = await fetch(u.href, {
-          headers, redirect: 'manual', signal: AbortSignal.timeout(PREVIEW_TIMEOUT_MS),
-        });
-        if (resp.status >= 300 && resp.status < 400) {
-          const location = resp.headers.get('location');
-          if (!location) return { success: false, error: `Image download failed (${resp.status})` };
-          current = new URL(location, u).href;
-          continue;
-        }
-        if (!resp.ok) return { success: false, error: `Image download failed (${resp.status})` };
-
-        const contentType = (resp.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
-        if (!contentType.startsWith('image/')) return { success: false, error: 'Not an image' };
-        const declared = Number(resp.headers.get('content-length'));
-        if (declared > PREVIEW_MAX_BYTES) return { success: false, error: 'Image too large' };
-
-        const bytes = await readCapped(resp, PREVIEW_MAX_BYTES);
-        if (!bytes) return { success: false, error: 'Image too large' };
-        return { success: true, bytes, contentType };
-      }
-      return { success: false, error: 'Too many redirects' };
-    } catch (err) {
-      log.warn('[EroScripts] Preview download error:', err.message);
-      return { success: false, error: err.message };
     }
   }
 
@@ -1001,4 +912,4 @@ class EroScriptsAPI {
 
 }
 
-module.exports = { EroScriptsAPI, parsePostLinks, postImages, topicPreviewUrl };
+module.exports = { EroScriptsAPI, parsePostLinks, postImages };

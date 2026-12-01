@@ -3,10 +3,10 @@
 // The EroScripts links file: video → EroScripts post links found by
 // `npm run eroscripts:sync`, kept in userData beside config.json.
 //
-// The desktop app owns config.json (electron-conf) and may be running while
-// the CLI works, so the CLI never touches it. It writes this file instead;
-// the app reads it on every library scan and merges the links into
-// `library.scriptTags` (renderer/js/eroscripts-links.js).
+// The server owns config.json and may be running while the CLI works, so
+// the CLI never touches it. It writes this file instead; the server reads it
+// on every library scan and merges the links into `library.scriptTags`
+// (crates/funsync-server/src/prefs/tags.rs).
 
 const fs = require('fs');
 const path = require('path');

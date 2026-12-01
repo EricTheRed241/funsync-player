@@ -70,9 +70,6 @@ export { candidateScore, effectiveTagScores, hasFeet, hasMonster, isHentaiOnly, 
 // So are artist aliases (shared/artist-playlists.js, ARTIST_ALIASES).
 export { canonicalArtist };
 
-/** The minimum as words for messages: `1:50`. */
-export const MIN_VIDEO_LABEL = `${Math.floor(MIN_VIDEO_MS / 60_000)}:${String(Math.round(MIN_VIDEO_MS / 1000) % 60).padStart(2, '0')}`;
-
 const VIDEO_EXT_RE = /\.(mp4|m4v|mkv|webm|mov)$/i;
 const SCRIPT_AXES = new Set(['surge', 'sway', 'twist', 'roll', 'pitch', 'vib', 'lube', 'pump', 'suction', 'valve']);
 // TCode channel suffixes some posts use instead of names (`Scene.R0.funscript`).
@@ -1327,11 +1324,6 @@ export function feedPage(api, { pacer, searchPacer = createPacer({ intervalMs: S
     if (r.error) throw new Error(r.error);
     return r;
   };
-}
-
-/** True when a candidate has a scene whose video comes from vrbangers.com (`npm run vrbangers:scout` shows and fetches only those). */
-export function isVrbangersCandidate(c) {
-  return (c.scenes || []).some((sc) => sc.video?.host === VRBANGERS_HOST);
 }
 
 /**

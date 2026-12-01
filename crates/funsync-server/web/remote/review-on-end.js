@@ -9,8 +9,8 @@ import { createRatingControl, updateRatingControl } from './triage.js';
 import { t } from './i18n.js';
 
 /**
- * Same name as NEEDS_REVIEW_PLAYLIST in renderer/js/content-preferences.js
- * and backend/services/vr_sections.py (the phone can't import either).
+ * Same name as NEEDS_REVIEW_PLAYLIST in shared/content-preferences.js and
+ * the server's `edits.rs` (the phone can't import either).
  */
 export const NEEDS_REVIEW_PLAYLIST = 'Needs review';
 

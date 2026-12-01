@@ -80,7 +80,7 @@ Rename:
                          title's own artist, a library creator, the performer, else the uploader), filling in
                          performers and the thumbnail URL from faptap.net; moves config.json's paths (app closed)
 Both:
-  --user-data <dir>      app data folder (default: $FUNSYNC_USER_DATA, else the desktop app's)
+  --user-data <dir>      app data folder (default: $FUNSYNC_USER_DATA, else the funsync-player userData folder)
   --incoming <dir>       download folder (default: the FapTap library source, else <library parent>/FapTap)`;
 
 function parseArgs(argv) {

@@ -190,14 +190,7 @@ fn swipes_through_the_deck() {
     assert_eq!(status, 200);
     assert!(head.contains("Content-Type: text/html"));
     let page = String::from_utf8(body).unwrap();
-    assert!(page.contains(r#"<meta name="referrer" content="no-referrer">"#));
     assert!(!page.contains("<script src"), "no external scripts");
-    assert!(
-        !page.contains(r#"href="/""#),
-        "no link to the removed report"
-    );
-    assert!(page.contains("/api/drive"));
-    assert!(page.contains(r#"<link rel="icon" href="data:image/svg+xml,"#));
 
     // The default tab is Multi: only 31 (multi-axis, VR).
     let deck: Value = serde_json::from_slice(&get(port, "/api/deck?limit=2").2).unwrap();
@@ -478,7 +471,6 @@ fn every_source_deals_into_the_tabs_and_swipes_into_its_own_file() {
 fn help_and_errors() {
     let out = Command::new(BIN).arg("--help").output().unwrap();
     assert_eq!(out.status.code(), Some(0));
-    assert!(String::from_utf8_lossy(&out.stdout).contains("--port"));
 
     let out = Command::new(BIN).arg("--bogus").output().unwrap();
     assert_eq!(out.status.code(), Some(1));

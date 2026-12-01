@@ -5,7 +5,7 @@
 // Twist and roll are guided by the stroke and shaped like the hand-made axis
 // of the scenes you like, with seeded randomness (shared/guided-axis.js;
 // VR and flat have their own settings). VR is decided as in `dedupe:scenes`:
-// the backend's stereo check when it has looked at the file, else the
+// the server's stereo check when it has looked at the file, else the
 // filename or a VR-shaped frame (ffprobe). Each scene gets its own seed (from
 // its name and --seed), so a re-run writes the same axes.
 // Pitch is scaled to 0 / 25 / 50 / 75 / 100% around centre, with odds that
@@ -168,7 +168,7 @@ function sceneSeed(anchor) {
   return (h ^ seed) >>> 0;
 }
 
-/** VR as `dedupe:scenes` decides it: the backend's stereo check, else the name or a VR-shaped frame. */
+/** VR as `dedupe:scenes` decides it: the server's stereo check, else the name or a VR-shaped frame. */
 async function sceneVr(file, caches) {
   let stat = null;
   try { stat = await fs.stat(file); } catch { /* script without a video, or gone */ }

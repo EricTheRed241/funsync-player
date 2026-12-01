@@ -5,8 +5,8 @@
 // every generated companion (`<stem>.generated.<axis>.funscript`) in the
 // folder into an archive. See prune-generated-lib.mjs for the rules.
 //
-//   npm run prune:generated -- --dry-run --archive /path/to/archive "/lib/Multi-Axis"
-//   npm run prune:generated -- --archive /path/to/archive "/lib/Multi-Axis" "/lib/Other"
+//   npm run prune:generated -- --dry-run --archive /path/to/archive "/lib/EroScripts"
+//   npm run prune:generated -- --archive /path/to/archive "/lib/EroScripts" "/lib/FapTap"
 
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';

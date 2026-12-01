@@ -8,7 +8,6 @@ import { computeBins, renderBins } from './heatmap.js';
 import { RemoteSyncClient } from './remote-sync.js';
 import { fuzzySearch, sortVideos } from './library-search.js';
 import { buildContextMapFromGroupings } from './search-context.js';
-import { setOverrideStore as setVRTypeOverrideStore } from './vr-detect.js';
 import { videoIsVR, filterByTag, tagGroupings } from './video-tags.js';
 import { groupingDetailHash, parseGroupingDetailHash } from './grouping-routes.js';
 import { svgIcon } from './icons.js';
@@ -221,17 +220,6 @@ let library = null;       // cached list of video objects
 // setting, `watchedLast` from /api/remote/videos. On until told otherwise.
 let libraryWatchedLast = true;
 
-// Wire the manual VR override store so `isVRVideo({path})` checks
-// `manualVRType` on the live library entry before falling through to the
-// filename heuristic. Defined once at module load — the closure reads
-// `library` on every call so it tracks subsequent fetches without
-// re-registration. Returns null when the library hasn't loaded yet so
-// raw-string callsites keep their existing behaviour.
-setVRTypeOverrideStore((path) => {
-  if (!library || !path) return null;
-  const hit = library.find(v => v.path === path);
-  return hit?.manualVRType || null;
-});
 let sources = null;       // cached list from /api/remote/sources
 let folderIndex = null;   // Map<canonicalPath, FolderNode> — built from library+sources
 let collections = null;   // cached list from /api/remote/collections
@@ -378,7 +366,6 @@ window.addEventListener('hashchange', navigateAndRestoreScroll);
 // strings — fail-loud — but the initial markup carries English defaults
 // so users see English in the worst case, never raw keys.
 window.addEventListener('load', async () => {
-  reportPageLoad();
   try {
     await initWebRemoteI18n();
     translatePage(document);
@@ -391,29 +378,6 @@ window.addEventListener('load', async () => {
   }
   navigateAndRestoreScroll();
 });
-
-// One line in main.log per page load ([remote-page]): how it was loaded
-// (navigate / reload / back_forward) and on which screen. The remote was
-// found reloading itself right after a player opened, which cut device sync;
-// this shows whether that still happens, on which device and browser.
-function reportPageLoad() {
-  try {
-    const nav = performance.getEntriesByType?.('navigation')?.[0];
-    const body = JSON.stringify({
-      type: nav?.type || 'unknown',
-      hash: location.hash.slice(0, 64),
-      standalone: window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone === true,
-      ua: navigator.userAgent.slice(0, 200),
-    });
-    if (navigator.sendBeacon) {
-      navigator.sendBeacon('/api/remote/page-load', new Blob([body], { type: 'application/json' }));
-    } else {
-      fetch('/api/remote/page-load', {
-        method: 'POST', body, keepalive: true, headers: { 'Content-Type': 'application/json' },
-      }).catch(() => {});
-    }
-  } catch { /* diagnostics never break the remote */ }
-}
 
 /**
  * Fetch the library once, then cache. Subsequent navigations reuse it.
@@ -764,8 +728,7 @@ function applyFilters(videos) {
     // title match → prefix → word boundary → substring → fuzzy). Skip
     // sortVideos in this branch — re-sorting by name/duration/etc.
     // would throw that ranking away and let alphabetically-earlier
-    // partial matches sink the exact-title match. Mirrors the desktop
-    // gate at renderer/components/library.js:4252.
+    // partial matches sink the exact-title match.
   } else {
     const [field, dir] = (uiState.sort || DEFAULT_SORT).split(':');
     out = sortVideos(out, field, dir || 'asc');
@@ -2409,7 +2372,7 @@ searchInput.addEventListener('input', () => {
   clearTimeout(_searchDebounce);
   _searchDebounce = setTimeout(() => {
     uiState.search = searchInput.value;
-    renderListIfActive();
+    rerenderCurrent();
   }, SEARCH_DEBOUNCE_MS);
 });
 // Pressing the keyboard's Search key should commit immediately — don't
@@ -2418,7 +2381,7 @@ searchInput.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') {
     clearTimeout(_searchDebounce);
     uiState.search = searchInput.value;
-    renderListIfActive();
+    rerenderCurrent();
     searchInput.blur(); // dismiss the on-screen keyboard
   }
 });
@@ -2427,7 +2390,7 @@ searchClear.addEventListener('click', () => {
   searchInput.value = '';
   uiState.search = '';
   searchClear.hidden = true;
-  renderListIfActive();
+  rerenderCurrent();
   searchInput.focus();
 });
 // Sort + Filters open the bottom sheet. The sheet's radio inputs commit
@@ -2580,7 +2543,7 @@ for (const group of document.querySelectorAll('.sheet__options')) {
     }
     saveFilterState();
     syncControlsUI();
-    renderListIfActive();
+    rerenderCurrent();
     // Sort sheet closes on picking a different field — single-choice flow,
     // closure follows the choice. Flipping direction (below) keeps it open.
     // Filter sheet stays open so filter changes can be stacked.
@@ -2603,7 +2566,7 @@ for (const group of document.querySelectorAll('.sheet__options')) {
       uiState.sort = `${curField}:${dir}`;
       saveFilterState();
       syncSortSheet();
-      renderListIfActive();
+      rerenderCurrent();
       // Sheet stays open so the wording change is visible and reversible.
     });
   }
@@ -2613,7 +2576,7 @@ viewToggle.addEventListener('click', () => {
   uiState.view = uiState.view === 'grid' ? 'list' : 'grid';
   saveFilterState();
   syncControlsUI();
-  renderListIfActive();
+  rerenderCurrent();
 });
 
 // Folder-browse toggle — independent of grid/list (works with either in
@@ -2915,7 +2878,7 @@ function renderFilterChips() {
       uiState[c.key] = FILTER_DEFAULTS[c.key];
       saveFilterState();
       syncControlsUI();
-      renderListIfActive();
+      rerenderCurrent();
     });
     filterChipsEl.appendChild(chip);
   }
@@ -3089,8 +3052,6 @@ function rerenderCurrent() {
   }
   return Promise.resolve();
 }
-// Back-compat alias — old code path used this name.
-const renderListIfActive = rerenderCurrent;
 
 function saveFilterState() {
   try {
@@ -3137,19 +3098,6 @@ function loadFilterState() {
 // What it costs: chapter markers, the A-B loop, the gap-skip chip and the
 // double-tap skip gestures all live in the overlay. The escape hatch is
 // worth more than the extras when the extras are what is broken.
-// Which gesture started the current seek, for the telemetry line.
-//
-// MODULE scope on purpose: it is WRITTEN by seekTo() inside
-// buildPlayerControls and READ by the 'seeking' listener inside
-// renderPlayer — two sibling functions, no shared closure. Declared inside
-// renderPlayer it was simply undeclared where seekTo assigns it, and this
-// file is an ES module, so that assignment threw a ReferenceError instead of
-// creating a global. seekTo() died before setting currentTime, which broke
-// EVERY seek in the player: the scrub thumb followed your finger and then
-// snapped back on the next timeupdate, and the ±10s taps did nothing
-// (Dave: "cant seek at all now it just jumps back to its original position",
-// 2026-08-21). Found by driving the real player in Chrome.
-let seekKind = null;
 
 const NATIVE_CONTROLS_KEY = 'funsync.remote.nativeControls';
 
@@ -3277,85 +3225,6 @@ async function renderPlayer(id) {
   videoEl.addEventListener('canplay', clearBufferSpinner);
   videoEl.addEventListener('pause', clearBufferSpinner);
   videoEl.addEventListener('error', clearBufferSpinner);
-
-  // --- Seek telemetry ---------------------------------------------------
-  // "The web remote still takes a while to seek" is unanswerable from the
-  // desktop: the desktop cannot see the phone's video element, and the
-  // backend log only shows that a range request happened, not what the
-  // player was waiting for. The 2026-08-18 stall fix needed wire captures
-  // for the same reason (Dave, 2026-08-21).
-  //
-  // So each seek reports three numbers: how long until `seeked`, how long
-  // until it was actually playing again, and — the one that splits the
-  // diagnosis in half — whether the target was already BUFFERED. A buffered
-  // seek that is slow is a player or decode problem; an unbuffered one is
-  // bytes, which means the network or the range serving.
-  let lastKnownTime = 0;
-  let seekMark = null;
-  const isBuffered = (t) => {
-    try {
-      const b = videoEl.buffered;
-      for (let i = 0; i < b.length; i++) {
-        if (t >= b.start(i) && t <= b.end(i)) return true;
-      }
-    } catch { /* buffered can throw before metadata */ }
-    return false;
-  };
-  const reportSeek = (mark) => {
-    try {
-      const body = JSON.stringify({
-        kind: mark.kind,
-        from: mark.from,
-        to: mark.to,
-        buffered: mark.buffered,
-        seekedMs: Math.round(mark.seekedMs ?? -1),
-        playingMs: Math.round(performance.now() - mark.at),
-      });
-      // Fire-and-forget: a diagnostic must never add latency to the thing
-      // it is measuring.
-      if (navigator.sendBeacon) {
-        navigator.sendBeacon('/api/remote/seek-timing', new Blob([body], { type: 'application/json' }));
-      } else {
-        fetch('/api/remote/seek-timing', {
-          method: 'POST', body, keepalive: true,
-          headers: { 'Content-Type': 'application/json' },
-        }).catch(() => {});
-      }
-    } catch { /* never let telemetry break playback */ }
-  };
-  videoEl.addEventListener('timeupdate', () => {
-    if (!seekMark) lastKnownTime = videoEl.currentTime;
-  });
-  videoEl.addEventListener('seeking', () => {
-    const to = videoEl.currentTime;
-    seekMark = {
-      at: performance.now(),
-      from: lastKnownTime,
-      to,
-      buffered: isBuffered(to),
-      kind: seekKind || 'unknown',
-      seekedMs: null,
-    };
-    seekKind = null;
-  });
-  videoEl.addEventListener('seeked', () => {
-    if (!seekMark) return;
-    seekMark.seekedMs = performance.now() - seekMark.at;
-    lastKnownTime = videoEl.currentTime;
-    // If it is already playable there is nothing more to wait for; otherwise
-    // `playing`/`canplay` below closes the record.
-    if (videoEl.readyState >= 3) {
-      reportSeek(seekMark);
-      seekMark = null;
-    }
-  });
-  const closeSeekRecord = () => {
-    if (!seekMark || seekMark.seekedMs === null) return;
-    reportSeek(seekMark);
-    seekMark = null;
-  };
-  videoEl.addEventListener('playing', closeSeekRecord);
-  videoEl.addEventListener('canplay', closeSeekRecord);
 
   // Switching control modes rebuilds the player; put the user back where
   // they were rather than at 0:00.
@@ -4142,21 +4011,16 @@ function buildPlayerControls(videoWrap, videoEl, video, opts = {}) {
   // on the same approximation.
   //
   // Correctness over latency: an accurate seek that takes longer is a wait,
-  // an approximate one that desyncs is a broken player. If seek latency
-  // needs work, fix it where the time actually goes — the telemetry above
-  // reports that now (Dave, 2026-08-21).
-  const seekTo = (t, kind) => {
-    // Labels the telemetry record, so "the scrub bar is slow" and "the ±10s
-    // taps are slow" are separable in the log.
-    seekKind = kind || 'seekTo';
+  // an approximate one that desyncs is a broken player.
+  const seekTo = (t) => {
     videoEl.currentTime = t;
   };
   const doSkip = (side) => {
     if (side === 'left') {
-      seekTo(Math.max(0, videoEl.currentTime - 10), 'skip-back');
+      seekTo(Math.max(0, videoEl.currentTime - 10));
     } else {
       const d = dur();
-      seekTo(d > 0 ? Math.min(d, videoEl.currentTime + 10) : videoEl.currentTime + 10, 'skip-fwd');
+      seekTo(d > 0 ? Math.min(d, videoEl.currentTime + 10) : videoEl.currentTime + 10);
     }
     skipFlash(side);
     renderProgress(); // optimistic — don't wait for post-buffer timeupdate
@@ -4255,7 +4119,7 @@ function buildPlayerControls(videoWrap, videoEl, video, opts = {}) {
     // not a throwing one, and this throws NotFoundError if the pointer is
     // already gone by the time the handler runs. An exception here would
     // skip the two lines below, so the drag would track nothing and commit
-    // nothing — the same silent-dead-seek shape as the seekKind bug.
+    // nothing.
     try { seek.setPointerCapture?.(e.pointerId); } catch { /* capture is a nicety */ }
     scrubTargetSec = pctFromEvent(e) * dur();
     renderProgress();
@@ -4269,7 +4133,7 @@ function buildPlayerControls(videoWrap, videoEl, video, opts = {}) {
   const endScrub = () => {
     if (!scrubbing) return;
     scrubbing = false;
-    if (scrubTargetSec != null) seekTo(scrubTargetSec, 'scrub');
+    if (scrubTargetSec != null) seekTo(scrubTargetSec);
     scrubTargetSec = null;
   };
   seek.addEventListener('pointerup', endScrub);

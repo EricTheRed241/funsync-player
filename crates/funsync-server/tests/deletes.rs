@@ -3,31 +3,12 @@
 
 mod common;
 
-use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use common::Kill;
+use common::{Kill, call};
 use serde_json::{Value, json};
-
-fn call(port: u16, method: &str, path: &str, body: Value) -> (u16, Value) {
-    let body = body.to_string();
-    let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
-    write!(
-        s,
-        "{method} {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
-        body.len()
-    )
-    .unwrap();
-    let mut buf = String::new();
-    s.read_to_string(&mut buf).unwrap();
-    let (head, rest) = buf.split_once("\r\n\r\n").unwrap();
-    (
-        head[9..12].parse().unwrap(),
-        serde_json::from_str(rest).unwrap_or(Value::Null),
-    )
-}
 
 /// A library of three scenes under `Artist/`, served; the ids by file stem.
 fn serve(
@@ -57,7 +38,7 @@ fn serve(
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         if TcpStream::connect(("127.0.0.1", port)).is_ok() {
-            let v = call(port, "GET", "/api/remote/videos", json!({})).1;
+            let v = call(port, "GET", "/api/remote/videos", None).1;
             if let Some(a) = v["videos"].as_array().filter(|a| a.len() == 3) {
                 let ids = a
                     .iter()
@@ -91,14 +72,14 @@ fn deletes_only_when_owning_the_library() {
         port,
         "POST",
         "/api/remote/rating",
-        json!({"videoId": id(&ids, "A"), "rating": 1}),
+        Some(json!({"videoId": id(&ids, "A"), "rating": 1})),
     );
     assert!(a.exists(), "not owning: a low rating deletes nothing");
     let (code, v) = call(
         port,
         "POST",
         "/api/remote/delete-duplicate",
-        json!({"videoId": id(&ids, "B"), "keepId": id(&ids, "C")}),
+        Some(json!({"videoId": id(&ids, "B"), "keepId": id(&ids, "C")})),
     );
     assert_eq!(
         (code, v["detail"].as_str()),
@@ -117,25 +98,25 @@ fn deletes_only_when_owning_the_library() {
         port,
         "POST",
         "/api/remote/rating",
-        json!({"videoId": id(&ids, "A"), "rating": 2, "favorite": true}),
+        Some(json!({"videoId": id(&ids, "A"), "rating": 2, "favorite": true})),
     );
     assert!(artist.join("A/A.mp4").exists());
     call(
         port,
         "POST",
         "/api/remote/rating",
-        json!({"videoId": id(&ids, "A"), "favorite": false}),
+        Some(json!({"videoId": id(&ids, "A"), "favorite": false})),
     );
     assert!(!artist.join("A").exists(), "scene folder deleted");
     let (code, _) = call(
         port,
         "POST",
         "/api/remote/delete-duplicate",
-        json!({"videoId": id(&ids, "B"), "keepId": id(&ids, "C")}),
+        Some(json!({"videoId": id(&ids, "B"), "keepId": id(&ids, "C")})),
     );
     assert_eq!(code, 200);
     assert!(!artist.join("B").exists() && artist.join("C/C.mp4").exists());
-    let v = call(port, "GET", "/api/remote/videos", json!({})).1;
+    let v = call(port, "GET", "/api/remote/videos", None).1;
     assert_eq!(v["videos"].as_array().unwrap().len(), 1);
     let saved: Value =
         serde_json::from_slice(&std::fs::read(data.path().join("library.json")).unwrap()).unwrap();
