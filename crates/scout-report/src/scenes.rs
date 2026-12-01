@@ -184,7 +184,7 @@ fn https(u: Option<String>) -> Option<String> {
     u.filter(|u| u.starts_with("https://"))
 }
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SceneCard {
     /// `slr`, `vrb`, `pmvhaven`, `faptap` or `creators` (crate::creators): where the swipe

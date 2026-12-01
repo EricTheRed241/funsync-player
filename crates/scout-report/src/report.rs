@@ -1,5 +1,5 @@
-//! The scouts' files in userData and the readers the deck builds on: each file is parsed
-//! fresh on every request, and a missing one reads as `Null` (an empty section).
+//! The scouts' files in userData and the readers the deck builds on (the deck keeps what they
+//! read between requests, crate::cache); a missing file reads as `Null` (an empty section).
 
 use crate::swipes::{Store, Swipes};
 use serde_json::Value;

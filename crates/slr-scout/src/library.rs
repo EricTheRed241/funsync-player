@@ -2,10 +2,8 @@
 //! `config.json` and the library folders: tag score changes
 //! (`library.tagScores`), favourite artists (FAVOURITES with
 //! `library.favouriteArtists` on top) and the favourite artist bonus
-//! (`library.favouriteArtistScore`), the library sources, their artist
-//! folders and how many videos they hold (LIBRARY_MAX_VIDEOS is checked
-//! against it, counted like the scouts: scripts/discovery-io.mjs
-//! libraryVideoCount).
+//! (`library.favouriteArtistScore`), the library sources and their artist
+//! folders.
 
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
@@ -29,8 +27,6 @@ pub struct UserConfig {
     /// `library.favouriteArtistScore`, raw.
     pub favourite_score: Value,
     pub sources: Vec<Source>,
-    /// Watched videos (rated), left out of the library cap's count.
-    pub watched: HashSet<PathBuf>,
 }
 
 /// Settings live under `settings` (electron-conf); a bare settings object is
@@ -74,7 +70,6 @@ pub fn from_json(config: &Value) -> UserConfig {
             .cloned()
             .unwrap_or(Value::Null),
         sources,
-        watched: video_tags::library::watched(config),
     }
 }
 
@@ -128,15 +123,6 @@ pub fn creators(sources: &[Source]) -> HashSet<String> {
         }
     }
     out
-}
-
-/// Unwatched videos in the enabled sources, counted like every scout
-/// (video_tags::library::video_count): what `libraryMaxVideos` caps.
-pub fn video_count(user: &UserConfig) -> usize {
-    video_tags::library::video_count(
-        enabled(&user.sources).map(|s| s.path.as_path()),
-        &user.watched,
-    )
 }
 
 /// Where SLR scenes go: the library source called `name`, else `<name>`
@@ -223,11 +209,6 @@ mod tests {
                 enabled: false,
             },
         ];
-        let user = UserConfig {
-            sources: sources.clone(),
-            ..UserConfig::default()
-        };
-        assert_eq!(video_count(&user), 2);
         assert_eq!(creators(&sources), HashSet::from(["miss lexa".to_string()]));
         assert_eq!(
             download_folder(&sources, "Other"),

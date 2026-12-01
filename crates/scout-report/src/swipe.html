@@ -28,13 +28,24 @@ body { margin: 0; display: flex; flex-direction: column; height: 100dvh; overflo
   background: var(--bg); color: var(--fg); font: 15px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
 a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
-.bar { position: relative; display: flex; align-items: baseline; gap: 12px;
+.bar { position: relative; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px;
   padding: calc(10px + env(safe-area-inset-top)) 16px 6px; width: min(100%, 560px); margin: 0 auto; }
 .bar h1 { font-size: 18px; margin: 0; }
-.bar .downloads { font-size: 14px; white-space: nowrap; }
-.counter { color: var(--muted); margin-right: auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.bar .downloads { font-size: 14px; white-space: nowrap; flex: none; }
+.counter { color: var(--muted); margin-right: auto; font-variant-numeric: tabular-nums; white-space: nowrap;
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .bar button { background: none; border: none; padding: 0 4px; color: var(--accent); font: inherit; font-size: 20px;
-  line-height: 1; cursor: pointer; white-space: nowrap; touch-action: manipulation; }
+  line-height: 1; cursor: pointer; white-space: nowrap; touch-action: manipulation; flex: none; }
+/* The status line (GET /api/summary): downloads waiting, files to save by hand, the drive's free space; amber below
+   disk.warnFreePercent, red below disk.minFreePercent (swiping off). On a phone a tap on its drive part shows the drive
+   bar and Last scanned. */
+.status { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; font-size: 13px;
+  color: var(--muted); font-variant-numeric: tabular-nums; }
+.status a { color: inherit; }
+.status a:hover { color: var(--accent); }
+.bar .status button { font-size: 13px; padding: 0; color: inherit; cursor: default; }
+.status .low { color: var(--undo); font-weight: 600; }
+.status .full { color: var(--nope); font-weight: 650; }
 .settings { position: absolute; top: 100%; right: 12px; z-index: 20; width: min(300px, calc(100vw - 24px));
   display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; font-size: 13px;
   background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 24px rgba(0,0,0,.22); }
@@ -140,17 +151,19 @@ a:hover { text-decoration: underline; }
 .b-src-pmvhaven { --bc: #9b59d0; } .b-src-faptap { --bc: #f08c00; }
 .b-creator { --bc: #14b8a6; }
 a.badge { color: var(--fg); }
-/* The library drive's free space; red and swiping off below swipeDeck.minFreeGb. */
+/* The library drive's free space; amber below disk.warnFreePercent, red and swiping off below disk.minFreePercent. */
 .drive { width: min(100% - 32px, 528px); margin: -2px auto 8px; font-size: 13px; color: var(--muted);
   font-variant-numeric: tabular-nums; }
 .drive-line { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 10px; margin-bottom: 4px; }
 .drive-line b { color: var(--fg); }
+.drive.low .drive-line b { color: var(--undo); }
 .drive.full .drive-line b, .drive .err { color: var(--nope); }
 .meter { position: relative; height: 8px; border-radius: 4px; background: var(--row); }
 .meter .used { position: absolute; top: 0; bottom: 0; left: 0; border-radius: 4px; background: var(--like); }
 .drive.low .meter .used { background: var(--undo); }
 .drive.full .meter .used { background: var(--nope); }
-.meter .limit { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--fg); opacity: .55; }
+.meter .limit, .meter .warn { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--fg); opacity: .55; }
+.meter .warn { background: var(--undo); opacity: .8; }
 .scanned, .quota { width: min(100% - 32px, 528px); margin: -2px auto 8px; font-size: 13px; color: var(--muted); text-align: center;
   font-variant-numeric: tabular-nums; }
 .quota b { color: var(--fg); }
@@ -173,6 +186,13 @@ a.badge { color: var(--fg); }
 .watch { display: none; align-self: flex-start; padding: 4px 12px; border-radius: 999px; font-size: 13px; font-weight: 600;
   border: 1px solid var(--accent); }
 .watch:hover { text-decoration: none; background: color-mix(in srgb, var(--accent) 15%, transparent); }
+/* Where a post's videos download from and what holds them up (the deck's `download`): a chip per host and state. */
+.dl { display: flex; flex-wrap: wrap; gap: 4px 6px; font-size: 12px; }
+.dl span { padding: 1px 8px; border-radius: 6px; background: var(--row); white-space: nowrap; }
+.dl .wait { background: var(--warn-bg); color: var(--warn-fg); }
+.dl .bad { color: var(--nope); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--nope) 45%, transparent); }
+.dl .done { color: var(--like); }
+.dl .dead { flex-basis: 100%; background: none; padding: 0; color: var(--nope); font-weight: 600; white-space: normal; }
 .scenes a.sn { display: block; }
 /* The full post details: only in the wide (side panel) layout. */
 .sect, .facts, .scenes, .info .all-tags { display: none; }
@@ -199,7 +219,8 @@ a.badge { color: var(--fg); }
     padding: 16px 18px; gap: 9px; border-left: 1px solid var(--line); }
   .info .ttl { order: -2; display: block; font-size: 19px; }
   .info .by { order: -1; }
-  .info .watch { order: -1; display: inline-block; }
+  .info .watch, .info .dl { order: -1; }
+  .info .watch { display: inline-block; }
   .heat { height: 44px; border-radius: 6px; flex: none; }
   .info .top-tags { display: none; }
   .sect { display: block; }
@@ -210,6 +231,40 @@ a.badge { color: var(--fg); }
   gap: 8px; color: var(--muted); text-align: center; padding: 20px; }
 .empty .older { font: inherit; font-weight: 600; color: var(--fg); background: var(--panel); border: 1px solid var(--line);
   border-radius: 10px; padding: 10px 16px; cursor: pointer; }
+/* An empty download tab: the scan jobs that bring new cards, their next run and Scan now. */
+.jobs { display: flex; flex-direction: column; gap: 6px; align-items: stretch; min-width: min(100%, 340px); }
+.job { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 8px; background: var(--row);
+  font-size: 13px; text-align: left; }
+.job b { color: var(--fg); }
+.job .when { margin-right: auto; font-variant-numeric: tabular-nums; }
+.job button, .quota .job-btn { font: inherit; font-size: 12px; padding: 3px 10px; border-radius: 6px; cursor: pointer;
+  border: 1px solid var(--accent); background: none; color: var(--accent); white-space: nowrap; }
+.job button:disabled, .quota .job-btn:disabled { opacity: .55; cursor: default; }
+.quota .job-btn { margin-left: 6px; padding: 1px 8px; }
+/* The deck's first answer on its way: a card-shaped placeholder. */
+.skeleton { position: absolute; inset: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--panel);
+  border: 1px solid var(--line); border-radius: 14px; }
+.sk-media { flex: 1; background: linear-gradient(100deg, var(--row) 30%, color-mix(in srgb, var(--row) 55%, var(--panel)) 50%, var(--row) 70%);
+  background-size: 300% 100%; animation: shimmer 1.4s linear infinite; }
+.sk-info { display: flex; flex-direction: column; gap: 9px; padding: 14px; }
+.sk-info span { height: 12px; width: 80%; border-radius: 6px; background: var(--row); }
+.sk-info span:first-child { width: 45%; } .sk-info span:last-child { width: 60%; }
+@keyframes shimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
+@media (min-width: 900px) {
+  .skeleton { flex-direction: row; }
+  .sk-info { flex: 0 0 clamp(340px, 34%, 460px); padding: 18px; border-left: 1px solid var(--line); }
+}
+/* Phones: a top bar that fits, and the drive bar and Last scanned folded into the status line (a tap opens them). */
+@media (max-width: 600px) {
+  .bar { column-gap: 8px; padding-left: 12px; padding-right: 12px; }
+  .bar h1 { font-size: 17px; }
+  .counter { font-size: 13px; }
+  .bar button { padding: 0 2px; }
+  .bar .status button { cursor: pointer; }
+  .bar .status button::after { content: ' ▾'; }
+  body.details .bar .status button::after { content: ' ▴'; }
+  body:not(.details) .drive, body:not(.details) .scanned { display: none; }
+}
 .actions { display: flex; justify-content: center; align-items: center; gap: 24px;
   padding: 12px 0 calc(10px + env(safe-area-inset-bottom)); }
 .round { width: 64px; height: 64px; border-radius: 50%; font-size: 28px; line-height: 1; cursor: pointer; padding: 0;
@@ -234,6 +289,10 @@ a.badge { color: var(--fg); }
   <button type="button" id="shuffle" title="Shuffle: deal the deck in a new order" aria-label="Shuffle">⇄</button>
   <button type="button" id="gear" title="Shuffle settings: how far each stack's order may wander" aria-label="Shuffle settings" aria-expanded="false" aria-controls="settings">⚙</button>
   <a class="downloads" href="downloads" title="What you swiped right: waiting for the next download run, downloaded lately, or turned down">Downloads</a>
+  <div class="status" id="status">
+    <a id="status-link" href="downloads" title="Downloads: what waits for the next download run, and the pixeldrain files to save by hand">…</a>
+    <button type="button" id="status-drive" aria-expanded="false" aria-controls="drive scanned" hidden></button>
+  </div>
   <div class="settings" id="settings" hidden>
     <label>Multi shuffle ± <input type="number" id="jitter-multi" data-stack="multi" min="0" max="30" step="0.5" inputmode="decimal"></label>
     <label>VR shuffle ± <input type="number" id="jitter-vr" data-stack="vr" min="0" max="30" step="0.5" inputmode="decimal"></label>
@@ -253,14 +312,14 @@ a.badge { color: var(--fg); }
 </nav>
 <div class="drive" id="drive" hidden>
   <div class="drive-line" id="drive-line"></div>
-  <div class="meter" id="drive-meter"><span class="used" id="drive-used"></span><span class="limit" id="drive-limit"></span></div>
+  <div class="meter" id="drive-meter"><span class="used" id="drive-used"></span><span class="warn" id="drive-warn"></span><span class="limit" id="drive-limit"></span></div>
 </div>
 <div class="scanned" id="scanned" hidden></div>
 <div class="quota" id="quota" hidden></div>
 <div class="quota" id="drives" hidden></div>
 <div class="problems" id="problems" hidden></div>
 <main class="deck" id="deck">
-  <div class="empty" id="empty">Loading…</div>
+  <div class="empty" id="empty"><div class="skeleton" role="status" aria-label="Loading"><div class="sk-media"></div><div class="sk-info"><span></span><span></span><span></span></div></div></div>
 </main>
 <div class="actions">
   <button type="button" class="round nope" id="nope" title="Hide from the deck (←)" aria-label="Hide">✕</button>
@@ -308,12 +367,13 @@ const deletes = (s) => s === 'free' || s === 'dupes';
 // A card's identity across sources (two sources' ids may be equal); also the deck's exclude key.
 const keyOf = (c) => sourceOf(c) + ':' + c.id;
 const STACK_NAMES = { multi: 'Multi', vr: 'VR', flat: 'Flat', slr: 'SLR', free: 'Free space', dupes: 'Duplicates' };
-// The scouts whose runs fill each tab: an empty tab names them.
-const TAB_SCOUTS = {
-  multi: ['eroscripts:scout', 'vrb:scout', 'pmvhaven:scout', 'creators:scout'],
-  vr: ['eroscripts:scout', 'vrb:scout', 'pmvhaven:scout', 'faptap:scout', 'creators:scout'],
-  flat: ['eroscripts:scout', 'pmvhaven:scout', 'faptap:scout', 'creators:scout'],
-  slr: ['slr:scout', 'eroscripts:scout', 'creators:scout'],
+// The scan jobs (deploy/jobs.json, GET /api/jobs) whose runs fill each tab: an empty tab lists
+// them with their next run and a Scan now button (POST /api/jobs/start).
+const TAB_JOBS = {
+  multi: ['eroscripts-scout', 'vrb-scout', 'pmvhaven-scout', 'creators'],
+  vr: ['eroscripts-scout', 'vrb-scout', 'pmvhaven-scout', 'faptap-scout', 'creators'],
+  flat: ['eroscripts-scout', 'pmvhaven-scout', 'faptap-scout', 'creators'],
+  slr: ['slr-downloads', 'eroscripts-scout', 'creators'],
   free: [],
   dupes: [],
 };
@@ -370,12 +430,19 @@ let loadError = null;
 let loaded = false;    // the first deck arrived
 let since = null;      // counter changes since the deck request in flight was sent
 let lastDeck = null;   // the last deck answer (Free space: the drives line)
-// GET /api/drive: {drive: {mount, free, total} | null, minFreeBytes, full, problems}. While
-// `full`, the download tabs take no swipes (the server refuses them with 507 too); skip, undo
-// and the Free space tab still work.
+// GET /api/drive: {drive: {mount, free, total} | null, minFreeBytes, warnFreeBytes,
+// minFreePercent, warnFreePercent, full, low, problems}. While `full` (under minFreePercent of
+// the drive free), the download tabs take no swipes (the server refuses them with 507 too);
+// skip, undo and the Free space tab still work. `low` (under warnFreePercent) only warns.
 let drive = null;
 const driveFull = () => Boolean(drive && drive.full);
 const swipeBlocked = () => driveFull() && !deletes(stack);
+// GET /api/summary: {wanted, byHand, drive}: the status line's downloads waiting and pixeldrain
+// files to save by hand (`wanted` moves with this page's right swipes until the next read).
+let summary = null;
+// GET /api/jobs: {scheduler, jobs: [{name, label, running, requested, schedule, next, started, ended, result}]}.
+let jobs = null;
+const starting = new Map(); // job name → when Scan now asked for it (s), until the scheduler takes it
 
 // Swipes, undos and deck fetches reach the server in order.
 let chain = Promise.resolve();
@@ -727,14 +794,62 @@ function cardNode(c, isTop) {
         c.url ? el('a', { href: c.url, target: '_blank', rel: 'noopener noreferrer' }, (scene ? sourceName(c) + ' ' : '#' + c.id + ' ') + '↗') : null,
         monthYear(posted) ? el('span', { class: 'date', title: (scene ? 'Released ' : 'Posted ') + day(posted) }, monthYear(posted)) : null),
       watchLink(c),
+      downloadLine(c),
       topTags.length ? el('div', { class: 'tags top-tags' }, topTags) : null,
       scene ? sceneDetails(c, best) : details(c, best)));
   if (isTop) drag(node);
   return node;
 }
 
-// A post's video hosts as the Watch link names them (the scout's `video.host`).
-const HOST_NAMES = { mega: 'MEGA', slr: 'SLR', vrbangers: 'VRBangers', pmvhaven: 'PMVHaven', pornhub: 'Pornhub' };
+// A post's video hosts as the Watch link and the download chips name them (the scout's `video.host`).
+const HOST_NAMES = { mega: 'MEGA', slr: 'SLR', vrbangers: 'VRBangers', pmvhaven: 'PMVHaven', pornhub: 'Pornhub', forum: 'EroScripts' };
+
+/** A time to come, short: "14:56" today, "Tue 14:56" within the week, else the date too. `t` in ms. */
+function when(t) {
+  const d = new Date(t);
+  const now = new Date();
+  const hm = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  if (d.toDateString() === now.toDateString()) return hm;
+  if (d > now && d - now < 6 * 864e5) return d.toLocaleDateString([], { weekday: 'short' }) + ' ' + hm;
+  return d.toLocaleDateString() + ' ' + hm;
+}
+
+// A scene's download state (the deck's `download[].state`): its chip's words and colour.
+const DL_STATES = {
+  ok: [null, '', 'downloads with the next run'],
+  'mega-wait': [(d) => 'limit resets ' + (d.until ? when(Date.parse(d.until)) : 'later'), 'wait', 'MEGA\'s bandwidth limit: no MEGA download starts before it resets'],
+  'by-hand': [() => 'save by hand', 'wait', 'pixeldrain asks for a CAPTCHA: save it by hand (Downloads page)'],
+  gone: [() => 'gone from host', 'bad', 'the file is gone from its host'],
+  broken: [() => 'broken', 'bad', 'the file is broken'],
+  'wrong-video': [() => 'not this video', 'bad', 'the file is another video'],
+  fetched: [() => 'in library', 'done', 'downloaded already'],
+};
+const DEAD = new Set(['gone', 'broken', 'wrong-video']);
+
+/**
+ * Where a post's videos download from and what holds each up (`download`: [{video, host, state,
+ * until?}]): one chip per host and state ("MEGA · limit resets 14:56", "pixeldrain · save by
+ * hand", "in library"), the videos on hover; a line saying it can't download when every video
+ * is gone, broken or another video. Nothing without `download`.
+ */
+function downloadLine(c) {
+  const list = Array.isArray(c.download) ? c.download : [];
+  if (!list.length) return null;
+  const chips = new Map();
+  for (const d of list) {
+    const [words, cls, why] = DL_STATES[d.state] || [() => d.state, '', d.state];
+    const host = HOST_NAMES[d.host] || d.host || 'host';
+    const text = d.state === 'fetched' ? words(d) : words ? `${host} · ${words(d)}` : host;
+    const chip = chips.get(text) || { text, cls, why, videos: [] };
+    chip.videos.push(d.video || '(unnamed)');
+    chips.set(text, chip);
+  }
+  const dead = list.every((d) => DEAD.has(d.state));
+  return el('div', { class: 'dl' },
+    dead ? el('span', { class: 'dead' }, list.length > 1 ? 'Can\'t download: none of its videos can come' : 'Can\'t download: its video can\'t come') : null,
+    [...chips.values()].map((ch) => el('span', { class: ch.cls || null, title: `${ch.why}:\n${ch.videos.join('\n')}` },
+      ch.text + (ch.videos.length > 1 ? ` ×${ch.videos.length}` : ''))));
+}
 
 /**
  * "▶ Watch on <host> ↗": a post's first video on its host (rule34video, pixeldrain, MEGA, SLR,
@@ -920,12 +1035,13 @@ function renderQuota(d) {
   if (line.length) {
     if (quota.checkedAt) line.push(` · checked ${day(quota.checkedAt)}`);
   } else if (!(d.generatedAt && d.generatedAt.slr)) {
-    line.push('No slr:scout run yet: npm run slr:scout');
+    line.push('No SLR scan yet', ...jobInline('slr-downloads'));
   } else {
     line.push('SLR quota not read yet');
   }
   if (d.quotaError) {
-    const login = /session/i.test(d.quotaError) ? ': npm run slr:scout -- --login' : '';
+    // Logging in is interactive (a browser window on the Mac), so it stays a command.
+    const login = /session|login/i.test(d.quotaError) ? ': the SLR login expired; run npm run slr:scout -- --login on the Mac' : '';
     line.push(' ', el('span', { class: 'err' }, `(${d.quotaError}${login})`));
   }
   q.replaceChildren(...line);
@@ -961,17 +1077,29 @@ function planPreload() {
 
 /** "19.0 GB", "1,953 GB" (10^9 bytes). */
 const gb = (b) => (b >= 100e9 ? Math.round(b / 1e9).toLocaleString('en-US') : (b / 1e9).toFixed(1)) + ' GB';
-const fullMessage = () => `Library drive full (${gb(drive.drive.free)} free): swiping is off until ${gb(drive.minFreeBytes)} is free. The Free space tab deletes videos.`;
+/** "23%", "4.6%": a share of the drive, one decimal under 10. */
+const pct = (p) => (p < 10 ? Math.round(p * 10) / 10 : Math.round(p)) + '%';
+/** The drive's free share in percent, or null unmeasured. */
+const freePct = () => (drive && drive.drive && drive.drive.total ? (drive.drive.free / drive.drive.total) * 100 : null);
+/** The swiping limit (disk.minFreePercent) and the warning (disk.warnFreePercent), in percent. */
+const limitPct = (key, bytes) => (drive[key] != null ? drive[key]
+  : drive[bytes] != null && drive.drive && drive.drive.total ? (drive[bytes] / drive.drive.total) * 100 : null);
+const fullMessage = () => `Library drive full (${pct(freePct())} free): swiping is off until ${pct(limitPct('minFreePercent', 'minFreeBytes'))} is free. The Free space tab deletes videos.`;
 
-/** The drive bar: free space in GB, a meter of the used part with a mark where swiping stops. */
+/**
+ * The drive bar: free space in GB and percent, a meter of the used part with a mark where
+ * swiping stops (disk.minFreePercent) and one where the warning starts (disk.warnFreePercent).
+ */
 function renderDrive() {
   const box = $('drive');
+  renderStatus();
   if (!drive) { box.hidden = true; return; }
   const d = drive.drive;
   const min = drive.minFreeBytes;
+  const warn = drive.warnFreeBytes;
   box.hidden = false;
   box.classList.toggle('full', driveFull());
-  box.classList.toggle('low', !driveFull() && Boolean(d && min != null && d.free < 2 * min));
+  box.classList.toggle('low', !driveFull() && Boolean(drive.low));
   $('drive-meter').hidden = !d;
   if (!d) {
     box.title = '';
@@ -981,11 +1109,39 @@ function renderDrive() {
   box.title = `${d.mount}: ${d.free.toLocaleString('en-US')} bytes free of ${d.total.toLocaleString('en-US')}`;
   const used = d.total ? (d.total - d.free) / d.total : 0;
   $('drive-used').style.width = (used * 100).toFixed(2) + '%';
-  $('drive-limit').hidden = min == null || !d.total;
-  if (min != null && d.total) $('drive-limit').style.left = (Math.max(0, d.total - min) / d.total * 100).toFixed(2) + '%';
+  const mark = (id, bytes) => {
+    $(id).hidden = bytes == null || !d.total;
+    if (bytes != null && d.total) $(id).style.left = (Math.max(0, d.total - bytes) / d.total * 100).toFixed(2) + '%';
+  };
+  mark('drive-limit', min);
+  mark('drive-warn', warn);
+  const minText = min == null ? null : `${pct(limitPct('minFreePercent', 'minFreeBytes'))} (${gb(min)})`;
+  const warnText = warn == null ? null : pct(limitPct('warnFreePercent', 'warnFreeBytes'));
   $('drive-line').replaceChildren(
-    el('span', {}, driveFull() ? 'Drive full: ' : 'Library drive: ', el('b', {}, gb(d.free) + ' free'), ` of ${gb(d.total)}`),
-    min == null ? '' : el('span', {}, driveFull() ? `swiping is off until ${gb(min)} is free (Free space still works)` : `swiping stops under ${gb(min)}`));
+    el('span', {}, driveFull() ? 'Drive full: ' : drive.low ? 'Disk low: ' : 'Library drive: ',
+      el('b', {}, `${gb(d.free)} free (${pct(freePct())})`), ` of ${gb(d.total)}`),
+    minText == null ? '' : el('span', {}, driveFull() ? `swiping is off until ${minText} is free (Free space still works)`
+      : `swiping stops under ${minText}` + (warnText ? ` · warns under ${warnText}` : '')));
+}
+
+/**
+ * The status line under the top bar: "N wanted · M to save by hand" (a link to Downloads) and
+ * the drive's free share, amber when low, red when full. On a phone the drive part opens the
+ * drive bar and Last scanned.
+ */
+function renderStatus() {
+  const link = $('status-link');
+  const parts = summary ? [`${summary.wanted} wanted in all`, summary.byHand ? `${summary.byHand} to save by hand` : null].filter(Boolean) : ['…'];
+  link.textContent = parts.join(' · ');
+  const btn = $('status-drive');
+  const p = freePct();
+  btn.hidden = p == null;
+  if (p == null) return;
+  const full = driveFull();
+  btn.className = full ? 'full' : drive.low ? 'low' : '';
+  btn.textContent = '· ' + (full ? `Drive full: ${pct(p)} free, swiping off` : drive.low ? `Disk low: ${pct(p)} free` : `drive ${pct(p)} free`);
+  btn.title = full ? fullMessage()
+    : `${gb(drive.drive.free)} free of ${gb(drive.drive.total)}` + (drive.low ? `: swiping stops under ${pct(limitPct('minFreePercent', 'minFreeBytes'))}` : '');
 }
 
 async function loadDrive() {
@@ -994,10 +1150,122 @@ async function loadDrive() {
     if (!res.ok) throw new Error((await res.text()).trim() || res.status);
     drive = await res.json();
   } catch (e) {
-    drive = { drive: null, minFreeBytes: null, full: false, problems: ['could not read the drive: ' + e.message] };
+    drive = { drive: null, minFreeBytes: null, full: false, low: false, problems: ['could not read the drive: ' + e.message] };
   }
   renderDrive();
   renderCounter();
+}
+
+// When the counts were last asked for: building them takes the server ~0.5 s (the Downloads
+// page's lists), and it answers one request at a time, so coming back to the page rereads them
+// at most once a minute.
+let summaryAt = 0;
+/** The status line's counts (and the drive with them); an error keeps the last ones. */
+async function loadSummary() {
+  summaryAt = Date.now();
+  try {
+    const res = await fetch('api/summary', { cache: 'no-store' });
+    if (!res.ok) throw new Error((await res.text()).trim() || res.status);
+    summary = await res.json();
+    if (summary.drive) drive = summary.drive;
+  } catch {
+    return;
+  }
+  renderDrive();
+  renderCounter();
+}
+
+/** A scan job's state for its row: running, starting (Scan now pressed) or its next run. */
+function jobState(j) {
+  const asked = starting.get(j.name);
+  if (j.running) return 'running';
+  if (j.requested || asked) return 'starting';
+  return 'idle';
+}
+
+/** A job's next run, or how it starts without a schedule. */
+const nextText = (j) => (j.next ? 'next ' + when(j.next * 1000) : 'runs from its automation');
+
+/** The job's last run, for a hover. */
+const lastText = (j) => (j.started ? `${j.name}: last run ${ago(new Date((j.ended || j.started) * 1000))} (${j.result || 'running'})` : `${j.name}: no run yet`)
+  + (j.schedule ? `\nschedule: ${j.schedule}` : '');
+
+/** The Scan now button of a job: "starting…" until the scheduler takes it, then "running". */
+function scanButton(j, cls) {
+  const s = jobState(j);
+  const off = !jobs.scheduler || s !== 'idle';
+  return el('button', {
+    type: 'button', class: cls, disabled: off, 'data-job': j.name, onclick: startJob,
+    title: !jobs.scheduler ? 'The job scheduler isn\'t running (the app starts it with --supervise)' : `Run ${j.name} now`,
+  }, s === 'running' ? 'running' : s === 'starting' ? 'starting…' : 'Scan now');
+}
+
+/** An empty download tab's scan jobs: one row each, its next run and Scan now. */
+function jobRows(names) {
+  if (!jobs) return [el('span', {}, 'Reading the scan schedule…')];
+  return names.map((n) => jobs.jobs.find((j) => j.name === n)).filter(Boolean).map((j) => el('div', { class: 'job', title: lastText(j) },
+    el('b', {}, j.label), el('span', { class: 'when' }, jobState(j) === 'running' ? 'scanning now' : nextText(j)), scanButton(j)));
+}
+
+/** A block of job rows, redrawn on every jobs read. */
+function jobsNode(names) {
+  if (!jobs) loadJobs();
+  return el('div', { class: 'jobs', 'data-jobs': names.join(',') }, jobRows(names));
+}
+
+/** One job inline (the SLR quota line): ": next Mon 04:00 [Scan now]". */
+function jobInline(name) {
+  if (!jobs) { loadJobs(); return []; }
+  const j = jobs.jobs.find((x) => x.name === name);
+  if (!j) return [];
+  return [el('span', { title: lastText(j) }, ': ' + (jobState(j) === 'running' ? 'scanning now' : nextText(j))), scanButton(j, 'job-btn')];
+}
+
+let jobsLoading = false;
+/** Read the scan jobs, and redraw what shows them; a tab whose scan just finished is dealt again. */
+async function loadJobs() {
+  if (jobsLoading) return;
+  jobsLoading = true;
+  const before = jobs;
+  try {
+    const res = await fetch('api/jobs', { cache: 'no-store' });
+    if (!res.ok) throw new Error((await res.text()).trim() || res.status);
+    jobs = await res.json();
+  } catch {
+    return;
+  } finally {
+    jobsLoading = false;
+  }
+  for (const j of jobs.jobs) {
+    const asked = starting.get(j.name);
+    // Taken by the scheduler (running, or already done), or never taken: forget the press.
+    if (asked && (j.running || (j.started && j.started >= asked - 5) || (!j.requested && Date.now() / 1000 - asked > 90))) starting.delete(j.name);
+  }
+  const finished = before && before.jobs.some((b) => b.running && TAB_JOBS[stack].includes(b.name)
+    && !jobs.jobs.find((j) => j.name === b.name).running);
+  if (finished && !queue.length && !loading) { reload(); return; }
+  for (const n of document.querySelectorAll('.jobs')) n.replaceChildren(...jobRows(n.dataset.jobs.split(',')));
+  if (stack === 'slr' && lastDeck) renderQuota(lastDeck);
+}
+
+/** Scan now: ask the job runner's scheduler to run the job (POST api/jobs/start). */
+async function startJob(e) {
+  const btn = e.currentTarget;
+  btn.blur();
+  const job = btn.dataset.job;
+  btn.disabled = true;
+  btn.textContent = 'starting…';
+  try {
+    const res = await fetch('api/jobs/start', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ job }),
+    });
+    const r = await res.json();
+    if (r.ok) starting.set(job, Date.now() / 1000);
+    toast(r.message);
+  } catch (err) {
+    toast('Not started: ' + err.message);
+  }
+  loadJobs();
 }
 
 function renderCounter() {
@@ -1015,6 +1283,12 @@ function renderCounter() {
   if (deletes(stack) && lastDeck) renderDrives(lastDeck);
 }
 
+/** The deck's first answer on its way: a card-shaped placeholder (the page starts with one too). */
+function skeleton() {
+  return el('div', { class: 'skeleton', role: 'status', 'aria-label': 'Loading' },
+    el('div', { class: 'sk-media' }), el('div', { class: 'sk-info' }, el('span'), el('span'), el('span')));
+}
+
 /** Redraw the top two cards (a card flying off stays until its animation ends). */
 function render(enterFrom) {
   for (const n of deckEl.querySelectorAll('.card:not(.fly)')) n.remove();
@@ -1022,18 +1296,20 @@ function render(enterFrom) {
   const empty = $('empty');
   if (!queue.length) {
     empty.hidden = false;
-    empty.replaceChildren(...(loadError ? ['Could not load the deck: ' + loadError, el('button', { type: 'button', class: 'round small', onclick: reload, title: 'Retry' }, '⟳')]
-      : loading ? ['Loading…']
+    const parts = loadError ? ['Could not load the deck: ' + loadError, el('button', { type: 'button', class: 'round small', onclick: reload, title: 'Retry' }, '⟳')]
+      : loading ? [skeleton()]
       : stack === 'free' ? ['Nothing left to offer on Free space.',
-        el('span', {}, wanted ? 'Delete the marked videos above, or undo a swipe.' : 'Everything else is protected (hover the drive line to see why).'),
-        el('a', { href: './' }, 'Back to the report')]
+        el('span', {}, wanted ? 'Delete the marked videos above, or undo a swipe.' : 'Everything else is protected (hover the drive line to see why).')]
       : stack === 'dupes' ? ['No likely duplicates left.',
         el('span', {}, (wanted ? 'Delete the marked copies above, or undo a swipe. ' : '')
           + (lastDeck ? `Pairs under ${Math.round(lastDeck.floorConfidence)}% confidence aren't shown.` : '')),
-        el('span', {}, 'npm run dedupe:scenes measures frames of same-length videos, which makes the confidence surer.')]
+        el('span', {}, 'The duplicate check after each download run measures frames of same-length videos, which makes the confidence surer.')]
       : [`Nothing left to swipe on ${STACK_NAMES[stack]}${lastDeck && lastDeck.years ? ` from the last ${lastDeck.years === 1 ? 'year' : lastDeck.years + ' years'}` : ''}.`,
         lastDeck && lastDeck.older ? el('button', { type: 'button', class: 'older', onclick: loadOlder }, olderLabel(lastDeck.older)) : null,
-        el('span', {}, TAB_SCOUTS[stack].map((s) => 'npm run ' + s).join(', ') + ' find more.')]));
+        el('span', {}, 'New cards come from these scans:'),
+        jobsNode(TAB_JOBS[stack])];
+    // replaceChildren would print a null as "null".
+    empty.replaceChildren(...parts.filter((p) => p != null));
     return;
   }
   empty.hidden = true;
@@ -1209,6 +1485,11 @@ function swipeCount(card, dir, sign) {
   const m = marks(card, dir);
   const bytes = !m ? 0 : isLibrary(card) ? card.size || 0 : isPair(card) ? doomedSide(card, dir).size || 0 : 0;
   count(-sign, m ? sign : 0, sign * bytes);
+  // A want joins the Downloads page's Waiting tab (SLR's go to its SLR tab) until the next summary read.
+  if (summary && dir === 'right' && !isLibrary(card) && !isPair(card) && sourceOf(card) !== 'slr' && !card.slrVideo) {
+    summary.wanted = Math.max(0, summary.wanted + sign);
+    renderStatus();
+  }
 }
 
 function swipe(dir, dy) {
@@ -1430,7 +1711,13 @@ function restart(newOrder) {
   reload();
 }
 
-$('refresh').addEventListener('click', (e) => { e.currentTarget.blur(); loadDrive(); restart(false); });
+$('refresh').addEventListener('click', (e) => { e.currentTarget.blur(); restart(false); loadDrive(); loadSummary(); });
+// Phones: the status line's drive part opens the drive bar and Last scanned (always shown on wider screens).
+$('status-drive').addEventListener('click', (e) => {
+  e.currentTarget.blur();
+  const open = document.body.classList.toggle('details');
+  e.currentTarget.setAttribute('aria-expanded', String(open));
+});
 $('shuffle').addEventListener('click', (e) => { e.currentTarget.blur(); restart(true); });
 
 // Each tab's buttons and keys: Free space marks library videos for deletion (←) or keeps them (→);
@@ -1527,10 +1814,19 @@ document.addEventListener('keydown', (e) => {
   e.preventDefault();
 });
 
-loadDrive();
-setInterval(loadDrive, 60e3);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) loadDrive(); });
+// The deck's request goes out first (the server answers one request at a time), the drive and
+// the status line's counts right behind it.
 reload();
+setTimeout(() => { loadDrive(); loadSummary(); }, 0);
+setInterval(loadDrive, 60e3);
+setInterval(loadSummary, 5 * 60e3);
+// While an empty tab (or the SLR line) shows scan jobs: their state every 10 s, so Scan now turns to running.
+setInterval(() => { if (!document.hidden && document.querySelector('.jobs, .job-btn')) loadJobs(); }, 10e3);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  loadDrive();
+  if (Date.now() - summaryAt > 60e3) loadSummary();
+});
 </script>
 </body>
 </html>

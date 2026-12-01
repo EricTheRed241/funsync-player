@@ -8,11 +8,15 @@
 //! keep one of (crate::duplicates); both through the running app's backend. A bar under the
 //! tabs shows the library drive's free space; while it's full the four download tabs take
 //! no swipes (crate::drive). The Downloads page (`/downloads`, crate::downloads) lists every
-//! right swipe: waiting, waiting on SLR, downloaded lately, or turned down.
+//! right swipe: waiting, waiting on SLR, downloaded lately, or turned down. A status line in
+//! the top bar counts the waiting downloads and the pixeldrain files to save by hand, and an
+//! empty tab lists the scan jobs that fill it, with Scan now (crate::summary).
 //! Reads `eroscripts-scout-state.json`, `eroscripts-scout.json`,
-//! `eroscripts-scout-frames.json`, `slr-scout.json`, `vrb-scout.json`,
-//! `pmvhaven-scout.json`, `faptap-scout.json`, `creators.json` and `config.json` in userData on every
-//! request (the Duplicates tab also `scene-frame-cache.json`, `scene-probe-cache.json`,
+//! `eroscripts-scout-frames.json`, `eroscripts-scout-hosts.json`,
+//! `eroscripts-scout-rejected.json`, `slr-scout.json`, `vrb-scout.json`,
+//! `pmvhaven-scout.json`, `faptap-scout.json`, `creators.json` and `config.json` in userData
+//! (the deck keeps them parsed between requests and reads one again when it changes,
+//! crate::cache; the Duplicates tab also reads `scene-frame-cache.json`, `scene-probe-cache.json`,
 //! `vr-dims-cache.json` and `eroscripts-links.json`), and serves the scouts' preview frames
 //! (`scout-frames/`) and the creators' pictures (`creator-pictures/`, crate::creator_pictures).
 //! The only files it writes are the deck's swipes, one per source:
@@ -20,11 +24,13 @@
 //! `pmvhaven-scout-swipes.json` and `faptap-scout-swipes.json` (which the scouts' `--fetch`
 //! reads), the `posts` of `creator-swipes.json` (which `creators:scout --fetch` reads; the
 //! Creators site writes its `creators`), `free-space-swipes.json` (the Free space tab's marks) and
-//! `duplicate-swipes.json` (the Duplicates tab's); the previous copy of each kept as `.bak`.
+//! `duplicate-swipes.json` (the Duplicates tab's); the previous copy of each kept as `.bak`;
+//! and the job runner's start requests (`job-runner/requests/<job>`, Scan now).
 //! Videos are deleted only by the app, through its backend. Bound to 127.0.0.1, or to every
 //! interface with `--lan`; other devices need the access PIN when one is set
 //! (`access-pin.json`, crate::gate).
 
+pub mod cache;
 pub mod cli;
 pub mod creator_pictures;
 pub mod creators;
@@ -35,11 +41,13 @@ pub mod duplicates;
 pub mod frames;
 pub mod free_space;
 pub mod gate;
+pub mod hosts;
 pub mod library;
 pub mod report;
 pub mod scenes;
 pub mod server;
 pub mod slr_queue;
+pub mod summary;
 pub mod swipes;
 
 use std::ffi::OsString;

@@ -16,7 +16,7 @@
 //!   list or the scout's file, or creators:scout gave up on a creator's post
 //!   (`creator-scout-state.json`'s `fetch`, MAX_CREATOR_TRIES tries).
 //!
-//! Plus why downloads are paused (`blocked`: the library cap, the drive's free space, a
+//! Plus why downloads are paused (`blocked`: the drive's free space, a
 //! used-up SLR video quota; see [`blocked`]), and the download jobs (deploy/jobs.json) as the
 //! job runner last saw them, and when each runs next: the hourly ones, one per source so none
 //! waits behind another (DOWNLOAD_JOBS), and the weekly `slr-downloads`; running now (and its
@@ -77,52 +77,26 @@ pub struct Downloads {
     pub blocked: Vec<Blocked>,
 }
 
-/// One reason downloads are paused: `library` (the library holds `libraryMaxVideos` unwatched videos),
-/// `drive` (less than `swipeDeck.minFreeGb` free) or `slr-quota` (the SLR queue waits for
-/// the account's weekly video quota).
+/// One reason downloads are paused: `drive` (less than `disk.minFreePercent` of the library
+/// drive free) or `slr-quota` (the SLR queue waits for the account's weekly video quota).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Blocked {
     pub reason: &'static str,
     pub detail: String,
 }
 
-/// `libraryMaxVideos` (the shared preferences).
-fn library_max_videos() -> Result<usize, String> {
-    let shared: Value = serde_json::from_str(crate::drive::SHARED)
-        .map_err(|e| format!("content-preferences.json: {e}"))?;
-    shared["libraryMaxVideos"]
-        .as_u64()
-        .map(|n| n as usize)
-        .ok_or_else(|| "content-preferences.json: libraryMaxVideos must be a whole number".into())
-}
-
-/// Why downloads are paused: the library cap (`held` unwatched videos as the scouts count them,
-/// `cap`), the library drive's free space, and an SLR queue waiting for a used-up weekly
-/// video quota.
-pub fn blocked(
-    held: usize,
-    cap: Option<usize>,
-    drive: &crate::drive::Status,
-    slr: &[Item],
-    quota: &Value,
-) -> Vec<Blocked> {
+/// Why downloads are paused: the library drive's free space, and an SLR queue waiting for a
+/// used-up weekly video quota.
+pub fn blocked(drive: &crate::drive::Status, slr: &[Item], quota: &Value) -> Vec<Blocked> {
     let mut out = Vec::new();
-    if let Some(cap) = cap.filter(|&c| held >= c) {
-        out.push(Blocked {
-            reason: "library",
-            detail: format!(
-                "Library full: {held} / {cap} unwatched videos (libraryMaxVideos). Watch and rate, delete or rate down scenes to make room."
-            ),
-        });
-    }
-    if let (true, Some(d), Some(min)) = (drive.full, &drive.drive, drive.min_free_bytes) {
+    if let (true, Some(d), Some(pct)) = (drive.full, &drive.drive, drive.min_free_percent) {
         out.push(Blocked {
             reason: "drive",
             detail: format!(
-                "Library drive {} has {:.1} GB free, below {:.0} GB (swipeDeck.minFreeGb). Free space to make room.",
+                "Library drive {} has {:.1} GB free ({:.1}%), below {pct}% (disk.minFreePercent). Free space to make room.",
                 d.mount,
                 d.free as f64 / 1e9,
-                min as f64 / 1e9
+                d.free as f64 * 100.0 / d.total.max(1) as f64
             ),
         });
     }
@@ -372,15 +346,8 @@ pub fn load(user_data: &Path) -> Downloads {
         label: "SLR",
         ..job(user_data, SLR_JOB)
     };
-    let held = video_tags::library::video_count(
-        video_tags::library::enabled_sources(&config)
-            .iter()
-            .map(std::path::PathBuf::as_path),
-        &video_tags::library::watched(&config),
-    );
-    let cap = library_max_videos().map_err(|e| problems.push(e)).ok();
     let drive = crate::drive::status(user_data);
-    d.blocked = blocked(held, cap, &drive, &d.slr, &d.quota);
+    d.blocked = blocked(&drive, &d.slr, &d.quota);
     d.problems = problems;
     d
 }
@@ -1040,47 +1007,33 @@ mod tests {
                     free,
                     total: 2_000_000_000_000,
                 }],
-                Some(50_000_000_000),
+                crate::drive::limits().ok(),
                 Vec::new(),
             )
         };
         let quota = json!({"videos": {"remaining": 0, "total": 35}});
-        // Nothing blocks: room in the library and on the drive, nothing waiting on SLR.
-        assert_eq!(
-            blocked(999, Some(1000), &drive(500_000_000_000), &[], &quota),
-            []
-        );
+        // Nothing blocks: room on the drive, nothing waiting on SLR.
+        assert_eq!(blocked(&drive(500_000_000_000), &[], &quota), []);
         let waiting = [Item::default()];
-        let b = blocked(1000, Some(1000), &drive(12_300_000_000), &waiting, &quota);
+        let b = blocked(&drive(92_300_000_000), &waiting, &quota);
         assert_eq!(
             b.iter().map(|b| b.reason).collect::<Vec<_>>(),
-            ["library", "drive", "slr-quota"]
+            ["drive", "slr-quota"]
         );
         assert_eq!(
             b[0].detail,
-            "Library full: 1000 / 1000 unwatched videos (libraryMaxVideos). Watch and rate, delete or rate down scenes to make room."
+            "Library drive /Volumes/2TB has 92.3 GB free (4.6%), below 5% (disk.minFreePercent). Free space to make room."
         );
         assert_eq!(
             b[1].detail,
-            "Library drive /Volumes/2TB has 12.3 GB free, below 50 GB (swipeDeck.minFreeGb). Free space to make room."
-        );
-        assert_eq!(
-            b[2].detail,
             "SLR weekly video quota used up (0 of 35 left): the SLR queue waits until it refills."
         );
         // Quota left, or not read yet: the SLR queue isn't blocked by it.
         let roomy = drive(500_000_000_000);
         assert_eq!(
-            blocked(
-                0,
-                None,
-                &roomy,
-                &waiting,
-                &json!({"videos": {"remaining": 3}})
-            ),
+            blocked(&roomy, &waiting, &json!({"videos": {"remaining": 3}})),
             []
         );
-        assert_eq!(blocked(0, None, &roomy, &waiting, &Value::Null), []);
-        assert_eq!(library_max_videos().unwrap(), 1000);
+        assert_eq!(blocked(&roomy, &waiting, &Value::Null), []);
     }
 }

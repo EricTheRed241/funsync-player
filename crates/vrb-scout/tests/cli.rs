@@ -419,7 +419,7 @@ fn a_video_without_disk_room_is_left_for_later() {
             format!("GET {}", signed("8K")): ok(Value::String("VIDEO".into())),
         }),
     ));
-    // The 8K file is 5 bytes: 50 GB + 4 free is one byte short of keeping 50 GB free.
+    // The 8K file is 5 bytes: 50 GB + 4 free is one byte short of keeping 5% of 1 TB (50 GB) free.
     let fetch = |free: u64| {
         Command::new(env!("CARGO_BIN_EXE_vrb-scout"))
             .args(["--user-data", ud_s, "--fetch"])
@@ -433,7 +433,7 @@ fn a_video_without_disk_room_is_left_for_later() {
     let out = stdout(&o);
     assert_eq!(o.status.code(), Some(2), "{out}{}", stderr(&o));
     assert!(
-        out.contains("  skipped: not enough disk space (50 GB free, 50 GB needed to keep 50 GB free); left for later\n"),
+        out.contains("  skipped: not enough disk space (50 GB free, 50 GB needed to keep 5% (50 GB) free); left for later\n"),
         "{out}"
     );
     assert!(out.contains("Fetched 0, 0 failed, 1 skipped."), "{out}");

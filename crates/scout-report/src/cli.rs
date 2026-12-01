@@ -55,16 +55,29 @@ hidden from the deck only. Skip (up) puts the card back a few cards later, savin
 nothing. Undo forgets the swipe or skip, on any tab. Swipes go to the source's own file,
 by the site's id (atomically; the previous copy is kept as .bak):
 eroscripts-scout-swipes.json, slr-scout-swipes.json, vrb-scout-swipes.json,
-pmvhaven-scout-swipes.json and faptap-scout-swipes.json. These are the only files the
-CLI writes. The SLR tab also shows the SLR account's download quota slr:scout last read:
-videos left in the 7-day window, hand-crafted and AI scripts left this month.
+pmvhaven-scout-swipes.json and faptap-scout-swipes.json. Besides them the CLI writes
+only the job runner's start requests (Scan now, below). The SLR tab also shows the SLR
+account's download quota slr:scout last read: videos left in the 7-day window,
+hand-crafted and AI scripts left this month.
 
-Under the tabs a bar shows the library drive's free space in GB (df on the library
-sources in config.json; with sources on several drives, the one with the least free).
-Below swipeDeck.minFreeGb free (shared/content-preferences.json) the drive counts
+Under the tabs a bar shows the library drive's free space in GB and percent (df on the
+library sources in config.json; with sources on several drives, the one with the smallest
+share free), with a mark where swiping stops and one where the warning starts.
+Below disk.minFreePercent (5%) of the drive free (shared/content-preferences.json) it counts
 as full: Multi, VR, Flat and SLR take no swipes (the page turns them off, the swipe routes
-answer 507) until space is freed; skip, undo and the Free space tab still work. The
-bar rereads /api/drive every minute.
+answer 507) until space is freed; skip, undo and the Free space tab still work. Below
+disk.warnFreePercent (10%) it is low (a warning). The bar rereads /api/drive every minute.
+
+Under the top bar a status line (/api/summary) says how many right swipes wait for a
+download run (the Downloads page's Waiting tab), how many pixeldrain files wait to be
+saved by hand (eroscripts-scout-hosts.json's pixeldrain.captcha) and the drive's free
+share, amber when low, red when full; it links to the Downloads page. On a phone (600 px
+and narrower) the drive bar and Last scanned fold into it; a tap on its drive part opens
+them. An empty Multi, VR, Flat or SLR tab lists the scan jobs that bring its cards
+(deploy/jobs.json: eroscripts-scout, vrb-scout, pmvhaven-scout, faptap-scout, creators,
+slr-downloads; /api/jobs) with their next run and a Scan now button, which asks the job
+runner's scheduler to run it now (POST /api/jobs/start {job}, as npm run jobs -- start
+<job> does; scan jobs only).
 
 On a wide window a card also has a Watch link: a post's first video on its host
 (rule34video, pixeldrain's viewer page, MEGA, SLR, …), a scene's video file (PMVHaven) or

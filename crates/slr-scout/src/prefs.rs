@@ -1,8 +1,8 @@
 //! What to look for and how to score it, from the shared part of the
 //! content preferences (`shared/content-preferences.json`): `slrScout`
 //! (who to scout, the SLR-only extras), and the values the EroScripts deck
-//! scores with too (`ranking`, `tagScoreGroups`, `favourites`), the library
-//! cap (`libraryMaxVideos`), the video caps (`videoCaps`) and the pornstar
+//! scores with too (`ranking`, `tagScoreGroups`, `favourites`), the video
+//! caps (`videoCaps`) and the pornstar
 //! list (`pornstarTags.pornstars`). Embedded at compile time; no value lives
 //! in Rust.
 
@@ -107,7 +107,6 @@ pub struct Prefs {
     pub favourites: Vec<String>,
     /// ANIMATION_TAGS: never a live-action SLR scene's tags.
     pub animation_tags: Vec<String>,
-    pub library_max_videos: usize,
     pub video_caps: VideoCaps,
     pub pornstar_tags: PornstarTags,
     pub screening: Screening,
@@ -161,7 +160,7 @@ pub mod tests {
                 .any(|g| g.named.as_deref() == Some("feet"))
         );
         assert!(!prefs.favourites.is_empty() && !prefs.pornstar_tags.pornstars.is_empty());
-        assert!(prefs.library_max_videos > 0 && prefs.video_caps.vr_max_height > 0);
+        assert!(prefs.video_caps.vr_max_height > 0);
     }
 
     #[test]

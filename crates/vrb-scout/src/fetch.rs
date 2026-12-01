@@ -1,7 +1,6 @@
 //! `--fetch`: download the scenes swiped right in the deck
 //! (`<userData>/vrb-scout-swipes.json`) that aren't fetched or in the library
-//! yet, best score first, within the library cap (`libraryMaxVideos`) and
-//! `--limit`:
+//! yet, best score first, within `--limit`:
 //!
 //! - the script: the public toy script (no login), checked to be a
 //!   funscript, saved first (it's small; a scene whose script fails isn't
@@ -18,7 +17,7 @@
 //! `vrb.json` sidecar, then get generated twist / roll / pitch
 //! (`scripts/upgrade-multi-axis.mjs`; hand-made axes win). `fetchedAt` is set
 //! in vrb-scout.json; at the end the app is asked to rescan. A video only
-//! downloads when the library drive keeps `swipeDeck.minFreeGb` free after it
+//! downloads when the library drive keeps `disk.minFreePercent` (5%) of its size free after it
 //! (`slr_scout::disk`): a scene that doesn't fit is left for later (exit 2)
 //! and the next one tried. `--dry-run` signs in and reads the links (and
 //! prints the disk check) but downloads nothing.
@@ -218,8 +217,6 @@ impl Fetch<'_> {
         let staging = other
             .parent()
             .map_or_else(|| other.join("_staging"), |p| p.join("_staging"));
-        let cap = self.prefs.library_max_videos;
-        let mut held = library::video_count(&user);
         let mut access: HashMap<&'static str, Access> = HashMap::new();
         let (mut fetched, mut failed, mut skipped, mut code) = (0, 0, 0, 0);
         let mut taken = 0;
@@ -229,15 +226,6 @@ impl Fetch<'_> {
                     out,
                     "Stopped at --limit {}; the rest waits for the next run.",
                     taken
-                )
-                .map_err(io)?;
-                code = code.max(2);
-                break;
-            }
-            if held >= cap {
-                writeln!(
-                    out,
-                    "Library holds {held} unwatched videos, the cap is {cap} (libraryMaxVideos): nothing more downloaded. Watch and rate, delete scenes or raise the cap."
                 )
                 .map_err(io)?;
                 code = code.max(2);
@@ -290,7 +278,6 @@ impl Fetch<'_> {
                 continue;
             }
             taken += 1;
-            held += 1;
             if self.dry_run {
                 continue;
             }

@@ -18,7 +18,7 @@
     "deleteAtOrBelow": 2,
     "topRatedMin": 4
   },
-  "libraryMaxVideos": 1000,
+  "disk": { "minFreePercent": 5, "warnFreePercent": 10 },
   "videoCaps": {
     "vrMaxHeight": 4320,
     "vrMaxFps": 60,
@@ -101,7 +101,6 @@
     "detailMaxAgeDays": 30
   },
   "swipeDeck": {
-    "minFreeGb": 50,
     "yesCreatorBonus": 4,
     "recency": { "maxBonus": 8, "halfLifeDays": 120 },
     "duplicates": {

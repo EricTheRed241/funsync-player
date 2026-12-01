@@ -93,7 +93,6 @@ fn run_inner(args: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> Res
         return fetch::Fetch {
             http,
             user_data: &user_data,
-            library_max_videos: shared.library_max_videos,
             dry_run: opts.dry_run,
             limit: opts.limit,
             files: Pacer::new(gap),

@@ -45,14 +45,19 @@ const tile = (label, value, href) => `<${href ? `a href="${href}"` : 'div'} clas
 async function load() {
   const [settings, raw, remote] = await Promise.all(['/api/settings', '/api/videos', '/api/remote/videos'].map((u) => fetch(u).then((r) => r.json())));
   const size = new Map(raw.map((v) => [v.id, v.size || 0]));
-  const max = settings.libraryMaxVideos || 1000;
-  // The cap counts unwatched (unrated) videos only: watching makes room.
+  // No cap on the number of videos: the downloads keep disk.minFreePercent (5%) of the library
+  // drive free and warn under disk.warnFreePercent (10%). The bar is the drive's used share.
   const total = raw.length;
   const unwatched = (remote.videos || []).filter((v) => !v.watched).length;
-  const share = unwatched / max;
-  $('capacity').innerHTML = tile('Unwatched', `${unwatched} / ${max}`) + tile('Full', `${Math.round(share * 100)} %`) + tile('All videos', String(total)) + tile('On disk', gb(raw.reduce((n, v) => n + (v.size || 0), 0)));
-  $('capbar').className = `bar${share >= 1 ? ' full' : share >= 0.9 ? ' warn' : ''}`;
-  $('capbar').firstElementChild.style.width = `${Math.min(100, share * 100)}%`;
+  const drive = settings.drive || {};
+  const d = drive.drive;
+  const freePct = d && d.total ? (100 * d.free) / d.total : null;
+  $('capacity').innerHTML = tile('Unwatched', String(unwatched))
+    + tile('Drive free', freePct != null ? `${gb(d.free)} (${freePct.toFixed(1)} %)` : '?')
+    + tile('All videos', String(total)) + tile('On disk', gb(raw.reduce((n, v) => n + (v.size || 0), 0)));
+  $('capbar').className = `bar${drive.full ? ' full' : drive.low ? ' warn' : ''}`;
+  $('capbar').title = d ? `${d.mount}: ${gb(d.free)} free of ${gb(d.total)}; downloads keep ${drive.minFreePercent} % free, warning under ${drive.warnFreePercent} %` : (drive.problems || []).join('; ');
+  $('capbar').firstElementChild.style.width = `${freePct == null ? 0 : Math.min(100, 100 - freePct)}%`;
   $('sources').innerHTML = settings.sources.map((s) => {
     const vids = raw.filter((v) => v.path.startsWith(s.path));
     return `<tr><td>${esc(s.name)}</td><td>${vids.length} videos</td><td>${gb(vids.reduce((n, v) => n + (v.size || 0), 0))}</td></tr>`;
