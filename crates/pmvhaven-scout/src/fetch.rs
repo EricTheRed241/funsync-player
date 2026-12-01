@@ -267,9 +267,7 @@ impl Fetch<'_> {
                         s.fetched_at = Some(at);
                     }
                     store::write(self.user_data, &file)?;
-                    if script.axes.is_empty() {
-                        self.upgrade(&p.dir, out)?;
-                    }
+                    self.upgrade(&p.dir, out)?;
                     fetched += 1;
                     writeln!(out, "  ✓ fetched").map_err(io)?;
                 }

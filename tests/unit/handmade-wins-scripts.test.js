@@ -43,16 +43,16 @@ afterEach(() => { fs.rmSync(tmp, { recursive: true, force: true }); });
 
 describe('planUpgrade', () => {
   it('skips the hand-made axes and plans the others', () => {
-    const plan = planUpgrade({ primaryPath: '/v/Title.funscript', strokeActions: STROKE, handmadeAxes: ['twist'] });
+    const plan = planUpgrade({ primaryPath: '/v/Title.funscript', strokeActions: STROKE, handmadeAxes: ['twist'], enabledTcodes: ['R1'] });
     expect(plan.error).toBeNull();
-    expect(plan.writes.map((w) => w.suffix)).toEqual(['roll', 'pitch']);
+    expect(plan.writes.map((w) => w.suffix)).toEqual(['roll']);
     expect(plan.skipped).toEqual([expect.objectContaining({ suffix: 'twist', reason: 'handmade' })]);
   });
 
-  it('plans as before with no hand-made axes', () => {
+  it('plans a twist with no hand-made axes', () => {
     const plan = planUpgrade({ primaryPath: '/v/Title.funscript', strokeActions: STROKE, handmadeAxes: [] });
     expect(plan.error).toBeNull();
-    expect(plan.writes.map((w) => w.suffix)).toEqual(['twist', 'roll', 'pitch']);
+    expect(plan.writes.map((w) => w.suffix)).toEqual(['twist']);
   });
 });
 
@@ -80,40 +80,36 @@ describe('scenes', () => {
 describe('upgrade:axes skips the hand-made axes of a scene', () => {
   const generatedIn = (dir) => fs.readdirSync(p(dir)).filter((n) => n.includes('.generated.')).sort();
 
-  it('a hand-made companion: that axis is skipped, and it says why', () => {
+  it('a hand-made roll: kept, and the scene still gets a generated twist', () => {
     put('lib/A/A.mp4');
     put('lib/A/A.funscript', stroke());
     put('lib/A/A.roll.funscript', { actions: two });
     const r = run('upgrade-multi-axis.mjs', [p('lib')]);
     expect(r.code).toBe(0);
-    expect(r.out).toContain(`skip   ${p('lib/A/A.generated.roll.funscript')}  (hand-made roll in its scene)`);
-    expect(generatedIn('lib/A')).toEqual(['A.generated.pitch.funscript', 'A.generated.twist.funscript']);
+    expect(generatedIn('lib/A')).toEqual(['A.generated.twist.funscript']);
+    expect(exists('lib/A/A.roll.funscript')).toBe(true);
   });
 
-  it('an axis embedded as `channels` counts as hand-made', () => {
+  it('a twist embedded as `channels` counts as hand-made: nothing generated, and it says why', () => {
     put('lib/B/B.mp4');
     put('lib/B/B.funscript', stroke({ channels: { twist: { actions: two } } }));
     const r = run('upgrade-multi-axis.mjs', [p('lib')]);
-    expect(r.out).toContain('(hand-made twist in its scene)');
-    expect(generatedIn('lib/B')).toEqual(['B.generated.pitch.funscript', 'B.generated.roll.funscript']);
+    expect(r.out).toContain(`skip   ${p('lib/B/B.generated.twist.funscript')}  (hand-made twist in its scene)`);
+    expect(generatedIn('lib/B')).toEqual([]);
   });
 
-  it("a variant of a video with a hand-made axis skips it too; other scenes get every axis", () => {
+  it('a hand-made axis is skipped for a variant too, and only when asked for', () => {
     put('lib/C/C.mp4');
     put('lib/C/C.funscript', stroke());
     put('lib/C/C.pitch.funscript', { actions: two });
     put('lib/C/C_hard.funscript', stroke());
     put('lib/D/D.mp4');
     put('lib/D/D.funscript', stroke());
-    const r = run('upgrade-multi-axis.mjs', [p('lib')]);
+    const r = run('upgrade-multi-axis.mjs', ['--pitch', p('lib')]);
     expect(r.code).toBe(0);
     expect(r.out).toContain(`skip   ${p('lib/C/C_hard.generated.pitch.funscript')}  (hand-made pitch in its scene)`);
-    expect(generatedIn('lib/C')).toEqual([
-      'C.generated.roll.funscript', 'C.generated.twist.funscript',
-      'C_hard.generated.roll.funscript', 'C_hard.generated.twist.funscript',
-    ]);
-    expect(generatedIn('lib/D'))
-      .toEqual(['D.generated.pitch.funscript', 'D.generated.roll.funscript', 'D.generated.twist.funscript']);
+    expect(generatedIn('lib/C')).toEqual(['C.generated.twist.funscript', 'C_hard.generated.twist.funscript']);
+    expect(generatedIn('lib/D')).toEqual(['D.generated.pitch.funscript', 'D.generated.twist.funscript']);
   });
 });
 
@@ -323,8 +319,7 @@ describe('sibling videos: hand-made axes win per folder, per axis', () => {
     const r = run('upgrade-multi-axis.mjs', [p('Lib')]);
     expect(r.code).toBe(0);
     expect(r.out).toContain(`skip   ${p('Lib/FP/FP.generated.twist.funscript')}  (hand-made twist in FP_hard.funscript)`);
-    expect(r.out).toContain(`skip   ${p('Lib/FP/FP.generated.roll.funscript')}  (hand-made roll in FP_hard.funscript)`);
-    expect(generatedLeft().sort()).toEqual(['FP.generated.pitch.funscript', 'FP_hard.generated.pitch.funscript']);
-    expect(fs.readdirSync(p('Lib/Other')).filter((n) => n.includes('.generated.')).length).toBeGreaterThan(1);
+    expect(generatedLeft()).toEqual([]);
+    expect(fs.readdirSync(p('Lib/Other')).filter((n) => n.includes('.generated.'))).toEqual(['Other.generated.twist.funscript']);
   });
 });

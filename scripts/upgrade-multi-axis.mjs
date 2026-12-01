@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// One-shot: stroke funscript (+ optional video) → twist / roll / pitch companions.
+// One-shot: stroke funscript (+ optional video) → a generated twist companion
+// (roll / pitch / surge / sway / valve only when asked: --roll, --pitch …).
 //
 // Twist and roll are guided by the stroke and shaped like the hand-made axis
 // of the scenes you like, with seeded randomness (shared/guided-axis.js;
@@ -27,8 +28,8 @@
 //   node scripts/upgrade-multi-axis.mjs ./clip.mp4 ./clip.funscript
 //   node scripts/upgrade-multi-axis.mjs ./library-folder
 //   node scripts/upgrade-multi-axis.mjs --dry-run ./clip.funscript
-//   node scripts/upgrade-multi-axis.mjs --surge --sway ./clip.mp4
-//   node scripts/upgrade-multi-axis.mjs --only=roll --replace ./library-folder
+//   node scripts/upgrade-multi-axis.mjs --roll --pitch ./clip.mp4
+//   node scripts/upgrade-multi-axis.mjs --only=twist --replace ./library-folder
 //
 // Prints the files it will write, then writes them. --dry-run stops after the list.
 
@@ -77,6 +78,8 @@ const only = onlyArg ? onlyArg.slice('--only='.length).split(',').map((s) => s.t
 const replace = flags.has('--replace');
 
 const enabled = new Set();
+if (flags.has('--roll')) enabled.add('R1');
+if (flags.has('--pitch')) enabled.add('R2');
 if (flags.has('--surge')) enabled.add('L1');
 if (flags.has('--sway')) enabled.add('L2');
 if (flags.has('--valve')) enabled.add('A0');
@@ -248,7 +251,9 @@ async function jobHandmadeAxes(anchor, script, parsed) {
 
 async function main() {
   if (paths.length === 0 || flags.has('--help') || flags.has('-h')) {
-    console.log(`Usage: node scripts/upgrade-multi-axis.mjs [--dry-run] [--seed=N] [--only=twist,roll,…] [--replace] [--surge] [--sway] [--valve] <video|funscript|dir>...
+    console.log(`Usage: node scripts/upgrade-multi-axis.mjs [--dry-run] [--seed=N] [--only=twist,…] [--replace] [--roll] [--pitch] [--surge] [--sway] [--valve] <video|funscript|dir>...
+
+Writes a generated twist by default; --roll, --pitch, --surge, --sway, --valve add those axes.
 
 Twist and roll are guided by the stroke and styled like the hand-made axis of your liked
 scenes (VR and flat settings of their own), with randomness seeded per scene. Pitch is
