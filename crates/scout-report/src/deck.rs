@@ -24,6 +24,7 @@
 
 use crate::creators::{Creators, Person};
 use crate::hosts::{self, Download};
+use crate::picture_checks::Checks;
 use crate::report::{self, id_of, str_of, strings_of};
 use crate::scenes::{self, Covered, SceneCard};
 use crate::swipes::{Dir, Swipes};
@@ -488,12 +489,28 @@ impl Files {
     }
 }
 
-/// Deal the cards `deal` asks for from the files (crate::cache). Dealt posts get their frames
-/// (the post's record in frames::EROSCRIPTS_FILE) and SLR scenes theirs (the scene's `frames`
-/// in slr-scout.json) after their images, then every dealt card the creators in it (`people`)
-/// and their pictures, and every dealt post its videos' download states (`download`).
+/// Deal the cards `deal` asks for from the files (crate::cache). Every dealt card leaves out
+/// the pictures deck:pictures found useless or repeated (crate::picture_checks), then posts get
+/// their frames (the post's record in frames::EROSCRIPTS_FILE) and SLR scenes theirs (the
+/// scene's `frames` in slr-scout.json) after their images, checked the same way, then every
+/// dealt card the creators in it (`people`) and their pictures, and every dealt post its
+/// videos' download states (`download`).
 pub fn load(user_data: &Path, deal: &Deal) -> Deck {
     let snap = cache::snapshot(user_data, deal.stack);
+    load_from(user_data, &snap, deal, &snap.checks)
+}
+
+/// `load` with these picture checks (deck:pictures passes none, to see every picture).
+pub fn load_with(user_data: &Path, deal: &Deal, checks: &Checks) -> Deck {
+    load_from(
+        user_data,
+        &cache::snapshot(user_data, deal.stack),
+        deal,
+        checks,
+    )
+}
+
+fn load_from(user_data: &Path, snap: &cache::Snapshot, deal: &Deal, checks: &Checks) -> Deck {
     let mut deck = snap.deck.dealt(deal);
     let files = &snap.files;
     let slr = files.scene_file(scenes::Source::Slr);
@@ -511,17 +528,8 @@ pub fn load(user_data: &Path, deal: &Deal) -> Deck {
         .collect();
     let now = hosts::now_ms();
     for card in &mut deck.cards {
-        match card {
+        let (images, made_frames) = match card {
             DeckCard::Post(p) => {
-                frames::append(
-                    &mut p.images,
-                    frames::urls(
-                        user_data,
-                        frames::Source::Eroscripts,
-                        p.id,
-                        frames::post_record(&snap.frames, p.id),
-                    ),
-                );
                 p.download = hosts::status(
                     p.id,
                     post_scenes.get(&p.id).copied().unwrap_or_default(),
@@ -529,23 +537,35 @@ pub fn load(user_data: &Path, deal: &Deal) -> Deck {
                     &snap.rejected,
                     now,
                 );
+                let made = frames::urls(
+                    user_data,
+                    frames::Source::Eroscripts,
+                    p.id,
+                    frames::post_record(&snap.frames, p.id),
+                );
+                (&mut p.images, made)
             }
-            DeckCard::Scene(s) if s.source == scenes::Source::Slr.name() => {
-                if let Ok(id) = s.id.parse::<u64>() {
-                    let rec = scenes::scenes(scenes::Source::Slr, slr)
-                        .find(|(sid, _)| *sid == s.id)
-                        .map_or(&Value::Null, |(_, rec)| rec);
-                    frames::append(
-                        &mut s.images,
-                        frames::urls(user_data, frames::Source::Slr, id, rec),
-                    );
-                }
+            DeckCard::Scene(s) => {
+                let slr_frames = match s.id.parse::<u64>() {
+                    Ok(id) if s.source == scenes::Source::Slr.name() => {
+                        let rec = scenes::scenes(scenes::Source::Slr, slr)
+                            .find(|(sid, _)| *sid == s.id)
+                            .map_or(&Value::Null, |(_, rec)| rec);
+                        frames::urls(user_data, frames::Source::Slr, id, rec)
+                    }
+                    _ => Vec::new(),
+                };
+                (&mut s.images, slr_frames)
             }
-            DeckCard::Scene(_) => {}
+        };
+        checks.keep(images);
+        if !made_frames.is_empty() {
+            frames::append(images, made_frames);
+            checks.keep(images);
         }
         files.creators.add_people(user_data, card);
     }
-    deck.problems = snap.problems;
+    deck.problems = snap.problems.clone();
     deck
 }
 
@@ -1844,14 +1864,8 @@ mod tests {
         assert_eq!(own.score, Some(10.0));
         assert_eq!(own.site, "eroscripts");
         assert_eq!(own.runtime_ms, Some(90_000));
-        assert_eq!(
-            own.images,
-            [
-                "pictures/ann/es-500.jpg",
-                "pictures/ann/ig-1.jpg",
-                "pictures/ann/es-9.jpg"
-            ]
-        );
+        // Only her post's picture: neither her own pictures nor her other posts'.
+        assert_eq!(own.images, ["pictures/ann/es-500.jpg"]);
         assert_eq!(d.remaining, plain.remaining + 1);
         // The swiped want counts until it's in the library.
         assert_eq!(d.wanted, plain.wanted + 1);

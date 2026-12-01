@@ -1,0 +1,25 @@
+[package]
+name = "deck-pictures"
+version = "0.1.0"
+description = "Check the swipe deck's card pictures (broken, blank, strips, repeats): <userData>/deck-picture-checks.json, read by scout-report"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "deck_pictures"
+path = "src/lib.rs"
+
+[[bin]]
+name = "deck-pictures"
+path = "src/main.rs"
+
+[dependencies]
+# The deck (every card's pictures), the checks file and its fingerprints, the
+# frames' and creator pictures' files.
+scout-report = { path = "../scout-report" }
+# userData default (env var), host-aware lock files, atomic write, timestamps.
+video-tags = { path = "../video-tags" }
+
+[dev-dependencies]
+serde_json = "1"

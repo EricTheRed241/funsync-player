@@ -23,6 +23,7 @@
     "age:screen": "cargo run -q --release -p age-screen --",
     "pornstar:tags": "cargo run -q --release -p pornstar-tags --",
     "scout:report": "cargo run -q --release -p scout-report --",
+    "deck:pictures": "cargo run -q --release -p deck-pictures --",
     "slr:scout": "cargo run -q --release -p slr-scout --",
     "vrb:scout": "cargo run -q --release -p vrb-scout --",
     "pmvhaven:scout": "cargo run -q --release -p pmvhaven-scout --",

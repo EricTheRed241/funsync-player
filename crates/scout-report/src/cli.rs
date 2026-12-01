@@ -94,7 +94,8 @@ A card's pictures are the post's or scene's images, then the preview frames the 
 took at 25, 50 and 75 % of a video (<userData>/scout-frames/eroscripts/<topic id>/,
 listed in the post's record of eroscripts-scout-frames.json, and
 scout-frames/slr/<scene id>/, in the scene's frames record in slr-scout.json), at most
-five. They're served at
+five, less the broken, blank, strip and repeated ones npm run deck:pictures found
+(deck-picture-checks.json). They're served at
 /frames/<eroscripts|slr>/<id>/<25|50|75>.jpg and nowhere else. Stop it with Ctrl-C.
 
 Exit codes: 0 ok, 1 error (2 and 3 are not used).

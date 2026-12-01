@@ -538,32 +538,23 @@ impl Creators {
                 match self.post_choice(&key) {
                     Some("want") => wanted += 1,
                     Some(_) => {}
-                    None => cards.push(self.card(&who, c, p, kind, card_id, vr)),
+                    None => cards.push(self.card(&who, p, kind, card_id, vr)),
                 }
             }
         }
         (cards, wanted)
     }
 
-    /// A creator card for post `p` (of `kind`) of creator `c`: the post's picture, then hers,
-    /// best first (ranked).
-    fn card(&self, who: &Who, c: &Value, p: &Value, kind: &str, id: String, vr: bool) -> SceneCard {
+    /// A creator card for post `p` (of `kind`) of creator `who`: the post's picture only. Her
+    /// own pictures would repeat on every card of hers, and other posts' pictures show other
+    /// scenes; add_people still adds her best one, with her chip.
+    fn card(&self, who: &Who, p: &Value, kind: &str, id: String, vr: bool) -> SceneCard {
         let slug = who.slug.as_str();
         let post_score = p.get("score").and_then(Value::as_f64);
-        let mut images: Vec<String> = str_of(p, "image")
+        let images: Vec<String> = str_of(p, "image")
             .and_then(|f| creator_pictures::url(slug, &f))
             .into_iter()
             .collect();
-        for pic in ranked(c) {
-            if images.len() == deck::MAX_IMAGES {
-                break;
-            }
-            if let Some(url) = str_of(pic, "file").and_then(|f| creator_pictures::url(slug, &f))
-                && !images.contains(&url)
-            {
-                images.push(url);
-            }
-        }
         SceneCard {
             source: SOURCE,
             site: kind.to_string(),
@@ -931,29 +922,57 @@ mod tests {
     }
 
     #[test]
-    fn creator_cards_show_her_post_then_her_pictures_best_first() {
+    fn creator_cards_show_their_post_and_her_one_best_picture() {
+        let dir = temp("creator-cards");
         let c = Creators::new(
             json!({"creators": {"ann": {"name": "Ann", "sources": ["favourite"],
                 "pictures": [
                     {"file": "es-1-0.jpg", "source": "eroscripts"},
+                    {"file": "es-2-0.jpg", "source": "eroscripts"},
                     {"file": "ig-profile.jpg", "source": "instagram"},
                     {"file": "p.jpg", "source": "profile"},
                     {"file": "ig-a.jpg", "source": "instagram", "takenAt": "2026-01-01T00:00:00Z", "likes": 3},
                     {"file": "ig-b.jpg", "source": "instagram", "takenAt": "2025-01-01T00:00:00Z", "likes": 30}],
-                "posts": [{"kind": "eroscripts", "id": 1, "image": "es-1-0.jpg", "downloadable": true}]}}}),
+                "posts": [{"kind": "eroscripts", "id": 1, "image": "es-1-0.jpg", "downloadable": true},
+                          {"kind": "eroscripts", "id": 2, "image": "es-2-0.jpg", "downloadable": true},
+                          {"kind": "eroscripts", "id": 3, "downloadable": true}]}}}),
             Value::Null,
             0.0,
         );
+        on_disk_pictures(
+            &dir,
+            "ann",
+            &[
+                "es-1-0.jpg",
+                "es-2-0.jpg",
+                "ig-profile.jpg",
+                "p.jpg",
+                "ig-a.jpg",
+                "ig-b.jpg",
+            ],
+        );
         let (cards, _) = c.cards(Stack::Flat, &HashSet::new(), &HashMap::new());
+        let images: Vec<Vec<String>> = cards
+            .into_iter()
+            .map(|s| {
+                let mut card = deck::DeckCard::Scene(s);
+                c.add_people(&dir, &mut card);
+                let deck::DeckCard::Scene(s) = card else {
+                    unreachable!()
+                };
+                s.images
+            })
+            .collect();
+        // Each card: its own post's picture, then her most-liked one (her chip's); never her
+        // other pictures nor another post's.
         assert_eq!(
-            cards[0].images,
+            images,
             [
-                "pictures/ann/es-1-0.jpg",
-                "pictures/ann/ig-b.jpg",
-                "pictures/ann/ig-a.jpg",
-                "pictures/ann/p.jpg",
-                "pictures/ann/ig-profile.jpg"
+                vec!["pictures/ann/es-1-0.jpg", "pictures/ann/ig-b.jpg"],
+                vec!["pictures/ann/es-2-0.jpg", "pictures/ann/ig-b.jpg"],
+                vec!["pictures/ann/ig-b.jpg"],
             ]
         );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

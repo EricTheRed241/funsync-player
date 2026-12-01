@@ -13,6 +13,7 @@
 use crate::creators::{self, Creators};
 use crate::deck::{self, Deck, Files, Stack};
 use crate::hosts::{self, Hosts, Rejected};
+use crate::picture_checks::{self, Checks};
 use crate::swipes::{Store, Swipes};
 use crate::{frames, library, report, scenes};
 use serde_json::Value;
@@ -110,6 +111,7 @@ struct Inputs {
     frames: Option<Slot<Value>>,
     hosts: Option<Slot<Hosts>>,
     rejected: Option<Slot<Rejected>>,
+    checks: Option<Slot<Checks>>,
     /// Each tab's built deck and the generations it was built from.
     decks: HashMap<Stack, (Vec<u64>, Arc<Deck>)>,
 }
@@ -123,6 +125,8 @@ pub struct Snapshot {
     pub frames: Arc<Value>,
     pub hosts: Arc<Hosts>,
     pub rejected: Arc<Rejected>,
+    /// deck-picture-checks.json: applied to the dealt cards' pictures, not the built deck.
+    pub checks: Arc<Checks>,
     /// Every input's problems, in the order the files are read.
     pub problems: Vec<String>,
 }
@@ -191,16 +195,25 @@ pub fn snapshot(user_data: &Path, stack: Stack) -> Snapshot {
     let rejected = fresh(&mut i.rejected, user_data, &[hosts::REJECTED_FILE], |p| {
         Rejected::parse(&report::read_json(user_data, hosts::REJECTED_FILE, p))
     });
+    let checks = fresh(&mut i.checks, user_data, &[picture_checks::FILE], |p| {
+        Checks::read(user_data, p)
+    });
     problems.extend(
-        [&made.problems, &hosts.problems, &rejected.problems]
-            .into_iter()
-            .flatten()
-            .cloned(),
+        [
+            &made.problems,
+            &hosts.problems,
+            &rejected.problems,
+            &checks.problems,
+        ]
+        .into_iter()
+        .flatten()
+        .cloned(),
     );
-    let (frames, hosts, rejected) = (
+    let (frames, hosts, rejected, checks) = (
         made.value.clone(),
         hosts.value.clone(),
         rejected.value.clone(),
+        checks.value.clone(),
     );
     let deck = match i.decks.get(&stack) {
         Some((built_from, deck)) if *built_from == generations => deck.clone(),
@@ -216,6 +229,7 @@ pub fn snapshot(user_data: &Path, stack: Stack) -> Snapshot {
         frames,
         hosts,
         rejected,
+        checks,
         problems,
     }
 }

@@ -6,10 +6,12 @@
 //! `<userData>/scout-frames/slr/<id>/{25,50,75}.jpg` (temp file + rename). ffmpeg seeks the
 //! input, so a frame reads a few MB of the trailer. The scene records `frames` (kept across
 //! runs while a file is on disk) or, when no frame came out, `framesFailed`, tried again
-//! after RETRY_DAYS. At most `--frames N` scenes a run (default DEFAULT_PER_SCAN), highest
-//! score first, paced; scenes the deck doesn't show are left out (downloaded, swiped, or
-//! brought by a waiting EroScripts post, which shows its own frames). scout-report serves the
-//! files and adds them to the cards' images.
+//! after RETRY_DAYS. A blank frame (one colour: a fade, an empty title card) is taken again a
+//! little later, then earlier, and left out when all three are blank (the EroScripts frames'
+//! rule, scripts/scout-frames.mjs). At most `--frames N` scenes a run (default
+//! DEFAULT_PER_SCAN), highest score first, paced; scenes the deck doesn't show are left out
+//! (downloaded, swiped, or brought by a waiting EroScripts post, which shows its own frames).
+//! scout-report serves the files and adds them to the cards' images.
 
 use crate::http::Pacer;
 use crate::store::{Scene, ScoutFile};
@@ -33,6 +35,11 @@ pub const RETRY_DAYS: u64 = 7;
 pub const MAX_WIDTH: u64 = 1280;
 /// Where in the trailer the frames are taken, in percent of its length.
 pub const POINTS: [u32; 3] = [25, 50, 75];
+/// A JPEG this small for its size is one colour: nothing to see. A black 1280×720 frame is
+/// ~0.006 bytes a pixel, real frames 0.03 and up (scripts/scout-frames.mjs BLANK_BYTES_PER_PIXEL).
+pub const BLANK_BYTES_PER_PIXEL: f64 = 0.012;
+/// Where to look instead of a blank frame: this many % of the length later, then earlier.
+const BLANK_RETRY_SHIFTS: [i32; 2] = [5, -5];
 /// Between two scenes' trailers (SLR's CDN, not its API).
 pub const GAP: Duration = Duration::from_millis(500);
 /// ffmpeg / ffprobe give up on a stalled read after this long (microseconds).
@@ -234,8 +241,39 @@ pub fn scene_dir(user_data: &Path, id: u64) -> PathBuf {
     user_data.join(DIR).join("slr").join(id.to_string())
 }
 
-/// The frames of `trailer` into `dir` (each through a temp file); the names of the files
-/// made, in POINTS order, or why none was.
+/// A JPEG's width and height from its frame header (SOF0–SOF3); None when there is none.
+fn jpeg_size(b: &[u8]) -> Option<(u64, u64)> {
+    let mut i = 2;
+    while i + 9 < b.len() {
+        if b[i] != 0xff {
+            i += 1;
+            continue;
+        }
+        let marker = b[i + 1];
+        match marker {
+            0xff => i += 1,
+            0xd8 | 0x01 | 0xd0..=0xd7 => i += 2,
+            0xc0..=0xc3 => {
+                let h = u16::from_be_bytes([b[i + 5], b[i + 6]]);
+                let w = u16::from_be_bytes([b[i + 7], b[i + 8]]);
+                return Some((u64::from(w), u64::from(h)));
+            }
+            _ => i += 2 + usize::from(u16::from_be_bytes([b[i + 2], b[i + 3]])),
+        }
+    }
+    None
+}
+
+/// True when a JPEG is blank (BLANK_BYTES_PER_PIXEL).
+pub fn is_blank(b: &[u8]) -> bool {
+    jpeg_size(b).is_some_and(|(w, h)| {
+        w > 0 && h > 0 && (b.len() as f64) < (w * h) as f64 * BLANK_BYTES_PER_PIXEL
+    })
+}
+
+/// The frames of `trailer` into `dir` (each through a temp file; a blank one taken again
+/// BLANK_RETRY_SHIFTS % later, then earlier); the names of the files made, in POINTS order,
+/// or why none was.
 pub fn take(media: &dyn Media, dir: &Path, trailer: &Trailer) -> Result<Vec<String>, String> {
     let length = media.duration(&trailer.url)?;
     fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -244,21 +282,24 @@ pub fn take(media: &dyn Media, dir: &Path, trailer: &Trailer) -> Result<Vec<Stri
     for p in POINTS {
         let name = format!("{p}.jpg");
         let tmp = dir.join(format!(".{p}.part.jpg"));
-        let result = media.grab(
-            &trailer.url,
-            length * f64::from(p) / 100.0,
-            trailer.crop,
-            &tmp,
-        );
-        match result {
-            Ok(()) if fs::metadata(&tmp).is_ok_and(|m| m.len() > 0) => {
-                match fs::rename(&tmp, dir.join(&name)) {
-                    Ok(()) => files.push(name),
-                    Err(e) => why = format!("{name}: {e}"),
-                }
+        for shift in [0].into_iter().chain(BLANK_RETRY_SHIFTS) {
+            let at = length * (f64::from(p) + f64::from(shift)) / 100.0;
+            match media.grab(&trailer.url, at, trailer.crop, &tmp) {
+                Ok(()) => match fs::read(&tmp) {
+                    Ok(b) if b.is_empty() => why = "no frame".into(),
+                    Ok(b) if is_blank(&b) => {
+                        why = "blank frame".into();
+                        continue;
+                    }
+                    Ok(_) => match fs::rename(&tmp, dir.join(&name)) {
+                        Ok(()) => files.push(name.clone()),
+                        Err(e) => why = format!("{name}: {e}"),
+                    },
+                    Err(_) => why = "no frame".into(),
+                },
+                Err(e) => why = e,
             }
-            Ok(()) => why = "no frame".into(),
-            Err(e) => why = e,
+            break;
         }
         let _ = fs::remove_file(&tmp);
     }
@@ -485,7 +526,8 @@ mod tests {
     }
 
     /// Writes `fake <url> <at_s> <crop>` as the frame; fails for urls containing "403" and
-    /// at the 50 % mark of urls containing "half".
+    /// at the 50 % mark of urls containing "half"; for urls containing "fade", a blank JPEG
+    /// at 30 and 60 s and every second of urls containing "black".
     #[derive(Default)]
     struct FakeMedia {
         grabs: RefCell<Vec<(String, f64, Crop)>>,
@@ -505,8 +547,51 @@ mod tests {
             if url.contains("half") && at_s == 60.0 {
                 return Err("exit status: 1 (bad frame)".into());
             }
+            if url.contains("black") || (url.contains("fade") && (at_s == 30.0 || at_s == 60.0)) {
+                return fs::write(out, jpeg(1000, 1000, 1_000)).map_err(|e| e.to_string());
+            }
             fs::write(out, format!("fake {url} {at_s} {crop:?}")).map_err(|e| e.to_string())
         }
+    }
+
+    /// A JPEG start (SOI, SOF0 of `w`×`h`) padded to `len` bytes.
+    fn jpeg(w: u16, h: u16, len: usize) -> Vec<u8> {
+        let mut b = vec![0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08];
+        b.extend(h.to_be_bytes());
+        b.extend(w.to_be_bytes());
+        b.resize(len, 0);
+        b
+    }
+
+    #[test]
+    fn blank_frames_are_taken_again_then_left_out() {
+        // 0.012 bytes a pixel is the line: 12,000 bytes for 1000×1000.
+        assert!(is_blank(&jpeg(1000, 1000, 11_999)));
+        assert!(!is_blank(&jpeg(1000, 1000, 12_000)));
+        assert!(!is_blank(b"not a jpeg at all"));
+        let dir = temp_dir("blank");
+        let media = FakeMedia::default();
+        // 25 % (30 s) is blank, so 30 % (36 s) is taken; 50 % (60 s) too, so 55 % (66 s).
+        let files = take(&media, &dir.join("1"), &trailer_for("https://cdn/fade.mp4")).unwrap();
+        assert_eq!(files, ["25.jpg", "50.jpg", "75.jpg"]);
+        assert_eq!(
+            media.grabs.borrow().iter().map(|g| g.1).collect::<Vec<_>>(),
+            [30.0, 36.0, 60.0, 66.0, 90.0]
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join("1/25.jpg")).unwrap(),
+            "fake https://cdn/fade.mp4 36 Left"
+        );
+        // Blank wherever it looks: no frame kept, and why.
+        let e = take(
+            &media,
+            &dir.join("2"),
+            &trailer_for("https://cdn/black.mp4"),
+        )
+        .unwrap_err();
+        assert_eq!(e, "blank frame");
+        assert_eq!(fs::read_dir(dir.join("2")).unwrap().count(), 0);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     fn scene(id: u64) -> Scene {
