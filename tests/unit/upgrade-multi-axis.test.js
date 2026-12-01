@@ -30,28 +30,35 @@ const STROKE = Object.freeze([
 
 const PRIMARY = '/lib/clip.funscript';
 
+// Roll and pitch on, so their generators are exercised; the default is twist only.
+const WITH_ROLL_PITCH = new Set(['R1', 'R2']);
+
 function plan(extra = {}) {
   return planUpgrade({
     primaryPath: PRIMARY,
     strokeActions: STROKE.map((a) => ({ ...a })),
     noise: createNoise1D(42),
+    enabledTcodes: WITH_ROLL_PITCH,
     ...extra,
   });
 }
 
 describe('planUpgrade', () => {
-  it('gives a stroke-only fixture twist, roll, and pitch companions', () => {
-    const result = plan();
+  it('gives a stroke-only fixture only a twist by default', () => {
+    const result = plan({ enabledTcodes: undefined });
     expect(result.error).toBeNull();
-    expect(result.writes.map((w) => w.suffix)).toEqual(['twist', 'roll', 'pitch']);
-    expect(result.writes.map((w) => w.tcode)).toEqual(['R0', 'R1', 'R2']);
-    expect(result.writes.map((w) => w.mode)).toEqual(['guided', 'guided', 'pattern']);
+    expect(result.writes.map((w) => [w.suffix, w.tcode, w.mode])).toEqual([['twist', 'R0', 'guided']]);
+  });
+
+  it('adds roll and pitch when asked', () => {
+    expect(plan().writes.map((w) => [w.suffix, w.tcode, w.mode]))
+      .toEqual([['twist', 'R0', 'guided'], ['roll', 'R1', 'guided'], ['pitch', 'R2', 'pattern']]);
   });
 
   it('does not invent surge/sway/valve unless those axes are enabled', () => {
     expect(plan().writes.some((w) => w.suffix === 'surge')).toBe(false);
     const withSurge = plan({ enabledTcodes: new Set(['L1']) });
-    expect(withSurge.writes.map((w) => w.suffix)).toEqual(['twist', 'roll', 'pitch', 'surge']);
+    expect(withSurge.writes.map((w) => w.suffix)).toEqual(['twist', 'surge']);
   });
 
   it('leaves the stroke track unchanged', () => {
@@ -183,7 +190,8 @@ describe('resolveUpgradeAxes / companionPathForScript', () => {
   });
 
   it('optional axes stay off by default', () => {
-    expect(resolveUpgradeAxes().map((a) => a.suffix)).toEqual(['twist', 'roll', 'pitch']);
+    expect(resolveUpgradeAxes().map((a) => a.suffix)).toEqual(['twist']);
+    expect(resolveUpgradeAxes(['roll', 'R2']).map((a) => a.suffix)).toEqual(['twist', 'roll', 'pitch']);
   });
 });
 

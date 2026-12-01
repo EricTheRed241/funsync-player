@@ -727,7 +727,7 @@ function spawnAsync(cmd, args, { cwd, timeout } = {}) {
   });
 }
 
-/** Generated twist / roll / pitch for a single-axis scene folder (scripts/upgrade-multi-axis.mjs): null when made, else why not. */
+/** A generated twist for a scene folder unless it has a hand-made one (scripts/upgrade-multi-axis.mjs): null when done, else why not. */
 async function generateAxes(dir) {
   const up = await spawnAsync(process.execPath, [path.join(REPO, 'scripts/upgrade-multi-axis.mjs'), dir], { cwd: REPO });
   return up.status === 0 ? null : (up.stderr || up.stdout || up.error?.message || '').trim().split('\n').pop();
@@ -987,9 +987,9 @@ async function fetchPass(queue, { api, userData, incoming, staging, room, manual
       writeAtomic(path.join(dir, 'eroscripts.json'), JSON.stringify(
         lib.sceneSidecar(c, sc.video, path.basename(video), new Date().toISOString()), null, 1));
       let note = '';
-      if (!sc.axes.length) {
+      {
         const why = await generateAxes(dir);
-        if (why === null) { r.generated++; note = ' + generated axes'; } else note = ` (axis generation failed: ${why})`;
+        if (why === null) { r.generated++; note = ' + twist checked'; } else note = ` (twist generation failed: ${why})`;
       }
       const kind = c.favourite && c.live ? ` [favourite: ${c.favourite}]` : '';
       console.log(`${now()} ✓ ${u.name}${kind}${note}${got === 'local' ? ' (from Downloads)' : ''}`);
@@ -1135,9 +1135,9 @@ async function fetchPacked(c, sc, { api, userData, incoming, staging, local, now
         video: sc.video.name, archiveEntry: s.video.name, file: path.basename(video), scenes: c.scenes.length, at: new Date().toISOString(),
       }, null, 1));
       let note = '';
-      if (!s.axes.length) {
+      {
         const why = await generateAxes(dir);
-        if (why === null) { r.generated++; note = ' + generated axes'; } else note = ` (axis generation failed: ${why})`;
+        if (why === null) { r.generated++; note = ' + twist checked'; } else note = ` (twist generation failed: ${why})`;
       }
       console.log(`${now()} ✓ ${creator}/${stem}${note} (unpacked from ${sc.video.name}${got === 'local' ? ', saved by hand' : ''})`);
       r.ok++;
