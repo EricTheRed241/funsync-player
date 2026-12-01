@@ -64,9 +64,25 @@ async fn get_settings(State(st): State<Arc<AppState>>) -> Json<Value> {
         "sources": list,
         "overlaps": overlaps(&sources),
         "watchedLast": crate::remote::watched_last(&lib),
-        "libraryMaxVideos": crate::prefs::content_preferences()["libraryMaxVideos"],
+        "drive": library_drive(&sources),
         "ratings": crate::prefs::content_preferences()["ratings"],
     }))
+}
+
+/// The library drive as the swipe page sees it (`scout_report::drive`, `df` on the enabled
+/// sources): the tightest drive with its free bytes, total, and whether it is under
+/// `disk.minFreePercent` (`full`) or `disk.warnFreePercent` (`low`).
+fn library_drive(sources: &[SourceEntry]) -> scout_report::drive::Status {
+    let paths: Vec<std::path::PathBuf> = sources
+        .iter()
+        .filter(|s| s.enabled)
+        .map(|s| s.path.clone().into())
+        .collect();
+    let mut problems = Vec::new();
+    let limits = scout_report::drive::limits()
+        .map_err(|e| problems.push(e))
+        .ok();
+    scout_report::drive::judge(scout_report::free_space::drives(&paths), limits, problems)
 }
 
 #[derive(Deserialize)]

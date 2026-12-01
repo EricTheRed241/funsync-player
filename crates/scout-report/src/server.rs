@@ -17,8 +17,12 @@
 //! through the app's backend), `POST /api/duplicates/swipe {id, dir: left|right|up}`,
 //! `…/undo {id}` (marks on pairs) and `POST /api/duplicates/delete` (the app deletes each
 //! marked copy as a duplicate), `POST /api/slr-priority {first: [key…]}` (the SLR tab's queue:
-//! the keys put ahead of the score order, crate::slr_queue). The swipes files and
-//! slr-priority.json are the only writes, crate::swipes, crate::creators and crate::slr_queue.
+//! the keys put ahead of the score order, crate::slr_queue), `GET /api/summary` (the status
+//! line: waiting downloads, pixeldrain files to save by hand, the drive), `GET /api/jobs` and
+//! `POST /api/jobs/start {job}` (the scan jobs feeding the tabs, and asking the job runner's
+//! scheduler to run one now; crate::summary). The swipes files, slr-priority.json and the job
+//! runner's `requests/<job>` are the only writes, crate::swipes, crate::creators,
+//! crate::slr_queue and crate::summary.
 //! Post and
 //! scene swipes are refused (507) while the library drive is full; undos and the Free space
 //! and Duplicates tabs' marks never are. In front of them all, crate::gate: the access PIN,
@@ -29,7 +33,7 @@ use crate::scenes::{self, Source};
 use crate::swipes::{self, Dir, Store};
 use crate::{
     creator_pictures, creators, deck, downloads, drive, duplicates, frames, free_space, report,
-    slr_queue,
+    slr_queue, summary,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -231,6 +235,16 @@ pub fn route(method: &str, target: &str, body: &[u8], user_data: &Path) -> Respo
             Ok(v) => json_ok(&v),
             Err((status, e)) => text(status, &format!("{e}\n")),
         },
+        ("GET" | "HEAD", "/api/summary") => json_ok(&summary::load(user_data)),
+        ("GET" | "HEAD", "/api/jobs") => json_ok(&summary::jobs(user_data)),
+        ("POST", "/api/jobs/start") => {
+            let job = serde_json::from_slice::<Value>(body)
+                .ok()
+                .and_then(|v| v.get("job")?.as_str().map(str::to_string))
+                .unwrap_or_default();
+            let (status, ok, message) = summary::start(user_data, &job);
+            json(status, &json!({"ok": ok, "message": message}))
+        }
         _ => text(404, "Not found\n"),
     }
 }
@@ -503,10 +517,11 @@ fn refuse_when_full(status: &drive::Status) -> Option<Response> {
     Some(text(
         507,
         &format!(
-            "The library drive is full: {} free on {}, swiping stops under {}. Delete videos (the Free space tab) to swipe again.\n",
+            "The library drive is full: {} free on {}, swiping stops under {} ({}% of the drive). Delete videos (the Free space tab) to swipe again.\n",
             gb(d.free),
             d.mount,
-            gb(status.min_free_bytes.unwrap_or(0))
+            gb(status.min_free_bytes.unwrap_or(0)),
+            status.min_free_percent.unwrap_or(0.0)
         ),
     ))
 }
@@ -658,8 +673,11 @@ pub fn lan_address() -> Option<Ipv4Addr> {
     }
 }
 
-/// Serve scout-report's routes behind its gate, forever.
+/// Serve scout-report's routes behind its gate, forever. The deck's inputs are read on another
+/// thread meanwhile (crate::cache::warm), so the first deck request finds them ready.
 pub fn serve(listener: &TcpListener, user_data: &Path, err: &mut dyn Write) {
+    let dir = user_data.to_path_buf();
+    std::thread::spawn(move || crate::cache::warm(&dir));
     serve_site(listener, user_data, Gate::new(NAME, PAGES), err, |r| {
         route(r.method, r.target, r.body, user_data)
     });
@@ -877,33 +895,45 @@ mod tests {
     fn drive_status_without_a_library() {
         let dir = user_data("drive");
         let v = get_json("/api/drive", &dir);
-        assert_eq!((&v["drive"], &v["full"]), (&Value::Null, &json!(false)));
+        assert_eq!(
+            (&v["drive"], &v["full"], &v["low"]),
+            (&Value::Null, &json!(false), &json!(false))
+        );
         let problem = v["problems"][0].as_str().unwrap();
         assert!(problem.contains("config.json"), "{problem}");
-        assert_eq!(v["minFreeBytes"], drive::min_free_bytes().unwrap());
+        // No drive: no byte limits, the percentages still given.
+        assert_eq!(
+            (&v["minFreeBytes"], &v["warnFreeBytes"]),
+            (&Value::Null, &Value::Null)
+        );
+        assert_eq!(
+            (&v["minFreePercent"], &v["warnFreePercent"]),
+            (&json!(5.0), &json!(10.0))
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_full_drive_refuses_swipes() {
-        let status = |free: u64, full: bool| drive::Status {
-            drive: Some(free_space::Drive {
-                mount: "/Volumes/2TB".into(),
-                free,
-                total: 2_000_000_000_000,
-            }),
-            min_free_bytes: Some(50_000_000_000),
-            full,
-            problems: vec![],
+        let status = |free: u64| {
+            drive::judge(
+                vec![free_space::Drive {
+                    mount: "/Volumes/2TB".into(),
+                    free,
+                    total: 1_000_000_000_000,
+                }],
+                drive::limits().ok(),
+                vec![],
+            )
         };
-        let r = refuse_when_full(&status(18_544_640 * 1024, true)).unwrap();
+        let r = refuse_when_full(&status(18_544_640 * 1024)).unwrap();
         assert_eq!(r.status, 507);
         assert_eq!(
             String::from_utf8(r.body).unwrap(),
-            "The library drive is full: 19.0 GB free on /Volumes/2TB, swiping stops under 50.0 GB. Delete videos (the Free space tab) to swipe again.\n"
+            "The library drive is full: 19.0 GB free on /Volumes/2TB, swiping stops under 50.0 GB (5% of the drive). Delete videos (the Free space tab) to swipe again.\n"
         );
         assert_eq!(reason(507), "Insufficient Storage");
-        assert_eq!(refuse_when_full(&status(60_000_000_000, false)), None);
+        assert_eq!(refuse_when_full(&status(60_000_000_000)), None);
     }
 
     #[test]

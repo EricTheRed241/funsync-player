@@ -127,8 +127,14 @@ fn the_drive_bar_measures_the_library_sources() {
         v["drive"]["total"].as_u64().unwrap(),
     );
     assert!(total > 0 && free <= total, "{v}");
-    assert!(v["minFreeBytes"].as_u64().unwrap() > 0);
-    assert_eq!(v["full"], free < v["minFreeBytes"].as_u64().unwrap());
+    let (min, warn) = (
+        v["minFreeBytes"].as_u64().unwrap(),
+        v["warnFreeBytes"].as_u64().unwrap(),
+    );
+    assert_eq!(min, total / 20, "5% of the drive");
+    assert_eq!(warn, total / 10, "10% of the drive");
+    assert_eq!(v["full"], free < min);
+    assert_eq!(v["low"], free < warn);
 }
 
 #[test]

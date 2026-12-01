@@ -1162,6 +1162,38 @@ export function megaBandwidthUntil(message, now = Date.now()) {
 }
 
 /**
+ * The pixeldrain file id of a download link (`https://pixeldrain.com/api/file/<id>?download`, or a `/u/<id>`
+ * page), else null.
+ *
+ * @param {string} url
+ */
+export function pixeldrainFileId(url) {
+  const m = String(url || '').match(/pixeldrain\.(?:com|net)\/(?:api\/file|u)\/([A-Za-z0-9]+)/);
+  return m ? m[1] : null;
+}
+
+/**
+ * `<userData>/eroscripts-scout-hosts.json` with pixeldrain file `id` marked as needing a CAPTCHA since `at`
+ * (ISO; `pixeldrain.captcha[id]`), or, with `at` null, that mark removed (the file was downloaded). The file's
+ * other keys are kept; null when nothing changes.
+ *
+ * @param {object} hosts
+ * @param {string} id
+ * @param {string|null} at
+ */
+export function withPixeldrainCaptcha(hosts, id, at) {
+  const captcha = { ...hosts?.pixeldrain?.captcha };
+  if (at) {
+    if (captcha[id]) return null;
+    captcha[id] = at;
+  } else {
+    if (!(id in captcha)) return null;
+    delete captcha[id];
+  }
+  return { ...hosts, pixeldrain: { ...hosts?.pixeldrain, captcha } };
+}
+
+/**
  * A fetch error that trying again won't fix: `gone` (the host says the file no longer exists: MEGA ENOENT or
  * `is gone`, HTTP 404/410), `broken` (MEGA's MAC check failed, an archive no unpacker could read: not when one
  * wasn't installed or timed out), `wrong-video` (the video's length doesn't fit the script); else null (worth

@@ -40,7 +40,7 @@ if (!process.execArgv.includes('--disable-warning=MODULE_TYPELESS_PACKAGE_JSON')
 
 const lib = await import('./faptap-scout-lib.mjs');
 const scout = await import('./eroscripts-scout-lib.mjs');
-const { appRunning, applyMoves, dedupeAfterFetch, downloadFolder, ensureLibrarySource, librarySources, libraryState, libraryVideoCount, readConfig, walk } = await import('./discovery-io.mjs');
+const { appRunning, applyMoves, dedupeAfterFetch, downloadFolder, ensureLibrarySource, librarySources, libraryState, readConfig, walk } = await import('./discovery-io.mjs');
 const dedupe = await import('./scene-dedupe-lib.mjs');
 const { libraryVideos, readProbeCache, readStereoCache, writeProbeCache } = await import('./scene-probe.mjs');
 const { createPacer, parseInterval } = await import('./eroscripts-sync-lib.mjs');
@@ -72,8 +72,8 @@ Download (needs ffmpeg and ffprobe on PATH):
   --passes N             repeat the queue until no failures, at most N times (default 1)
   --wait 1h              pause between passes (default 1h; also 90m, 3d)
   --dry-run              list what would be downloaded (or, with --retitle, renamed)
-                         Disk space: a video starts only when the library drive keeps ${prefs.MIN_FREE_GB} GB free after it
-                         (content-preferences.json swipeDeck.minFreeGb; size from FapTap when it gives one); else
+                         Disk space: a video starts only when the library drive keeps ${prefs.DISK.minFreePercent}% of its size free
+                         after it (content-preferences.json disk.minFreePercent; size from FapTap when it gives one); else
                          it's left for later and the next one is tried (exit 2)
 Rename:
   --retitle              rename fetched FapTap scenes to "Artist - Title (metadata)" (artist: favourite, the
@@ -410,16 +410,15 @@ function sceneDir(parent, stem, id) {
 }
 
 /**
- * One pass over the queue; downloads at most `room` videos (the library cap). A video that would leave the
- * library drive under MIN_FREE_GB free (scripts/disk-space.mjs) is skipped and left for later (`noRoom`).
+ * One pass over the queue. A video that would leave the library drive under DISK.minFreePercent free
+ * (scripts/disk-space.mjs) is skipped and left for later (`noRoom`).
  */
-async function fetchPass(queue, { userData, incoming, staging, naming, room }) {
+async function fetchPass(queue, { userData, incoming, staging, naming }) {
   const done = doneScenes(incoming, userData);
-  let ok = 0; let failed = 0; let capped = false; let noRoom = 0;
+  let ok = 0; let failed = 0; let noRoom = 0;
   const now = () => new Date().toISOString().slice(11, 19);
   for (const c of queue) {
     if (done.has(lib.fetchedKey(c.id))) continue;
-    if (ok >= room) { capped = true; break; }
     let creator = c.author;
     let stem = c.title;
     try {
@@ -431,7 +430,7 @@ async function fetchPass(queue, { userData, incoming, staging, naming, room }) {
       const dir = sceneDir(path.join(incoming, creator), name.stem, c.id);
       stem = path.basename(dir);
       const video = path.join(dir, `${stem}.mp4`);
-      const short = disk.roomFor({ dir: incoming, bytes: Number(plan.source.size) || 0, minFree: prefs.MIN_FREE_GB * 1e9 });
+      const short = disk.roomFor({ dir: incoming, bytes: Number(plan.source.size) || 0 });
       if (short) { console.log(`${now()} – ${creator}/${stem}: ${short}; left for later`); noRoom++; continue; }
       const script = lib.csvToFunscript(await faptap(`/assets/${plan.script}`, { text: true }));
       // The script goes in once the video is there, so a failed download
@@ -454,7 +453,7 @@ async function fetchPass(queue, { userData, incoming, staging, naming, room }) {
       failed++;
     }
   }
-  return { ok, failed, capped, noRoom };
+  return { ok, failed, noRoom };
 }
 
 /**
@@ -505,17 +504,11 @@ async function fetchAll(opts, { userData, config, incoming }) {
   ensureLibrarySource(userData, { name: FOLDER, path: incoming });
   const staging = path.join(path.dirname(incoming), '_staging');
   for (let pass = 1; pass <= Math.max(1, opts.passes); pass++) {
-    const held = libraryVideoCount(readConfig(userData));
-    if (held >= prefs.LIBRARY_MAX_VIDEOS) {
-      console.log(`Library holds ${held} unwatched videos, the cap is ${prefs.LIBRARY_MAX_VIDEOS} (LIBRARY_MAX_VIDEOS): nothing more downloaded. Watch and rate, delete scenes or raise the cap.`);
-      break;
-    }
-    console.log(`Pass ${pass}/${Math.max(1, opts.passes)} (library ${held}/${prefs.LIBRARY_MAX_VIDEOS} unwatched videos)`);
-    const r = await fetchPass(queue, { userData, incoming, staging, naming: namingContext(config, userData, incoming), room: prefs.LIBRARY_MAX_VIDEOS - held });
-    const noRoom = r.noRoom ? `; ${r.noRoom} left for later: not enough disk space (${prefs.MIN_FREE_GB} GB kept free)` : '';
-    console.log(`Pass ${pass}: ${r.ok} downloaded with generated axes, ${r.failed} failed${r.capped ? `; stopped at the library cap (${prefs.LIBRARY_MAX_VIDEOS} videos)` : ''}${noRoom}`);
+    console.log(`Pass ${pass}/${Math.max(1, opts.passes)}`);
+    const r = await fetchPass(queue, { userData, incoming, staging, naming: namingContext(config, userData, incoming) });
+    const noRoom = r.noRoom ? `; ${r.noRoom} left for later: not enough disk space (${prefs.DISK.minFreePercent}% kept free)` : '';
+    console.log(`Pass ${pass}: ${r.ok} downloaded with generated axes, ${r.failed} failed${noRoom}`);
     if (r.ok) dedupeAfterFetch(userData);
-    if (r.capped) break;
     if (!r.failed) return r.noRoom ? 2 : 0;
     if (pass < opts.passes) {
       console.log(`Waiting ${opts.wait / 60} min before the next pass`);

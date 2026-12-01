@@ -6,9 +6,9 @@
 //! fails, never resumed), then into `<Other>/<artist>/<Artist> - <Title>
 //! (PMVHaven)<VR suffix>/` with a `pmvhaven.json` sidecar. Single-axis
 //! scenes then get generated twist / roll / pitch
-//! (`scripts/upgrade-multi-axis.mjs`; hand-made axes win). The library cap
-//! (`libraryMaxVideos`) is checked before every video, and so is room on the
-//! library drive (`slr_scout::disk`: `swipeDeck.minFreeGb` must stay free
+//! (`scripts/upgrade-multi-axis.mjs`; hand-made axes win). Room on the
+//! library drive is checked before every video (`slr_scout::disk`:
+//! `disk.minFreePercent`, 5% of the drive, must stay free
 //! after the download; a video that doesn't fit is left for later, exit 2,
 //! and the next one tried); `fetchedAt` is set in pmvhaven-scout.json, and
 //! at the end the app is asked to rescan. `--dry-run` prints the plan (and
@@ -117,7 +117,6 @@ fn check_funscript(path: &Path) -> Result<(), String> {
 pub struct Fetch<'a> {
     pub http: &'a dyn Http,
     pub user_data: &'a Path,
-    pub library_max_videos: usize,
     pub dry_run: bool,
     pub limit: Option<usize>,
     /// The bucket (scripts, videos).
@@ -193,20 +192,9 @@ impl Fetch<'_> {
         let staging = other
             .parent()
             .map_or_else(|| other.join("_staging"), |p| p.join("_staging"));
-        let cap = self.library_max_videos;
-        let mut held = slr_library::video_count(&user);
         let (mut fetched, mut failed, mut skipped, mut code) = (0, 0, 0, 0);
         for (planned, id) in queue.iter().enumerate() {
             let scene = file.scene(id).cloned().ok_or("scene vanished")?;
-            if held >= cap {
-                writeln!(
-                    out,
-                    "Library holds {held} unwatched videos, the cap is {cap} (libraryMaxVideos): nothing more downloaded. Watch and rate, delete scenes or raise the cap."
-                )
-                .map_err(io)?;
-                code = 2;
-                break;
-            }
             if self.limit.is_some_and(|l| planned >= l) {
                 writeln!(
                     out,
@@ -255,7 +243,6 @@ impl Fetch<'_> {
                 code = 2;
                 continue;
             }
-            held += 1;
             if self.dry_run {
                 continue;
             }
@@ -272,7 +259,6 @@ impl Fetch<'_> {
                     writeln!(out, "  ✓ fetched").map_err(io)?;
                 }
                 Err(why) => {
-                    held -= 1;
                     failed += 1;
                     writeln!(out, "  ✗ {why}").map_err(io)?;
                 }

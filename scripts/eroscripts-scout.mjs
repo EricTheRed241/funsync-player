@@ -27,8 +27,9 @@
 // `eroscripts.json` sidecar. Single-axis scenes get generated twist / roll / pitch companions
 // (scripts/upgrade-multi-axis.mjs). The EroScripts folder is a library
 // source, so the scenes show in the library, the web remote and HereSphere;
-// config.json is written (to add the source) only while the app is closed. MEGA's used-up free bandwidth is
-// remembered in <userData>/eroscripts-scout-hosts.json (no MEGA download until it resets); a scene whose file
+// config.json is written (to add the source) only while the app is closed. MEGA's used-up free bandwidth and the
+// pixeldrain files that need a CAPTCHA (HTTP 403) are remembered in <userData>/eroscripts-scout-hosts.json (no
+// MEGA download until it resets; a pixeldrain mark is removed once that file is downloaded); a scene whose file
 // is gone, broken or the wrong video is recorded as rejected (gone / broken / wrong-video) and not fetched again.
 //
 // Exit codes: 0 done, 1 error, 2 rate limited / downloads left after the
@@ -58,7 +59,7 @@ if (!process.execArgv.includes('--disable-warning=MODULE_TYPELESS_PACKAGE_JSON')
 }
 
 const lib = await import('./eroscripts-scout-lib.mjs');
-const { appRunning, applyMoves, dedupeAfterFetch, downloadFolder, ensureLibrarySource, librarySources, libraryState, libraryVideoCount, readConfig, removeIfEmpty, walk, writeAtomic } = await import('./discovery-io.mjs');
+const { appRunning, applyMoves, dedupeAfterFetch, downloadFolder, ensureLibrarySource, librarySources, libraryState, readConfig, removeIfEmpty, walk, writeAtomic } = await import('./discovery-io.mjs');
 const { createPacer, parseInterval, RateLimitedError, SessionExpiredError } = await import('./eroscripts-sync-lib.mjs');
 const { defaultUserDataDir, describeHolder, releasePidLock, takePidLock } = await import('./host-env.mjs');
 const live = await import('./scout-live.mjs');
@@ -121,7 +122,7 @@ Download:
                          none takes every slot: ${Object.entries(lib.HOST_SLOTS).filter(([h]) => h !== 'local').map(([h, n]) => `${h} ${n}`).join(', ')};
                          one scene folder is never written by two at once. Each scene prints a start and an end line.
                          Disk space (every download, also without --parallel): a video or archive starts only when
-                         the library drive keeps ${prefs.MIN_FREE_GB} GB free after it (content-preferences.json swipeDeck.minFreeGb),
+                         the library drive keeps ${prefs.DISK.minFreePercent}% of its size free after it (content-preferences.json disk.minFreePercent),
                          counting the downloads still running; else it's left for later and the next one is tried
                          (exit 2). Scripts aren't checked.
                          MEGA's free bandwidth used up ("Bandwidth limit reached"): no MEGA scene starts until it
@@ -788,8 +789,11 @@ function videoSeconds(file) {
  * scene's signed link is read right now (logged-in Chrome), and the host
  * checks size and length itself (vrbangers-host.mjs download); so does a
  * SexLikeReal scene's (slr-host.mjs download: quota, download type, a fresh link).
+ * A pixeldrain file refused with HTTP 403 (CAPTCHA / hotlink protection) is marked in
+ * `<userData>/eroscripts-scout-hosts.json` (`pixeldrain.captcha[<file id>]`, when) and the mark removed once
+ * that file is downloaded, from the network or saved by hand (`userData` given).
  */
-async function download(api, file, dest, staging, local = [], { scriptMs = null, vr = false } = {}) {
+async function download(api, file, dest, staging, local = [], { scriptMs = null, vr = false, userData = null } = {}) {
   if (fs.existsSync(dest)) return 'have';
   fs.mkdirSync(staging, { recursive: true });
   fs.mkdirSync(path.dirname(dest), { recursive: true });
@@ -826,7 +830,10 @@ async function download(api, file, dest, staging, local = [], { scriptMs = null,
       await pipeline(node.download({}), fs.createWriteStream(tmp));
     } else if (file.host === 'pixeldrain') {
       const resp = await fetch(file.url, { headers: { 'User-Agent': 'Mozilla/5.0' } });
-      if (!resp.ok) throw new Error(`pixeldrain: HTTP ${resp.status}${resp.status === 403 ? ' (download it by hand: --manual-list)' : ''}`);
+      if (!resp.ok) {
+        if (resp.status === 403 && userData) savePixeldrainCaptcha(userData, file.url, new Date().toISOString());
+        throw new Error(`pixeldrain: HTTP ${resp.status}${resp.status === 403 ? ' (download it by hand: --manual-list)' : ''}`);
+      }
       await pipeline(Readable.fromWeb(resp.body), fs.createWriteStream(tmp));
     } else if (streamed) {
       const now = await inTurn(file.host, () => streamed.fresh(file));
@@ -863,6 +870,7 @@ async function download(api, file, dest, staging, local = [], { scriptMs = null,
   } finally {
     activeParts.delete(tmp);
   }
+  if (file.host === 'pixeldrain' && userData) savePixeldrainCaptcha(userData, file.url, null);
   if (byHand) {
     fs.rmSync(byHand.path, { force: true });
     local.splice(local.indexOf(byHand), 1);
@@ -912,14 +920,25 @@ function saveMegaWait(userData, until) {
   writeAtomic(file, JSON.stringify({ ...hosts, mega: { ...hosts.mega, until } }, null, 1));
 }
 
+/** Mark (`at`, ISO) or clear (null) pixeldrain file `url`'s CAPTCHA in the hosts file (lib.withPixeldrainCaptcha). */
+function savePixeldrainCaptcha(userData, url, at) {
+  const id = lib.pixeldrainFileId(url);
+  if (!id) return;
+  const file = path.join(userData, HOSTS_FILE);
+  let hosts = {};
+  try { hosts = JSON.parse(fs.readFileSync(file, 'utf8')) || {}; } catch { /* none yet */ }
+  const next = lib.withPixeldrainCaptcha(hosts, id, at);
+  if (next) writeAtomic(file, JSON.stringify(next, null, 1));
+}
+
 /**
- * One pass over the queue; downloads at most `room` videos (the library cap), up to `parallel` scenes at
+ * One pass over the queue, up to `parallel` scenes at
  * once. A unit is one scene of a post (a packed one: its archive); lib.nextFetchUnit picks the next one in
  * queue order whose host has a slot left (lib.HOST_SLOTS) and whose scene folder no running unit holds, so a
- * second post bringing the same folder waits and then finds it in the library. Units running count against
- * `room`. SexLikeReal scenes need the account: once it isn't logged in (`slrStop: 'login'`) or has no video
+ * second post bringing the same folder waits and then finds it in the library.
+ * SexLikeReal scenes need the account: once it isn't logged in (`slrStop: 'login'`) or has no video
  * download left (`'quota'`), the pass's later SLR scenes are skipped (`slrSkipped`) and the rest goes on.
- * A video or archive that would leave the library drive under MIN_FREE_GB free, counting the downloads in
+ * A video or archive that would leave the library drive under DISK.minFreePercent free, counting the downloads in
  * flight (scripts/disk-space.mjs), is skipped and left for later (`noRoom`); the next one may fit. MEGA's
  * free bandwidth used up (`Bandwidth limit reached: N seconds until it resets`) is recorded in
  * `<userData>/eroscripts-scout-hosts.json` (`mega.until`); until then no MEGA unit starts, in this pass or a
@@ -928,7 +947,7 @@ function saveMegaWait(userData, until) {
  * logged in to vrbangers.com ends the pass: no unit starts any more, the running ones finish, then the
  * LoginError is thrown. With `parallel` > 1 each unit prints a start line as well as its end line.
  */
-async function fetchPass(queue, { api, userData, incoming, staging, room, manualDir, parallel = 1 }) {
+async function fetchPass(queue, { api, userData, incoming, staging, manualDir, parallel = 1 }) {
   const done = fetchedScenes(incoming, userData);
   // Files saved by hand: posts with one go first, and the folders are read
   // again before every scene, so a file saved during a long pass is taken
@@ -937,9 +956,8 @@ async function fetchPass(queue, { api, userData, incoming, staging, room, manual
   const saved = readLocal();
   const byHand = (c) => c.scenes.some((sc) => [sc.video, ...sc.scripts].some((f) => lib.findLocalCopy(f, saved)));
   const order = [...queue].sort((a, b) => byHand(b) - byHand(a));
-  const r = { ok: 0, failed: 0, generated: 0, capped: false, slrStop: null, slrSkipped: 0, noRoom: 0, megaLeft: 0, dropped: 0 };
+  const r = { ok: 0, failed: 0, generated: 0, slrStop: null, slrSkipped: 0, noRoom: 0, megaLeft: 0, dropped: 0 };
   const now = () => new Date().toISOString().slice(11, 19);
-  const minFree = prefs.MIN_FREE_GB * 1e9;
   let megaUntil = megaWaitUntil(userData);
   // A unit's error: MEGA out of bandwidth leaves it (and every later MEGA unit) for later; one trying again
   // won't fix is recorded as rejected; anything else is a failure, tried again in the next pass or run.
@@ -980,10 +998,10 @@ async function fetchPass(queue, { api, userData, incoming, staging, room, manual
     try {
       // The account first (session, a download left), so a scene it can't fetch leaves no scripts behind.
       if (sc.video.host === slrHost.SLR_HOST && !lib.findLocalCopy(sc.video, local)) await slr.ready();
-      for (const f of sc.scripts) await download(api, f, path.join(dir, lib.scriptFileName(stem, f.axis)), staging, local);
+      for (const f of sc.scripts) await download(api, f, path.join(dir, lib.scriptFileName(stem, f.axis)), staging, local, { userData });
       let lengthMs = null;
       try { lengthMs = lib.scriptDurationMs(JSON.parse(fs.readFileSync(path.join(dir, lib.scriptFileName(stem, '')), 'utf8'))); } catch { /* unreadable script: download anyway */ }
-      const got = await download(api, sc.video, video, staging, local, { scriptMs: lengthMs, vr: c.vr === true });
+      const got = await download(api, sc.video, video, staging, local, { scriptMs: lengthMs, vr: c.vr === true, userData });
       writeAtomic(path.join(dir, 'eroscripts.json'), JSON.stringify(
         lib.sceneSidecar(c, sc.video, path.basename(video), new Date().toISOString()), null, 1));
       let note = '';
@@ -1028,11 +1046,6 @@ async function fetchPass(queue, { api, userData, incoming, staging, room, manual
       }
     }
     if (!pending.length) break;
-    if (r.ok + running.size >= room) {
-      if (!running.size) { r.capped = true; break; }
-      await oneFinished();
-      continue;
-    }
     const i = lib.nextFetchUnit(pending, { running: [...running], parallel });
     if (i < 0) { await oneFinished(); continue; }
     const [u] = pending.splice(i, 1);
@@ -1041,7 +1054,7 @@ async function fetchPass(queue, { api, userData, incoming, staging, room, manual
     // post's files and the current length rule don't apply to it.
     if (!u.sc.packed && fs.existsSync(u.video)) { console.log(`${now()} = ${u.name}: already in the library from another post; left as is`); continue; }
     const inFlight = [...running].reduce((n, o) => n + (o.sc.video.size || 0), 0);
-    const short = disk.roomFor({ dir: incoming, bytes: u.sc.video.size, inFlight, minFree });
+    const short = disk.roomFor({ dir: incoming, bytes: u.sc.video.size, inFlight });
     if (short) { console.log(`${now()} – ${u.name}: ${short}; left for later`); r.noRoom++; continue; }
     const size = u.sc.video.size ? `, ${(u.sc.video.size / 1e9).toFixed(1)} GB` : '';
     if (parallel > 1) console.log(`${now()} → ${u.name}: ${u.host === 'local' ? 'saved by hand' : u.host}${size}`);
@@ -1102,7 +1115,7 @@ function filesUnder(dir) {
  */
 async function fetchPacked(c, sc, { api, userData, incoming, staging, local, now, busy = () => false }) {
   const archive = path.join(staging, sc.video.name);
-  const got = await download(api, sc.video, archive, staging, local);
+  const got = await download(api, sc.video, archive, staging, local, { userData });
   const out = path.join(staging, `${sc.base}.unpacked`);
   fs.rmSync(out, { recursive: true, force: true });
   fs.mkdirSync(out, { recursive: true });
@@ -1236,29 +1249,24 @@ async function fetchAll(opts, { api, userData, config, incoming }) {
   let last = null;
   let did = false;
   for (let pass = 1; pass <= Math.max(1, opts.passes); pass++) {
-    const held = libraryVideoCount(readConfig(userData));
-    if (held >= prefs.LIBRARY_MAX_VIDEOS) {
-      console.log(`Library holds ${held} unwatched videos, the cap is ${prefs.LIBRARY_MAX_VIDEOS} (LIBRARY_MAX_VIDEOS): nothing more downloaded. Watch and rate, delete scenes or raise the cap.`);
-      return 2;
-    }
-    console.log(`Pass ${pass}/${Math.max(1, opts.passes)} (library ${held}/${prefs.LIBRARY_MAX_VIDEOS} unwatched videos)`);
+    console.log(`Pass ${pass}/${Math.max(1, opts.passes)}`);
     // Chrome (vrbangers.com) starts with the pass's first VRBangers scene and is closed when the pass ends, failed or not.
-    const r = await vrbangers.run(() => fetchPass(queue, { api, userData, incoming, staging, room: prefs.LIBRARY_MAX_VIDEOS - held, manualDir: opts.manualDir, parallel: opts.parallel ?? 1 }));
+    const r = await vrbangers.run(() => fetchPass(queue, { api, userData, incoming, staging, manualDir: opts.manualDir, parallel: opts.parallel ?? 1 }));
     const slrWaiting = r.slrSkipped ? `; ${r.slrSkipped} SexLikeReal scene${r.slrSkipped > 1 ? 's' : ''} waiting (${r.slrStop === 'quota' ? 'no video download left on the account' : 'not logged in to SexLikeReal'})` : '';
-    const noRoom = r.noRoom ? `; ${r.noRoom} left for later: not enough disk space (${prefs.MIN_FREE_GB} GB kept free)` : '';
+    const noRoom = r.noRoom ? `; ${r.noRoom} left for later: not enough disk space (${prefs.DISK.minFreePercent}% kept free)` : '';
     const dropped = r.dropped ? `; ${r.dropped} given up for good (file gone, broken or the wrong video)` : '';
     const megaLeft = r.megaLeft ? `; ${r.megaLeft} MEGA scene(s) left for later (free bandwidth used up)` : '';
-    console.log(`Pass ${pass}: ${r.ok} downloaded (${r.generated} with generated axes), ${r.failed} failed${dropped}${r.capped ? `; stopped at the library cap (${prefs.LIBRARY_MAX_VIDEOS} videos)` : ''}${slrWaiting}${noRoom}${megaLeft}`);
+    console.log(`Pass ${pass}: ${r.ok} downloaded (${r.generated} with generated axes), ${r.failed} failed${dropped}${slrWaiting}${noRoom}${megaLeft}`);
     if (r.ok) dedupeAfterFetch(userData);
     last = r;
     did ||= r.ok + r.failed + r.dropped > 0;
-    if (r.capped || !r.failed) break;
+    if (!r.failed) break;
     if (pass < opts.passes) {
       console.log(`Waiting ${opts.wait / 60} min for host quotas`);
       await new Promise((resolve) => setTimeout(resolve, opts.wait * 1000));
     }
   }
-  if (last.capped || last.failed || last.noRoom || last.megaLeft) return 2;
+  if (last.failed || last.noRoom || last.megaLeft) return 2;
   // SexLikeReal scenes left: not logged in is 3 when they were all there was to do; no download left is work left.
   if (last.slrStop === 'login') return did ? 2 : 3;
   return last.slrStop ? 2 : 0;
