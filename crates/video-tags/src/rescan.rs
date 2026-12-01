@@ -1,52 +1,24 @@
-//! Ask the running app to rescan (`POST /api/remote/request-rescan` on its
-//! backend, `http://127.0.0.1:<port>`; the desktop polls the counter and
-//! rescans, merging the new file). Raw HTTP/1.1 over a TcpStream: one
-//! request needs no HTTP crate.
+//! Ask the running FunSync server to rescan the library (`POST
+//! /api/remote/request-rescan` on `http://127.0.0.1:<port>`), so it merges
+//! the new file.
 
 use crate::host::HttpBase;
-use std::io::{Read, Write};
-use std::net::TcpStream;
+use crate::http;
 use std::time::Duration;
 
 pub const PATH: &str = "/api/remote/request-rescan";
 pub const TIMEOUT: Duration = Duration::from_secs(2);
 
-/// Send the request to the backend at `base` (`http://host:port`);
+/// Send the request to the server at `base` (`http://host:port`);
 /// `Ok(status line)` on a 2xx answer.
 pub fn request_rescan(base: &str, timeout: Duration) -> Result<String, String> {
     let base = HttpBase::parse(base)?;
     let addr = base.resolve()?;
-    let mut stream =
-        TcpStream::connect_timeout(&addr, timeout).map_err(|e| format!("{addr}: {e}"))?;
-    stream
-        .set_read_timeout(Some(timeout))
-        .map_err(|e| e.to_string())?;
-    stream
-        .set_write_timeout(Some(timeout))
-        .map_err(|e| e.to_string())?;
-    let request = format!(
-        "POST {PATH} HTTP/1.1\r\nHost: {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-        base.host
-    );
-    stream
-        .write_all(request.as_bytes())
-        .map_err(|e| format!("{addr}: {e}"))?;
-    let mut head = Vec::with_capacity(256);
-    let mut buf = [0u8; 256];
-    while !head.windows(2).any(|w| w == b"\r\n") {
-        let n = stream.read(&mut buf).map_err(|e| format!("{addr}: {e}"))?;
-        if n == 0 || head.len() > 4096 {
-            break;
-        }
-        head.extend_from_slice(&buf[..n]);
-    }
-    let text = String::from_utf8_lossy(&head);
-    let status = text.lines().next().unwrap_or("").trim().to_string();
-    let code = status
-        .split_whitespace()
-        .nth(1)
-        .and_then(|c| c.parse::<u16>().ok());
-    match code {
+    let fail = |e: std::io::Error| format!("{addr}: {e}");
+    let mut stream = http::connect(addr, timeout, timeout).map_err(fail)?;
+    http::send(&mut stream, "POST", PATH, &base.host, "", b"").map_err(fail)?;
+    let status = http::status_line(&mut stream).map_err(fail)?;
+    match http::status_code(&status) {
         Some(200..=299) => Ok(status),
         _ if status.is_empty() => Err(format!("{addr}: no answer")),
         _ => Err(format!("{addr}: {status}")),
@@ -56,7 +28,7 @@ pub fn request_rescan(base: &str, timeout: Duration) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{BufRead, BufReader};
+    use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
     use std::thread;
 

@@ -131,7 +131,8 @@ impl Gate {
             return None;
         }
         Some(if page {
-            redirect(&format!("/login?next={}", encode(target)))
+            let next = video_tags::http::percent_encode(target, b"/");
+            redirect(&format!("/login?next={next}"))
         } else {
             server::json(401, &json!({"error": "pin required"}))
         })
@@ -312,19 +313,6 @@ fn decode(s: &str) -> String {
         i += 1;
     }
     String::from_utf8_lossy(&out).into_owned()
-}
-
-/// Percent-encoding for a query value: everything but unreserved characters and `/`.
-fn encode(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for b in s.bytes() {
-        if b.is_ascii_alphanumeric() || b"-._~/".contains(&b) {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
 }
 
 /// HTML-escape text for an element or a quoted attribute.
@@ -675,12 +663,11 @@ mod tests {
     }
 
     #[test]
-    fn decodes_and_encodes_form_values() {
+    fn decodes_form_values() {
         assert_eq!(form_value(b"pin=+12%334&next=%2Fa%2Bb", "pin"), " 1234");
         assert_eq!(form_value(b"pin=1&next=%2Fa%2Bb", "next"), "/a+b");
         assert_eq!(form_value(b"pin=1", "next"), "");
         assert_eq!(decode("%zz%4"), "%zz%4");
         assert_eq!(decode("%C3%A9"), "é");
-        assert_eq!(encode("/swipe?x=1&y=a b"), "/swipe%3Fx%3D1%26y%3Da%20b");
     }
 }

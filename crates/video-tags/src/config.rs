@@ -44,22 +44,29 @@ pub fn from_json(user_data: &Path, v: &Value) -> Result<AppConfig, String> {
     })
 }
 
-/// Settings live under `settings` (electron-conf); a bare settings object is
-/// accepted too.
+/// The settings object of a parsed `config.json` (`settings`; Null when it
+/// has none).
+pub fn settings(config: &Value) -> &Value {
+    config.get("settings").unwrap_or(&Value::Null)
+}
+
+/// The library sources of a parsed `config.json`
+/// (`settings.library.sources[]`) that name a folder: (path, entry).
+pub fn sources(config: &Value) -> impl Iterator<Item = (&str, &Value)> {
+    settings(config)
+        .pointer("/library/sources")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|s| Some((s.get("path")?.as_str().filter(|p| !p.is_empty())?, s)))
+}
+
 fn parse(v: &Value) -> Option<AppConfig> {
-    let settings = v.get("settings").unwrap_or(v);
-    let sources: Vec<PathBuf> = settings
-        .pointer("/library/sources")?
-        .as_array()?
-        .iter()
-        .filter_map(|s| s.get("path")?.as_str())
-        .filter(|p| !p.is_empty())
-        .map(PathBuf::from)
-        .collect();
+    let sources: Vec<PathBuf> = sources(v).map(|(p, _)| PathBuf::from(p)).collect();
     if sources.is_empty() {
         return None;
     }
-    let backend_port = settings
+    let backend_port = settings(v)
         .pointer("/backend/port")
         .and_then(Value::as_u64)
         .and_then(|p| u16::try_from(p).ok())
@@ -93,9 +100,14 @@ mod tests {
     }
 
     #[test]
-    fn defaults_the_port_and_accepts_bare_settings() {
-        let v = json!({ "library": { "sources": [{ "path": "/V/Other" }] } });
+    fn defaults_the_port_and_needs_sources() {
+        let v = json!({ "settings": { "library": { "sources": [{ "path": "/V/Other" }] } } });
         assert_eq!(parse(&v).unwrap().backend_port, DEFAULT_BACKEND_PORT);
         assert_eq!(parse(&json!({ "settings": { "library": {} } })), None);
+        // A bare settings object (the Electron app's old shape) has none.
+        assert_eq!(
+            parse(&json!({ "library": { "sources": [{ "path": "/V" }] } })),
+            None
+        );
     }
 }

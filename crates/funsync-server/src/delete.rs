@@ -15,36 +15,13 @@ use serde_json::{Value, json};
 use unicode_normalization::UnicodeNormalization;
 
 use crate::data::{Library, write_atomic};
-use crate::scan::{AXIS_SUFFIXES, SUBTITLE_EXTS, VIDEO_EXTS, is_apple_double, unversioned};
+use crate::scan::{AXIS_SUFFIXES, SUBTITLE_EXTS, is_apple_double, is_video_ext, unversioned};
 
 pub const REJECTED_FILE: &str = "eroscripts-scout-rejected.json";
 const LEFTOVERS: [&str; 3] = ["eroscripts.json", "faptap.json", ".ds_store"];
 
 fn fold(s: &str) -> String {
     s.nfc().collect::<String>().to_lowercase()
-}
-
-/// `new Date(ms).toISOString()`.
-fn iso_ms(ms: u64) -> String {
-    let (secs, millis) = (ms / 1000, ms % 1000);
-    let days = (secs / 86_400) as i64;
-    let rem = secs % 86_400;
-    // Civil date from days since 1970-01-01 (Howard Hinnant).
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + i64::from(m <= 2);
-    format!(
-        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{millis:03}Z",
-        rem / 3600,
-        rem / 60 % 60,
-        rem % 60
-    )
 }
 
 /// `ratingVerdict(entry) === 'delete'`.
@@ -137,7 +114,7 @@ pub fn delete_video(
         .extension()
         .map(|e| format!(".{}", e.to_string_lossy().to_lowercase()))
         .unwrap_or_default();
-    if !VIDEO_EXTS.contains(&ext.as_str()) {
+    if !is_video_ext(&ext) {
         return Err(format!("not a video: {path}"));
     }
     let (Some(dir), Some(name)) = (video.parent(), video.file_name()) else {
@@ -173,7 +150,7 @@ pub fn delete_video(
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or(Value::Null)
     };
-    let at = iso_ms(now_ms);
+    let at = video_tags::timefmt::iso_ms(now_ms as i64);
     let es = sidecar("eroscripts.json");
     if !es["topicId"].is_null() && es["video"].as_str().is_some_and(|v| !v.is_empty()) {
         record_rejection(
@@ -270,12 +247,6 @@ mod tests {
         assert!(!src.join("Artist").exists() && src.exists());
         // Outside a source: refused.
         assert!(delete_video("/etc/x.mp4", &sources, ud.path(), 0, "low-rating").is_err());
-    }
-
-    #[test]
-    fn iso_dates() {
-        assert_eq!(iso_ms(0), "1970-01-01T00:00:00.000Z");
-        assert_eq!(iso_ms(1_763_290_000_123), "2025-11-16T10:46:40.123Z");
     }
 
     #[test]

@@ -35,6 +35,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
+use video_tags::timefmt::{day_of, now_ms};
 
 pub const DEFAULT_LIMIT: usize = 20;
 pub const MAX_LIMIT: usize = 100;
@@ -228,27 +229,6 @@ impl Recency {
     pub fn bonus(self, age: i64) -> f64 {
         self.max_bonus * 0.5f64.powf(age.max(0) as f64 / self.half_life_days)
     }
-}
-
-/// Days since 1970-01-01 of a date or time starting `YYYY-MM-DD`; None otherwise.
-pub fn day_of(s: &str) -> Option<i64> {
-    let b = s.as_bytes();
-    if b.len() < 10 || b[4] != b'-' || b[7] != b'-' {
-        return None;
-    }
-    let num = |r: std::ops::Range<usize>| s.get(r)?.parse::<i64>().ok();
-    let (y, m, d) = (num(0..4)?, num(5..7)?, num(8..10)?);
-    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
-        return None;
-    }
-    // Days from civil (H. Hinnant).
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let mp = (m + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    Some(era * 146_097 + doe - 719_468)
 }
 
 /// Today, as days since 1970-01-01 (UTC).
@@ -526,7 +506,7 @@ fn load_from(user_data: &Path, snap: &cache::Snapshot, deal: &Deal, checks: &Che
         .filter(|(id, _)| dealt_posts.contains(id))
         .map(|(id, cand)| (id, cand_scenes(cand)))
         .collect();
-    let now = hosts::now_ms();
+    let now = now_ms();
     for card in &mut deck.cards {
         let (images, made_frames) = match card {
             DeckCard::Post(p) => {
@@ -1899,17 +1879,7 @@ mod tests {
     }
 
     #[test]
-    fn dates_count_days_since_1970() {
-        assert_eq!(day_of("1970-01-01"), Some(0));
-        assert_eq!(day_of("2026-11-26"), Some(20_783));
-        assert_eq!(day_of("2026-11-26T23:59:59Z"), Some(20_783));
-        assert_eq!(
-            day_of("2024-03-01"),
-            Some(day_of("2024-02-29").unwrap() + 1)
-        );
-        for bad in ["", "2026-13-01", "26-11-2026", "2026/11/26", "soon"] {
-            assert_eq!(day_of(bad), None, "{bad}");
-        }
+    fn newer_cards_get_a_bigger_bonus() {
         let r = Recency {
             max_bonus: 8.0,
             half_life_days: 120.0,

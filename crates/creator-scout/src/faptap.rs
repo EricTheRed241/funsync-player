@@ -172,7 +172,10 @@ pub fn search(
         http,
         pacer,
         base,
-        &format!("limit={PAGE}&page=1&q={}", text::url_encode(name)),
+        &format!(
+            "limit={PAGE}&page=1&q={}",
+            video_tags::http::url_encode(name)
+        ),
     )
     .map(|(v, _)| v)
 }

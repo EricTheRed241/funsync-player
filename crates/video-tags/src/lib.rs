@@ -1,14 +1,15 @@
 //! `npm run video:tags`: keep `<userData>/video-tags.json`, the per-video
-//! tags (e.g. vision-classified `vr`, `pov`, `creampie`, `riding`) the app
+//! tags (e.g. vision-classified `vr`, `pov`, `creampie`, `riding`) the server
 //! merges into `library.scriptTags` on every library scan
-//! (renderer/js/video-tags.js). The library scan rebuilds scriptTags from
-//! the scene sidecars and EroScripts links, so this file is the durable
-//! store. The CLI never writes config.json or the library.
+//! (crates/funsync-server/src/prefs/tags.rs). The library scan rebuilds
+//! scriptTags from the scene sidecars and EroScripts links, so this file is
+//! the durable store. The CLI never writes config.json or the library.
 
 pub mod access;
 pub mod cli;
 pub mod config;
 pub mod host;
+pub mod http;
 pub mod library;
 pub mod plan;
 pub mod proposals;

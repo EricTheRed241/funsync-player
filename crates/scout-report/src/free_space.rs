@@ -1,10 +1,10 @@
 //! The swipe deck's Free space tab (`stack=free`): library videos to delete when a drive fills
-//! up, the most GB per preference-score point first. Videos come from the running app's backend
+//! up, the most GB per preference-score point first. Videos come from the running FunSync server
 //! (`GET /api/remote/videos`, `/api/remote/artists`, `/api/media/axis-flags`, at the port in
 //! `config.json`), their sizes from the files.
 //!
 //! Never offered: favourites, videos rated `ratings.topRatedMin` (4) or more, a favourite
-//! artist's videos, videos with a hand-made twist (and videos whose axes the backend hasn't
+//! artist's videos, videos with a hand-made twist (and videos whose axes the server hasn't
 //! checked yet), videos already on their way out (rated `ratings.deleteAtOrBelow` or lower),
 //! and files not inside a library source. Both thresholds come from
 //! `shared/content-preferences.json`.
@@ -83,8 +83,7 @@ impl Library {
     pub fn from_json(videos: &Value, artists: &Value, flags: &Value) -> Library {
         let videos = videos
             .get("videos")
-            .unwrap_or(videos)
-            .as_array()
+            .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
         let artist_list: Vec<&Value> = artists
@@ -130,12 +129,9 @@ impl Library {
     }
 }
 
+/// A video id as the server sends it (a string).
 pub(crate) fn id_text(v: &Value) -> Option<String> {
-    match v {
-        Value::String(s) => Some(s.clone()),
-        Value::Number(n) => Some(n.to_string()),
-        _ => None,
-    }
+    v.as_str().map(str::to_string)
 }
 
 /// Why a video is never offered (None = it may be).
@@ -483,7 +479,7 @@ pub fn delete(user_data: &Path) -> Result<Value, (u16, String)> {
         SWIPES.undo(user_data, id).map_err(|e| (500, e))?;
     }
     for (id, size) in &p.delete {
-        match backend.rate(&Value::String(id.clone()), r.delete_at_or_below) {
+        match backend.rate(id, r.delete_at_or_below) {
             Ok(()) => {
                 deleted += 1;
                 bytes += size;

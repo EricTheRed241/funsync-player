@@ -57,7 +57,7 @@ pub fn find_actor(
             pacer,
             format!(
                 "{API}/v3/search?query={}&tab=actors",
-                text::url_encode(query)
+                video_tags::http::url_encode(query)
             ),
         )?;
         let found = v["data"]

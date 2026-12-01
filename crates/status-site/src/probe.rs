@@ -6,9 +6,10 @@
 //! Creators site (`/creators/`), which it starts with `--supervise`.
 
 use serde::Serialize;
-use std::io::{Read, Write};
+use std::io::ErrorKind;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
+use video_tags::http;
 
 /// Longest wait to connect.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
@@ -101,43 +102,30 @@ pub fn http_get(addr: SocketAddr, path: &str) -> (Result<u16, String>, u64) {
     let started = Instant::now();
     let result = (|| {
         let mut s =
-            TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT).map_err(|e| match e.kind() {
-                std::io::ErrorKind::ConnectionRefused => "not running".to_string(),
-                std::io::ErrorKind::TimedOut => "no answer (connect timed out)".to_string(),
+            http::connect(addr, CONNECT_TIMEOUT, READ_TIMEOUT).map_err(|e| match e.kind() {
+                ErrorKind::ConnectionRefused => "not running".to_string(),
+                ErrorKind::TimedOut => "no answer (connect timed out)".to_string(),
                 _ => e.to_string(),
             })?;
-        s.set_read_timeout(Some(READ_TIMEOUT))
-            .and_then(|()| s.set_write_timeout(Some(READ_TIMEOUT)))
-            .and_then(|()| {
-                write!(
-                    s,
-                    "GET {path} HTTP/1.1\r\nHost: {addr}\r\nAccept: application/json\r\nConnection: close\r\n\r\n"
-                )
-            })
-            .map_err(|e| e.to_string())?;
-        let mut head = Vec::new();
-        let mut buf = [0u8; 512];
-        while !head.contains(&b'\n') && head.len() < 4096 {
-            match s.read(&mut buf) {
-                Ok(0) => break,
-                Ok(n) => head.extend_from_slice(&buf[..n]),
-                Err(e)
-                    if matches!(
-                        e.kind(),
-                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                    ) =>
-                {
-                    return Err(format!("no answer within {} s", READ_TIMEOUT.as_secs()));
-                }
-                Err(e) => return Err(e.to_string()),
+        let host = addr.to_string();
+        http::send(
+            &mut s,
+            "GET",
+            path,
+            &host,
+            "Accept: application/json\r\n",
+            b"",
+        )
+        .map_err(|e| e.to_string())?;
+        let line = http::status_line(&mut s).map_err(|e| match e.kind() {
+            ErrorKind::WouldBlock | ErrorKind::TimedOut => {
+                format!("no answer within {} s", READ_TIMEOUT.as_secs())
             }
-        }
-        let line = String::from_utf8_lossy(&head);
-        let line = line.lines().next().unwrap_or("");
-        line.split_whitespace()
-            .nth(1)
-            .filter(|_| line.starts_with("HTTP/"))
-            .and_then(|code| code.parse().ok())
+            _ => e.to_string(),
+        })?;
+        Some(line.as_str())
+            .filter(|l| l.starts_with("HTTP/"))
+            .and_then(http::status_code)
             .ok_or_else(|| "not an HTTP answer".to_string())
     })();
     (result, started.elapsed().as_millis() as u64)
@@ -190,6 +178,7 @@ pub fn check_all(sites: &[Site], host: IpAddr, lan: Option<Ipv4Addr>) -> Vec<Sta
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{Read, Write};
     use std::net::TcpListener;
 
     const LOCAL: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);

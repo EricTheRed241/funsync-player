@@ -1,5 +1,5 @@
 //! Shared by every Rust CLI: the userData folder (`FUNSYNC_USER_DATA`, else
-//! the app's), the backend's HTTP base, and pid lock files.
+//! the shared one), the server's HTTP base, and pid lock files.
 
 use std::ffi::OsString;
 use std::fmt;
@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 /// The userData folder when no `--user-data` is given.
 pub const USER_DATA_ENV: &str = "FUNSYNC_USER_DATA";
 
-/// `FUNSYNC_USER_DATA`, else Electron's userData folder for the app
-/// (`app.getPath('userData')`).
+/// `FUNSYNC_USER_DATA`, else the shared folder of the server and the CLIs
+/// (`~/Library/Application Support/funsync-player`).
 pub fn default_user_data() -> Option<PathBuf> {
     user_data_from(std::env::var_os(USER_DATA_ENV))
 }
@@ -21,17 +21,8 @@ fn user_data_from(env: Option<OsString>) -> Option<PathBuf> {
     if let Some(dir) = env.filter(|v| !v.is_empty()) {
         return Some(PathBuf::from(dir));
     }
-    let home = || std::env::var_os("HOME").map(PathBuf::from);
-    let base = if cfg!(target_os = "macos") {
-        home()?.join("Library/Application Support")
-    } else if cfg!(windows) {
-        PathBuf::from(std::env::var_os("APPDATA")?)
-    } else {
-        std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .or_else(|| Some(home()?.join(".config")))?
-    };
-    Some(base.join("funsync-player"))
+    let home = std::env::var_os("HOME")?;
+    Some(PathBuf::from(home).join("Library/Application Support/funsync-player"))
 }
 
 /// `http://host[:port][/]`, split into the `Host` header and the
@@ -81,32 +72,24 @@ pub fn pid_alive(pid: u32) -> bool {
     if pid == std::process::id() {
         return true;
     }
-    #[cfg(unix)]
-    {
-        unsafe extern "C" {
-            fn kill(pid: i32, sig: std::ffi::c_int) -> std::ffi::c_int;
-        }
-        // 0 would signal the process group, and pids above i32::MAX don't exist.
-        let Ok(pid) = i32::try_from(pid) else {
-            return false;
-        };
-        if pid == 0 {
-            return false;
-        }
-        // SAFETY: signal 0 only checks that the process exists.
-        if unsafe { kill(pid, 0) } == 0 {
-            return true;
-        }
-        io::Error::last_os_error().kind() == io::ErrorKind::PermissionDenied
+    unsafe extern "C" {
+        fn kill(pid: i32, sig: std::ffi::c_int) -> std::ffi::c_int;
     }
-    #[cfg(not(unix))]
-    {
-        false
+    // 0 would signal the process group, and pids above i32::MAX don't exist.
+    let Ok(pid) = i32::try_from(pid) else {
+        return false;
+    };
+    if pid == 0 {
+        return false;
     }
+    // SAFETY: signal 0 only checks that the process exists.
+    if unsafe { kill(pid, 0) } == 0 {
+        return true;
+    }
+    io::Error::last_os_error().kind() == io::ErrorKind::PermissionDenied
 }
 
-/// Who holds a lock file: a bare `<pid>`. Files from older versions hold
-/// `<pid>@<host>`; the host is ignored.
+/// Who holds a lock file: a bare `<pid>`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LockHolder {
     pub pid: u32,
@@ -121,10 +104,8 @@ impl LockHolder {
     }
 
     pub fn parse(text: &str) -> Option<Self> {
-        let text = text.trim();
-        let pid = text.split_once('@').map_or(text, |(pid, _)| pid);
         Some(LockHolder {
-            pid: pid.parse().ok()?,
+            pid: text.trim().parse().ok()?,
         })
     }
 
@@ -237,24 +218,12 @@ mod tests {
     }
 
     #[test]
-    fn reads_new_and_old_lock_formats() {
+    fn reads_and_writes_lock_files() {
         assert_eq!(LockHolder::parse("42\n"), Some(LockHolder { pid: 42 }));
-        assert_eq!(
-            LockHolder::parse("42@mac-mini.local"),
-            Some(LockHolder { pid: 42 })
-        );
         assert_eq!(LockHolder::parse("not a pid"), None);
-        assert_eq!(LockHolder::parse("@host"), None);
         assert_eq!(LockHolder { pid: 42 }.to_text(), "42");
         assert_eq!(LockHolder { pid: 42 }.to_string(), "pid 42");
         assert_eq!(LockHolder::me().to_text(), std::process::id().to_string());
-    }
-
-    #[test]
-    fn a_lock_holds_while_its_pid_runs() {
-        let h = LockHolder::parse("42@another-host").unwrap();
-        assert!(h.holds(|pid| pid == 42));
-        assert!(!h.holds(|_| false));
     }
 
     #[test]
@@ -282,11 +251,11 @@ mod tests {
     fn take_lock_takes_over_ended_runs_and_refuses_live_ones() {
         let dir = temp("lock");
         let path = dir.join("x.lock");
-        // An old-format lock of a process that has ended: taken over.
+        // A lock of a process that has ended: taken over.
         let mut child = std::process::Command::new("true").spawn().unwrap();
         let dead = child.id();
         child.wait().unwrap();
-        fs::write(&path, format!("{dead}@another-host")).unwrap();
+        fs::write(&path, dead.to_string()).unwrap();
         let held = take_lock(&path).unwrap();
         assert_eq!(
             fs::read_to_string(&path).unwrap(),

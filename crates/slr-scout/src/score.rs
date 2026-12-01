@@ -357,8 +357,9 @@ mod tests {
         list.iter().map(|s| s.to_string()).collect()
     }
 
-    fn user(v: Value) -> UserConfig {
-        library::from_json(&v)
+    /// A UserConfig from config.json's `settings` object.
+    fn user(settings: Value) -> UserConfig {
+        library::from_json(&json!({ "settings": settings }))
     }
 
     fn scorer(v: Value, creators: &[&str]) -> Scorer {

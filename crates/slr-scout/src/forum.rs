@@ -18,8 +18,7 @@ const MAX_PAGES: u32 = 20;
 /// The forum session cookie (`settings.eroscripts.session.cookie` in
 /// config.json, the bare `_t` value). Never printed.
 pub fn session_cookie(config: &Value) -> Option<String> {
-    let settings = config.get("settings").unwrap_or(config);
-    let raw = settings
+    let raw = video_tags::config::settings(config)
         .pointer("/eroscripts/session/cookie")?
         .as_str()?
         .trim();
@@ -92,7 +91,7 @@ pub fn search(
         pacer.wait();
         let req = Request::get(format!(
             "{FORUM}/search.json?q={}&page={page}",
-            text::url_encode(query)
+            video_tags::http::url_encode(query)
         ))
         .header("Cookie", format!("_t={cookie}"))
         .header("Accept", "application/json");
@@ -433,7 +432,7 @@ mod tests {
     fn reads_the_session_cookie() {
         let c = json!({"settings": {"eroscripts": {"session": {"cookie": "abc"}}}});
         assert_eq!(session_cookie(&c).as_deref(), Some("abc"));
-        let c = json!({"eroscripts": {"session": {"cookie": "_t=abc"}}});
+        let c = json!({"settings": {"eroscripts": {"session": {"cookie": "_t=abc"}}}});
         assert_eq!(session_cookie(&c).as_deref(), Some("abc"));
         assert_eq!(session_cookie(&json!({"settings": {}})), None);
         let c = json!({"settings": {"eroscripts": {"session": {"cookie": " "}}}});

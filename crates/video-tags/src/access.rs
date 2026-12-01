@@ -1,5 +1,5 @@
-//! The access PIN every FunSync site on the home network asks for (the Rust
-//! side; the backend has its own copy of the same contract).
+//! The access PIN every FunSync site on the home network asks for (the
+//! FunSync server and every Rust site use this module).
 //!
 //! `<userData>/access-pin.json` (mode 0600, written by `npm run access:pin`):
 //! `{"version":1,"pin":"<4-12 digits>","secret":"<64 hex>","changedAt":"<ISO>"}`.

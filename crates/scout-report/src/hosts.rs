@@ -10,6 +10,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
+use video_tags::timefmt::parse_iso;
 
 pub const HOSTS_FILE: &str = "eroscripts-scout-hosts.json";
 pub const REJECTED_FILE: &str = "eroscripts-scout-rejected.json";
@@ -65,7 +66,7 @@ impl Hosts {
             mega_until: v
                 .pointer("/mega/until")
                 .and_then(Value::as_str)
-                .and_then(|s| Some((epoch_ms(s)?, s.to_string()))),
+                .and_then(|s| Some((parse_iso(s)?, s.to_string()))),
             captcha: v
                 .pointer("/pixeldrain/captcha")
                 .and_then(Value::as_object)
@@ -162,66 +163,10 @@ pub fn status(
         .collect()
 }
 
-/// Now, in ms since 1970.
-pub fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as i64)
-}
-
-/// ms since 1970 of an ISO time `YYYY-MM-DDTHH:MM:SS[.fff][Z|±HH:MM]` (no zone = UTC).
-pub fn epoch_ms(s: &str) -> Option<i64> {
-    let day = crate::deck::day_of(s)?;
-    let num = |r: std::ops::Range<usize>| s.get(r)?.parse::<i64>().ok();
-    if !matches!(s.as_bytes().get(10), Some(b'T' | b' ')) {
-        return None;
-    }
-    let (h, m, sec) = (num(11..13)?, num(14..16)?, num(17..19)?);
-    let mut rest = s.get(19..)?;
-    let mut ms = 0;
-    if let Some(frac) = rest.strip_prefix('.') {
-        let digits = frac.bytes().take_while(u8::is_ascii_digit).count();
-        let first3 = &frac[..digits.min(3)];
-        ms = first3.parse::<i64>().unwrap_or(0) * 10_i64.pow(3 - first3.len() as u32);
-        rest = &frac[digits..];
-    }
-    let offset_min = match rest.as_bytes().first() {
-        None | Some(b'Z') => 0,
-        Some(sign @ (b'+' | b'-')) => {
-            let (oh, om) = (
-                rest.get(1..3)?.parse::<i64>().ok()?,
-                rest.get(4..6)?.parse::<i64>().ok()?,
-            );
-            let off = oh * 60 + om;
-            if *sign == b'+' { off } else { -off }
-        }
-        _ => return None,
-    };
-    Some(((day * 86_400 + h * 3600 + m * 60 + sec) - offset_min * 60) * 1000 + ms)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
-
-    #[test]
-    fn reads_iso_times() {
-        assert_eq!(epoch_ms("1970-01-01T00:00:01.5Z"), Some(1500));
-        assert_eq!(epoch_ms("1970-01-02T00:00:00.123Z"), Some(86_400_123));
-        assert_eq!(epoch_ms("1970-01-01T01:00:00+01:00"), Some(0));
-        assert_eq!(epoch_ms("1970-01-01T00:00:00-00:30"), Some(1_800_000));
-        assert_eq!(epoch_ms("2026-11-30T19:56:42Z"), Some(1_796_068_602_000));
-        for bad in [
-            "",
-            "2026-11-30",
-            "2026-11-30T19",
-            "2026-11-30T19:56:42Q",
-            "soon",
-        ] {
-            assert_eq!(epoch_ms(bad), None, "{bad}");
-        }
-    }
 
     #[test]
     fn pixeldrain_ids() {
@@ -235,7 +180,7 @@ mod tests {
 
     #[test]
     fn each_video_gets_its_state() {
-        let now = epoch_ms("2026-12-01T12:00:00.000Z").unwrap();
+        let now = parse_iso("2026-12-01T12:00:00.000Z").unwrap();
         let scene = |name: &str, host: &str, url: &str| json!({"base": name, "video": {"name": name, "host": host, "url": url}});
         let scenes = [
             scene("m.mp4", "mega", "https://mega.nz/file/x"),

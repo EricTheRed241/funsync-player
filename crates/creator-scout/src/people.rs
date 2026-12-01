@@ -257,7 +257,7 @@ mod tests {
         assert_eq!(merge_sources(&mut file, &list), 0);
         // Bea turned off as a favourite loses `favourite`.
         let user = slr_scout::library::from_json(
-            &json!({"library": {"favouriteArtists": {"Bea": false}}}),
+            &json!({"settings": {"library": {"favouriteArtists": {"Bea": false}}}}),
         );
         let list = people(
             &builtin,

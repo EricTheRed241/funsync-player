@@ -51,16 +51,8 @@ pub fn topic_downloaded(
 /// Every (topic, video) the library links, whether the video exists or not: the sidecars
 /// in the sources, `library.scriptTags` and `eroscripts-links.json`.
 fn topic_pairs(config: &Value, links: &Value, problems: &mut Vec<String>) -> Vec<(u64, PathBuf)> {
-    let settings = config.get("settings").unwrap_or(config);
     let mut pairs: Vec<(u64, PathBuf)> = Vec::new();
-    for source in settings
-        .pointer("/library/sources")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|s| s.get("path")?.as_str())
-        .filter(|p| !p.is_empty())
-    {
+    for (source, _) in video_tags::config::sources(config) {
         let root = Path::new(source);
         if !root.is_dir() {
             problems.push(format!("library source not found: {source}"));
@@ -75,7 +67,9 @@ fn topic_pairs(config: &Value, links: &Value, problems: &mut Vec<String>) -> Vec
             .filter_map(|(path, rec)| Some((topic_of(rec.get("topicId")?)?, PathBuf::from(path))))
             .collect()
     };
-    pairs.extend(by_path(settings.pointer("/library/scriptTags")));
+    pairs.extend(by_path(
+        video_tags::config::settings(config).pointer("/library/scriptTags"),
+    ));
     pairs.extend(by_path(links.get("links")));
     pairs
 }
@@ -133,7 +127,8 @@ fn walk(dir: &Path, depth: usize, out: &mut Vec<(u64, PathBuf)>) {
     }
 }
 
-/// A sidecar's topic and video: its `file`, else the first video beside it.
+/// A sidecar's topic and video: its `file`, else the first video beside it
+/// (one the scouts download, as `isVideoName` in scripts/eroscripts-scout-lib.mjs).
 fn sidecar_video(sidecar: &Path) -> Option<(u64, PathBuf)> {
     let rec: Value = serde_json::from_slice(&fs::read(sidecar).ok()?).ok()?;
     let topic = topic_of(rec.get("topicId")?)?;
@@ -144,16 +139,9 @@ fn sidecar_video(sidecar: &Path) -> Option<(u64, PathBuf)> {
             .ok()?
             .flatten()
             .filter_map(|e| e.file_name().into_string().ok())
-            .find(|n| !n.starts_with("._") && is_video(n))?,
+            .find(|n| !n.starts_with("._") && video_tags::library::is_video_name(n))?,
     };
     Some((topic, dir.join(file)))
-}
-
-fn is_video(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    [".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4v", ".wmv"]
-        .iter()
-        .any(|ext| lower.ends_with(ext))
 }
 
 #[cfg(test)]

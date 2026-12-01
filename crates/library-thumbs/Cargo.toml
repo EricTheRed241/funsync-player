@@ -1,7 +1,7 @@
 [package]
 name = "library-thumbs"
 version = "0.1.0"
-description = "Ask the running app's backend for every library video's thumbnail, so missing ones are generated and cached ahead of time"
+description = "Ask the running FunSync server for every library video's thumbnail, so missing ones are generated and cached ahead of time"
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
@@ -15,6 +15,10 @@ name = "library-thumbs"
 path = "src/main.rs"
 
 [dependencies]
-# Shared with the other CLIs: userData default, config.json (backend port).
+# The server client (video list, requests): age_screen::backend.
+age-screen = { path = "../age-screen" }
+# Shared with the other CLIs: userData default, config.json (server port), URL encoding.
 video-tags = { path = "../video-tags" }
+
+[dev-dependencies]
 serde_json = "1"

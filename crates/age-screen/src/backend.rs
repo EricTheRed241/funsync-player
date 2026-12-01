@@ -1,22 +1,24 @@
-//! The running app's backend (`--backend`, else `http://127.0.0.1:<port>` with
-//! the port from config.json): the video list and VR flags it serves, and the
-//! remote edits (rating, playlist) the desktop applies. Raw HTTP/1.1 over a
-//! TcpStream: a few requests need no HTTP crate.
+//! The running FunSync server (`--backend`, else `http://127.0.0.1:<port>`
+//! with the port from config.json): the video list and VR flags it serves,
+//! and the remote edits (rating, playlist) it applies. Plain HTTP/1.1
+//! (`video_tags::http`).
 //!
-//! Writes come after minutes of judging, and the app may be restarting by
-//! then (the watchdog, an update): a write that finds nobody listening waits
-//! for the app to come back, up to `WRITE_WAIT`, before it counts as failed.
-//! Nothing was sent when the connection is refused, so retrying is safe.
+//! Writes come after minutes of judging, and the server may be restarting by
+//! then (a rebuild; the LaunchAgent starts it again): a write that finds
+//! nobody listening waits for it to come back, up to `WRITE_WAIT`, before it
+//! counts as failed. Nothing was sent when the connection is refused, so
+//! retrying is safe.
 
 use serde_json::Value;
 use std::collections::HashMap;
-use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpStream};
+use std::io::Read;
+use std::net::SocketAddr;
 use std::path::Path;
 use std::time::{Duration, Instant};
 use video_tags::host::HttpBase;
+use video_tags::http;
 
-/// The backend URL: `--backend`, else this machine on the app's port from
+/// The server URL: `--backend`, else this machine on the app's port from
 /// `config.json` (the default port when it can't be read).
 pub fn url(flag: Option<&str>, user_data: &Path) -> String {
     flag.map(str::to_string).unwrap_or_else(|| {
@@ -29,13 +31,13 @@ pub fn url(flag: Option<&str>, user_data: &Path) -> String {
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const IO_TIMEOUT: Duration = Duration::from_secs(60);
-/// How long a write waits for an app that isn't answering (a restart takes
+/// How long a write waits for a server that isn't answering (a restart takes
 /// about a minute).
 const WRITE_WAIT: Duration = Duration::from_secs(180);
 const WRITE_RETRY_EVERY: Duration = Duration::from_secs(5);
 
-/// Why a request failed: nobody answered (the app isn't running), or the
-/// backend answered with something unusable.
+/// Why a request failed: nobody answered (the server isn't running), or it
+/// answered with something unusable.
 #[derive(Debug, PartialEq)]
 pub enum Error {
     Down(String),
@@ -53,27 +55,13 @@ impl std::fmt::Display for Error {
 /// One registered video, as `GET /api/remote/videos` lists it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Video {
-    /// The backend's id, as it sent it (string or number).
-    pub id: Value,
+    /// The server's id (`md5(path)[:12]`), the one `/api/media/*/<id>` takes.
+    pub id: String,
     pub path: String,
     pub favorite: bool,
     pub rating: f64,
     /// Seconds; 0 when not known yet.
     pub duration: f64,
-}
-
-impl Video {
-    /// The id as text (file names, manifests, results).
-    pub fn id_text(&self) -> String {
-        id_text(&self.id)
-    }
-}
-
-pub fn id_text(id: &Value) -> String {
-    match id {
-        Value::String(s) => s.clone(),
-        other => other.to_string(),
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -97,14 +85,14 @@ impl Backend {
         })
     }
 
-    /// Change how long a write waits for the app, and how often it tries.
+    /// Change how long a write waits for the server, and how often it tries.
     pub fn with_write_wait(mut self, wait: Duration, every: Duration) -> Self {
         self.write_wait = wait;
         self.retry_every = every;
         self
     }
 
-    /// `GET /api/remote/videos`: `{videos: [...]}` or a bare list.
+    /// `GET /api/remote/videos`.
     pub fn videos(&self) -> Result<Vec<Video>, Error> {
         let v = self.get("/api/remote/videos")?;
         parse_videos(&v).map_err(|e| Error::Bad(format!("/api/remote/videos: {e}")))
@@ -123,7 +111,7 @@ impl Backend {
     }
 
     /// `POST /api/remote/rating {videoId, rating}`.
-    pub fn rate(&self, id: &Value, rating: f64) -> Result<(), Error> {
+    pub fn rate(&self, id: &str, rating: f64) -> Result<(), Error> {
         self.post(
             "/api/remote/rating",
             &serde_json::json!({ "videoId": id, "rating": rating }),
@@ -131,9 +119,9 @@ impl Backend {
         .map(drop)
     }
 
-    /// `POST /api/remote/delete-duplicate {videoId, keepId}`: the desktop deletes `id` from
+    /// `POST /api/remote/delete-duplicate {videoId, keepId}`: the server deletes `id` from
     /// disk as a copy of `keep` (rejection reason `duplicate`, favourite or not).
-    pub fn delete_duplicate(&self, id: &Value, keep: &Value) -> Result<(), Error> {
+    pub fn delete_duplicate(&self, id: &str, keep: &str) -> Result<(), Error> {
         self.post(
             "/api/remote/delete-duplicate",
             &serde_json::json!({ "videoId": id, "keepId": keep }),
@@ -141,9 +129,9 @@ impl Backend {
         .map(drop)
     }
 
-    /// `POST /api/remote/playlists/add-video {videoId, name}` (the desktop
+    /// `POST /api/remote/playlists/add-video {videoId, name}` (the server
     /// creates the playlist when no playlist has that name).
-    pub fn add_to_playlist(&self, id: &Value, name: &str) -> Result<(), Error> {
+    pub fn add_to_playlist(&self, id: &str, name: &str) -> Result<(), Error> {
         self.post(
             "/api/remote/playlists/add-video",
             &serde_json::json!({ "videoId": id, "name": name }),
@@ -154,6 +142,13 @@ impl Backend {
     /// `GET <path>` as JSON (null for an empty body).
     pub fn get(&self, path: &str) -> Result<Value, Error> {
         self.request("GET", path, None)
+    }
+
+    /// `GET <path>`, waiting up to `timeout` for the answer: its HTTP status
+    /// (the body is read and dropped).
+    pub fn status(&self, path: &str, timeout: Duration) -> Result<u16, Error> {
+        self.exchange("GET", path, "", timeout)
+            .map(|(status, _)| status)
     }
 
     fn post(&self, path: &str, body: &Value) -> Result<Value, Error> {
@@ -169,29 +164,8 @@ impl Backend {
     }
 
     fn request(&self, method: &str, path: &str, body: Option<String>) -> Result<Value, Error> {
-        let addr = self.addr;
-        let mut stream = TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT)
-            .map_err(|e| Error::Down(format!("backend {addr}: {e} (is FunSync running?)")))?;
-        let bad = |e: std::io::Error| Error::Bad(format!("{method} {path}: {e}"));
-        stream.set_read_timeout(Some(IO_TIMEOUT)).map_err(bad)?;
-        stream.set_write_timeout(Some(IO_TIMEOUT)).map_err(bad)?;
-        let body = body.unwrap_or_default();
-        let content_type = if body.is_empty() {
-            ""
-        } else {
-            "Content-Type: application/json\r\n"
-        };
-        let head = format!(
-            "{method} {path} HTTP/1.1\r\nHost: {}\r\n{content_type}Content-Length: {}\r\nConnection: close\r\n\r\n",
-            self.host,
-            body.len()
-        );
-        stream.write_all(head.as_bytes()).map_err(bad)?;
-        stream.write_all(body.as_bytes()).map_err(bad)?;
-        let mut raw = Vec::new();
-        stream.read_to_end(&mut raw).map_err(bad)?;
         let (status, payload) =
-            parse_response(&raw).map_err(|e| Error::Bad(format!("{method} {path}: {e}")))?;
+            self.exchange(method, path, &body.unwrap_or_default(), IO_TIMEOUT)?;
         if !(200..300).contains(&status) {
             let detail = String::from_utf8_lossy(&payload);
             let detail: String = detail.chars().take(200).collect();
@@ -205,82 +179,54 @@ impl Backend {
         serde_json::from_slice(&payload)
             .map_err(|e| Error::Bad(format!("{method} {path}: not JSON ({e})")))
     }
-}
 
-/// Split a whole HTTP/1.1 response into status and body (de-chunked).
-pub fn parse_response(raw: &[u8]) -> Result<(u16, Vec<u8>), String> {
-    let split = raw
-        .windows(4)
-        .position(|w| w == b"\r\n\r\n")
-        .ok_or("no answer")?;
-    let head = String::from_utf8_lossy(&raw[..split]);
-    let body = &raw[split + 4..];
-    let mut lines = head.split("\r\n");
-    let status = lines
-        .next()
-        .and_then(|l| l.split_whitespace().nth(1))
-        .and_then(|c| c.parse::<u16>().ok())
-        .ok_or("no status line")?;
-    let mut chunked = false;
-    let mut length = None;
-    for line in lines {
-        if let Some((k, v)) = line.split_once(':') {
-            let (k, v) = (k.trim().to_ascii_lowercase(), v.trim());
-            if k == "transfer-encoding" && v.to_ascii_lowercase().contains("chunked") {
-                chunked = true;
-            } else if k == "content-length" {
-                length = v.parse::<usize>().ok();
-            }
-        }
-    }
-    if chunked {
-        return dechunk(body).map(|b| (status, b));
-    }
-    let body = match length {
-        Some(n) if n <= body.len() => body[..n].to_vec(),
-        Some(_) => return Err("answer cut short".into()),
-        None => body.to_vec(),
-    };
-    Ok((status, body))
-}
-
-fn dechunk(mut body: &[u8]) -> Result<Vec<u8>, String> {
-    let mut out = Vec::with_capacity(body.len());
-    loop {
-        let eol = body
-            .windows(2)
-            .position(|w| w == b"\r\n")
-            .ok_or("bad chunk")?;
-        let size_text = String::from_utf8_lossy(&body[..eol]);
-        let size_text = size_text.split(';').next().unwrap_or("").trim();
-        let size = usize::from_str_radix(size_text, 16).map_err(|_| "bad chunk size")?;
-        body = &body[eol + 2..];
-        if size == 0 {
-            return Ok(out);
-        }
-        if body.len() < size {
-            return Err("answer cut short".into());
-        }
-        out.extend_from_slice(&body[..size]);
-        body = body.get(size + 2..).ok_or("answer cut short")?;
+    /// One request with a JSON `body` (none when empty): the status and the
+    /// whole body.
+    fn exchange(
+        &self,
+        method: &str,
+        path: &str,
+        body: &str,
+        timeout: Duration,
+    ) -> Result<(u16, Vec<u8>), Error> {
+        let addr = self.addr;
+        let mut stream = http::connect(addr, CONNECT_TIMEOUT, timeout)
+            .map_err(|e| Error::Down(format!("backend {addr}: {e} (is FunSync running?)")))?;
+        let bad = |e: std::io::Error| Error::Bad(format!("{method} {path}: {e}"));
+        let headers = if body.is_empty() {
+            ""
+        } else {
+            "Content-Type: application/json\r\n"
+        };
+        http::send(
+            &mut stream,
+            method,
+            path,
+            &self.host,
+            headers,
+            body.as_bytes(),
+        )
+        .map_err(bad)?;
+        let mut raw = Vec::new();
+        stream.read_to_end(&mut raw).map_err(bad)?;
+        http::parse_response(&raw).map_err(|e| Error::Bad(format!("{method} {path}: {e}")))
     }
 }
 
-/// The video list: `{videos: [...]}` or a bare list. Entries without an id
-/// or a path are left out.
+/// The video list (`{videos: [...]}`). Entries without an id or a path are
+/// left out.
 pub fn parse_videos(v: &Value) -> Result<Vec<Video>, String> {
     let list = v
         .get("videos")
-        .unwrap_or(v)
-        .as_array()
+        .and_then(Value::as_array)
         .ok_or("expected a list of videos")?;
     Ok(list
         .iter()
         .filter_map(|e| {
-            let id = e.get("id").filter(|i| i.is_string() || i.is_number())?;
+            let id = e.get("id")?.as_str().filter(|i| !i.is_empty())?;
             let path = e.get("path")?.as_str().filter(|p| !p.is_empty())?;
             Some(Video {
-                id: id.clone(),
+                id: id.to_string(),
                 path: path.to_string(),
                 favorite: e.get("favorite").and_then(Value::as_bool).unwrap_or(false),
                 rating: e.get("rating").and_then(Value::as_f64).unwrap_or(0.0),
@@ -294,32 +240,21 @@ pub fn parse_videos(v: &Value) -> Result<Vec<Video>, String> {
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::io::Write;
 
     #[test]
-    fn reads_wrapped_and_bare_video_lists() {
+    fn reads_the_video_list() {
         let entry = json!({ "id": "ab12", "path": "/V/a.mp4", "favorite": true, "rating": 1.5, "duration": 61.2 });
         let want = vec![Video {
-            id: json!("ab12"),
+            id: "ab12".into(),
             path: "/V/a.mp4".into(),
             favorite: true,
             rating: 1.5,
             duration: 61.2,
         }];
-        assert_eq!(parse_videos(&json!({ "videos": [entry] })).unwrap(), want);
-        assert_eq!(
-            parse_videos(&json!([entry, { "id": "x" }, { "path": "/p" }])).unwrap(),
-            want
-        );
+        let list = json!({ "videos": [entry, { "id": "x" }, { "path": "/p" }, { "id": "", "path": "/q" }] });
+        assert_eq!(parse_videos(&list).unwrap(), want);
         assert!(parse_videos(&json!({ "nope": 1 })).is_err());
-    }
-
-    #[test]
-    fn parses_plain_and_chunked_responses() {
-        let plain = b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n{}extra";
-        assert_eq!(parse_response(plain).unwrap(), (200, b"{}".to_vec()));
-        let chunked = b"HTTP/1.1 404 Not Found\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n2;x=y\r\nde\r\n0\r\n\r\n";
-        assert_eq!(parse_response(chunked).unwrap(), (404, b"abcde".to_vec()));
-        assert!(parse_response(b"HTTP/1.1 200 OK\r\ncontent-length: 9\r\n\r\n{}").is_err());
     }
 
     #[test]
@@ -331,6 +266,10 @@ mod tests {
             .port();
         let b = Backend::new(&format!("http://127.0.0.1:{port}/")).unwrap();
         assert!(matches!(b.videos(), Err(Error::Down(_))));
+        assert!(matches!(
+            b.status("/x", Duration::from_secs(1)),
+            Err(Error::Down(_))
+        ));
         assert!(Backend::new("https://x:1").is_err());
         assert!(Backend::new("http://127.0.0.1:5123/api").is_err());
     }
@@ -383,7 +322,7 @@ mod tests {
         let b = Backend::new(&format!("http://127.0.0.1:{port}"))
             .unwrap()
             .with_write_wait(Duration::from_secs(5), Duration::from_millis(50));
-        assert_eq!(b.add_to_playlist(&json!("v1"), "Underage review"), Ok(()));
+        assert_eq!(b.add_to_playlist("v1", "Underage review"), Ok(()));
         server.join().unwrap();
     }
 
@@ -398,7 +337,7 @@ mod tests {
             .unwrap()
             .with_write_wait(Duration::from_millis(200), Duration::from_millis(50));
         let started = Instant::now();
-        assert!(matches!(b.rate(&json!("v1"), 1.0), Err(Error::Down(_))));
+        assert!(matches!(b.rate("v1", 1.0), Err(Error::Down(_))));
         assert!(started.elapsed() >= Duration::from_millis(150));
     }
 }

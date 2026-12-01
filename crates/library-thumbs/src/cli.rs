@@ -4,21 +4,21 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 pub const USAGE: &str = "\
-library-thumbs: give every library video a thumbnail ahead of time, so the desktop,
-the web remote and HereSphere/DeoVR never wait on one
+library-thumbs: give every library video a thumbnail ahead of time, so the web
+remote (phone, desktop browser) and HereSphere/DeoVR never wait on one
 
 Usage:
   npm run library:thumbs [-- --limit <n> --backend <url>]
 
 Options:
-  --backend <url>      The running app's backend
+  --backend <url>      The running FunSync server
                        (default http://127.0.0.1:<port>, the port from config.json)
   --user-data <dir>    FunSync's userData folder, for config.json
                        (default $FUNSYNC_USER_DATA, else ~/Library/Application Support/funsync-player)
-  --limit <n>          At most n videos (in the backend's list order)
+  --limit <n>          At most n videos (in the server's list order)
   -h, --help           This text
 
-Asks the backend for the list of registered videos (GET /api/remote/videos),
+Asks the server for the list of registered videos (GET /api/remote/videos),
 then for each video's thumbnail (GET /api/media/thumb/<id>), one at a time.
 A cached thumbnail answers at once; a missing one is generated with the app's
 own frame picker and cached in thumb-cache. Each failure is printed (path and

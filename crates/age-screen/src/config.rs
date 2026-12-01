@@ -1,45 +1,21 @@
 //! Read only, the library sources from the app's `config.json`
-//! (`settings.library.sources[].path`), used to name videos by their path
-//! inside a source. Errors never quote the file: it holds the EroScripts
-//! session cookie. (The userData default: `video_tags::host`.)
+//! (`video_tags::config::sources`), used to name videos by their path
+//! inside a source.
 
-use serde_json::Value;
-use std::fs;
 use std::path::Path;
 
 /// The library source folders; empty when `config.json` is missing or
 /// lists none (titles then fall back to the last path segments).
 pub fn sources(user_data: &Path) -> Result<Vec<String>, String> {
-    let path = user_data.join("config.json");
-    let raw = match fs::read_to_string(&path) {
-        Ok(raw) => raw,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(format!("{}: {e}", path.display())),
-    };
-    let v: Value = serde_json::from_str(&raw).map_err(|e| {
-        format!(
-            "{} is not valid JSON (line {}, column {})",
-            path.display(),
-            e.line(),
-            e.column()
-        )
-    })?;
-    Ok(parse_sources(&v))
-}
-
-/// Settings live under `settings` (electron-conf); a bare settings object is
-/// accepted too.
-fn parse_sources(v: &Value) -> Vec<String> {
-    let settings = v.get("settings").unwrap_or(v);
-    settings
-        .pointer("/library/sources")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|s| s.get("path")?.as_str())
-        .filter(|p| !p.is_empty())
-        .map(|p| p.trim_end_matches('/').to_string())
-        .collect()
+    if let Err(e) = std::fs::metadata(user_data.join("config.json"))
+        && e.kind() == std::io::ErrorKind::NotFound
+    {
+        return Ok(Vec::new());
+    }
+    let v = video_tags::config::read_json(user_data)?;
+    Ok(video_tags::config::sources(&v)
+        .map(|(p, _)| p.trim_end_matches('/').to_string())
+        .collect())
 }
 
 /// A video's name for the judge: its path inside the library source that
@@ -62,16 +38,18 @@ pub fn title(path: &str, sources: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
-    fn reads_source_paths() {
-        let v = json!({ "settings": {
-            "library": { "sources": [{ "path": "/V/EroScripts/" }, { "path": "" }, { "name": "x" }] },
-            "eroscripts": { "session": { "cookie": "secret" } },
-        } });
-        assert_eq!(parse_sources(&v), vec!["/V/EroScripts".to_string()]);
-        assert!(parse_sources(&json!({})).is_empty());
+    fn reads_source_paths_and_needs_no_config() {
+        let dir = std::env::temp_dir().join(format!("age-screen-config-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(sources(&dir), Ok(Vec::new()));
+        let config =
+            r#"{"settings": {"library": {"sources": [{"path": "/V/EroScripts/"}, {"path": ""}]}}}"#;
+        std::fs::write(dir.join("config.json"), config).unwrap();
+        assert_eq!(sources(&dir), Ok(vec!["/V/EroScripts".to_string()]));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

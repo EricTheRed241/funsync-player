@@ -3,7 +3,7 @@
 //! 12 frames goes to a judge (an omp run, one vision subagent per batch of
 //! 15) that gives `p_minor`, the probability the video depicts someone under
 //! 18. The thresholds (`ageScreen` in shared/content-preferences.json)
-//! decide: purge (1★ through the running app, which deletes it), the review
+//! decide: purge (1★ through the FunSync server, which deletes it), the review
 //! playlist, or clear. Every judged video goes into
 //! `<userData>/age-screen.json`, so a video the user keeps is never flagged
 //! again. The CLI never writes config.json or the library itself.
@@ -16,7 +16,6 @@ pub mod plan;
 pub mod prefs;
 pub mod sheets;
 pub mod state;
-pub mod timefmt;
 
 use backend::{Backend, Error as BackendError};
 use cli::Mode;
@@ -26,6 +25,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use video_tags::timefmt;
 
 /// The rating that purges: the app deletes videos rated at or below
 /// `ratings.deleteAtOrBelow` (favourites excepted).
@@ -84,7 +84,7 @@ fn run_inner(args: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> Res
     if mode == Mode::Weekly && !state::is_due(st.last_run.as_deref(), now, interval) {
         let last = st.last_run.as_deref().unwrap_or("?");
         let next = timefmt::parse_iso(last)
-            .map(|ms| timefmt::iso_utc(ms + (interval * 86_400_000.0) as i64))
+            .map(|ms| timefmt::iso_ms(ms + (interval * 86_400_000.0) as i64))
             .unwrap_or_default();
         say!(
             out,
@@ -136,7 +136,7 @@ fn run_inner(args: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> Res
     if candidates.is_empty() {
         say!(out, "Nothing to screen.");
         if !dry {
-            st.last_run = Some(timefmt::iso_utc(now));
+            st.last_run = Some(timefmt::iso_ms(now));
             state::write_atomic(&user_data, &st)?;
         }
         return Ok(0);
@@ -172,7 +172,7 @@ fn run_inner(args: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> Res
         .iter()
         .enumerate()
         .map(|(i, c)| {
-            let mut file_id = sheets::file_id(&c.video.id_text());
+            let mut file_id = sheets::file_id(&c.video.id);
             if !used.insert(file_id.clone()) {
                 file_id = format!("{file_id}-{i}");
                 used.insert(file_id.clone());
@@ -215,7 +215,7 @@ fn run_inner(args: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> Res
         .zip(&titles)
         .filter_map(|((c, sheet), title)| {
             Some(sheets::ManifestEntry {
-                id: c.video.id_text(),
+                id: c.video.id.clone(),
                 title: title.clone(),
                 sheet: sheet.as_ref()?.to_string_lossy().into_owned(),
             })
@@ -245,7 +245,7 @@ fn run_inner(args: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> Res
         let index: HashMap<String, usize> = candidates
             .iter()
             .enumerate()
-            .map(|(i, c)| (c.video.id_text(), i))
+            .map(|(i, c)| (c.video.id.clone(), i))
             .collect();
         for b in &batches {
             match judge::read_results(b) {
@@ -269,7 +269,7 @@ fn run_inner(args: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> Res
     }
 
     // 3. Apply.
-    let screened_at = timefmt::iso_utc(timefmt::now_ms());
+    let screened_at = timefmt::now_iso();
     let playlist = &prefs.age_screen.playlist;
     let mut rows: Vec<(Action, f64, &str, String)> = Vec::new();
     for (i, verdict) in judged {
@@ -318,7 +318,7 @@ fn run_inner(args: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> Res
         );
     } else {
         if left == 0 && waiting == 0 {
-            st.last_run = Some(timefmt::iso_utc(timefmt::now_ms()));
+            st.last_run = Some(timefmt::now_iso());
         }
         state::write_atomic(&user_data, &st)?;
         let _ = fs::remove_dir_all(&work);

@@ -89,8 +89,7 @@ pub fn sidecar_ids(sources: &[Source]) -> HashSet<String> {
 
 /// `library.durationCache` as folded file stems and lengths.
 pub fn lengths(config: &Value) -> Vec<(String, f64)> {
-    let settings = config.get("settings").unwrap_or(config);
-    settings
+    video_tags::config::settings(config)
         .pointer("/library/durationCache")
         .and_then(Value::as_object)
         .into_iter()

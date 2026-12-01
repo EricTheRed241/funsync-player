@@ -34,19 +34,6 @@ pub fn words(normalised: &str) -> impl Iterator<Item = &str> {
     normalised.split(' ').filter(|w| !w.is_empty())
 }
 
-/// Percent-encode a query value (RFC 3986 unreserved characters kept).
-pub fn url_encode(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for b in s.bytes() {
-        if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -72,11 +59,5 @@ mod tests {
         ));
         assert!(!contains_words(&post, "lease creampie"));
         assert!(!contains_words(&post, ""));
-    }
-
-    #[test]
-    fn encodes_query_values() {
-        assert_eq!(url_encode("\"Miss Lexa\""), "%22Miss%20Lexa%22");
-        assert_eq!(url_encode("a-b_c.d~e"), "a-b_c.d~e");
     }
 }

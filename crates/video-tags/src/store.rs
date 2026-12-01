@@ -1,8 +1,7 @@
 //! `<userData>/video-tags.json`: video path → tags. Written by this CLI
 //! (temp file + rename, previous file kept as `video-tags.json.bak`); the
-//! CLIs that rename scenes (`library:reorganize`, the scouts' `--retitle`)
-//! only move its keys. Read by the app on every library scan
-//! (`electron/video-tags.js`).
+//! scouts' `--retitle`, which renames scenes, only moves its keys. Read by
+//! the server on every library scan (crates/funsync-server/src/prefs/tags.rs).
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};

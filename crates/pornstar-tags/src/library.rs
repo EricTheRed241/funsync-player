@@ -8,12 +8,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use unicode_normalization::UnicodeNormalization;
 
-/// Video extensions the library scan pairs with scripts
-/// (`VIDEO_EXTS` in shared/library-scan.js).
-pub const VIDEO_EXTS: &[&str] = &[
-    "mp4", "m4v", "mkv", "webm", "avi", "mov", "mp3", "wav", "ogg", "flac", "m4a",
-];
-
 #[derive(Debug, Clone)]
 pub struct Video {
     /// Source path as written in config.json + the on-disk names.
@@ -31,8 +25,7 @@ pub struct Video {
 /// Video path → EroScripts topic slug, from `settings.library.scriptTags`
 /// (`topicUrl`); keys in NFC so either spelling finds them.
 pub fn topic_slugs(config: &Value) -> HashMap<String, String> {
-    let settings = config.get("settings").unwrap_or(config);
-    let Some(tags) = settings
+    let Some(tags) = video_tags::config::settings(config)
         .pointer("/library/scriptTags")
         .and_then(Value::as_object)
     else {
@@ -137,7 +130,7 @@ fn walk(dir: &Path, rel: &[String], slugs: &HashMap<String, String>, out: &mut V
         let sidecars = read_sidecars(dir);
         let folder = rel.last().cloned().unwrap_or_default();
         for name in &files {
-            if !ext(name).is_some_and(|e| VIDEO_EXTS.contains(&e.as_str())) {
+            if !ext(name).is_some_and(|e| video_tags::library::LIBRARY_EXTS.contains(&e.as_str())) {
                 continue;
             }
             let Some(path) = dir.join(name).to_str().map(str::to_string) else {

@@ -162,26 +162,10 @@ pub fn write_cache(user_data: &Path, cache: &Cache) -> Result<bool, String> {
     video_tags::store::write_json_atomic(user_data, CACHE_NAME, CACHE_BACKUP_NAME, cache)
 }
 
-/// Days since 1970-01-01 of an ISO date (`YYYY-MM-DD…`).
-pub fn epoch_days(iso: &str) -> Option<i64> {
-    let y: i64 = iso.get(0..4)?.parse().ok()?;
-    let m: i64 = iso.get(5..7)?.parse().ok()?;
-    let d: i64 = iso.get(8..10)?.parse().ok()?;
-    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
-        return None;
-    }
-    // Howard Hinnant's days_from_civil.
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    Some(era * 146_097 + doe - 719_468)
-}
-
 /// A cache entry read within `max_days` of `now` (ISO).
 pub fn fresh(entry: &CacheEntry, now: &str, max_days: u64) -> bool {
-    match (epoch_days(&entry.checked_at), epoch_days(now)) {
+    use video_tags::timefmt::day_of;
+    match (day_of(&entry.checked_at), day_of(now)) {
         (Some(then), Some(now)) => now - then < max_days as i64,
         _ => false,
     }
@@ -192,11 +176,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn counts_days() {
-        assert_eq!(epoch_days("1970-01-01T00:00:00Z"), Some(0));
-        assert_eq!(epoch_days("2026-11-17T18:00:00.000Z"), Some(20_774));
-        assert_eq!(epoch_days("2024-03-01"), Some(19_783));
-        assert_eq!(epoch_days("nope"), None);
+    fn a_cache_entry_is_fresh_for_max_days() {
         let entry = CacheEntry {
             checked_at: "2026-10-20T00:00:00Z".into(),
             detail: Detail::default(),
