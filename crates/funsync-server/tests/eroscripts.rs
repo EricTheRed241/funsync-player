@@ -8,7 +8,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::time::{Duration, Instant};
 
-use common::Kill;
+use common::{Kill, call};
 use serde_json::{Value, json};
 
 /// The fake forum: canned answers by method + path.
@@ -300,25 +300,6 @@ fn session_check_auto_match_and_zip() {
     assert_eq!(code, 409);
     let m = until(port, "/api/eroscripts/matches", |v| v["scriptless"] == 0);
     assert_eq!(m["matches"], json!({}));
-}
-
-fn call(port: u16, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
-    let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
-    let body = body.map(|b| b.to_string()).unwrap_or_default();
-    write!(
-        s,
-        "{method} {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
-        body.len()
-    )
-    .unwrap();
-    let mut buf = Vec::new();
-    s.read_to_end(&mut buf).unwrap();
-    let split = buf.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
-    let status = String::from_utf8_lossy(&buf[9..12]).parse().unwrap();
-    (
-        status,
-        serde_json::from_slice(&buf[split + 4..]).unwrap_or(Value::Null),
-    )
 }
 
 #[test]

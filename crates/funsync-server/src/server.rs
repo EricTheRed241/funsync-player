@@ -514,8 +514,8 @@ async fn health() -> impl IntoResponse {
     Json(json!({ "status": "ok", "app": "funsync-server" }))
 }
 
-/// The server's own status, plus the old backend's device part (`issues`,
-/// `devices`, `session`, `phone`, `backend`, `desktop`).
+/// The server's own status, plus the device part (`issues`, `devices`,
+/// `session`, `phone`, `backend`).
 async fn status(State(st): State<Arc<AppState>>) -> impl IntoResponse {
     let mut out = crate::devices::status(&st).await;
     let lib = st.library.read().await;

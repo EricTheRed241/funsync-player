@@ -5,7 +5,7 @@
 //! `<userData>/pornstar-tags.json` from the library (applied tags per video,
 //! every performer's scene count), which the app merges into
 //! `library.scriptTags` on every scan, next to video-tags.json
-//! (renderer/js/video-tags.js). The CLI never writes config.json or the
+//! (the server's `prefs/tags.rs`). The CLI never writes config.json or the
 //! library.
 
 pub mod cli;

@@ -1,11 +1,11 @@
-//! The scheduler the desktop app starts (`job-runner serve`). Every 20 s it
+//! The scheduler `funsync-server --supervise` starts (`job-runner serve`). Every 20 s it
 //! starts the jobs whose `schedule` (jobs.json) came round, as `job-runner run
 //! <job> --scheduled`, and the jobs asked for with `job-runner start`
 //! (`requests/<job>`; jobs without a schedule are started this way, by Orca
 //! automations), as `job-runner run <job> --requested`. Each run gets its own
-//! process group, so it carries on when the app (and with it the scheduler)
+//! process group, so it carries on when the server (and with it the scheduler)
 //! quits or restarts, or when whatever asked for it goes away (an Orca
-//! automation's agent session). Started from the app, the runs get the app's
+//! automation's agent session). Started from the server, the runs get its
 //! macOS permissions (Documents, the library drive).
 //!
 //! A scheduled time that passes while the job runs (or while the scheduler is

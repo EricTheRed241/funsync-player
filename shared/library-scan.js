@@ -1,15 +1,12 @@
 'use strict';
 
 // Library scan: walk the source folders and pair every video with its
-// funscript, variants and subtitle. Shared by the `scan-directory` IPC
-// handler and by CLI tools (scripts/eroscripts-sync.mjs) so both see the
-// same pairing. No Electron dependency.
+// funscript, variants and axis companions, for the JS CLIs
+// (scripts/eroscripts-sync.mjs).
 
 const path = require('path');
 const fs = require('fs');
 const { underscoreVariant } = require('./script-variant');
-const { isFaptapThumbnailUrl } = require('./faptap-thumbnail');
-const { isRule34videoPosterUrl } = require('./rule34video-thumbnail');
 
 // macOS Finder AppleDouble resource-fork sidecars (`._Video.mp4`).
 // Leading basename prefix only — `foo._bar.mp4` is a real file and is kept.
@@ -18,51 +15,26 @@ function isAppleDoubleSidecar(name) {
   return typeof name === 'string' && name.startsWith('._');
 }
 
-/**
- * Hand the main process's event loop back for one turn.
- *
- * The library scan does the directory walk asynchronously, but then runs a
- * dozen SYNCHRONOUS passes over the full entry list. On a large or networked
- * library that is one long block on the main thread, which freezes everything
- * the main process owns — including modal dialogs, which is how Dave hit it
- * (2026-08-11: "everything just freezes, on the modal as well").
- *
- * `setImmediate` yields after I/O callbacks, so pending IPC and window paints
- * get serviced between passes. It converts one long freeze into several short
- * ones; it does not make the scan faster, and it cannot help WITHIN a single
- * pass over a huge list — see the chunked loop below for that.
- */
-const yieldTick = () => new Promise((resolve) => setImmediate(resolve));
-
 // Axis suffixes the scan pairs as companions (`Title.twist.funscript`).
 const AXIS_SUFFIXES = new Set(['surge','sway','twist','roll','pitch','vib','lube','pump','suction','valve']);
 const VIDEO_EXTS = ['.mp4', '.m4v', '.mkv', '.webm', '.avi', '.mov', '.mp3', '.wav', '.ogg', '.flac', '.m4a'];
+// Not paired by the scan; rejected-videos.js deletes them with their video.
 const SUBTITLE_EXTS = ['.srt', '.vtt'];
-// The scouts' per-scene records: the EroScripts post (eroscripts:scout) and
-// the FapTap scene (faptap:scout) a Discovery scene came from.
-const SCOUT_SIDECAR = 'eroscripts.json';
-const FAPTAP_SIDECAR = 'faptap.json';
 
 const SILENT_LOG = { info() {}, warn() {} };
 
 /**
  * @param {string|string[]} dirPathOrPaths one source folder or several
- * @param {Record<string,string>} [sourceMap] source path → display name
  * @param {{log?: {info: Function, warn: Function}}} [opts]
- * @returns {Promise<{videos: object[], unmatchedFunscripts: object[],
- *   unmatchedSubtitles: object[], allFunscripts: object[], failedPaths: string[]}>}
+ * @returns {Promise<{videos: object[], unmatchedFunscripts: object[], failedPaths: string[]}>}
  */
-async function scanLibrary(dirPathOrPaths, sourceMap, { log = SILENT_LOG } = {}) {
-  // Accept a single path or array of paths (multi-source)
-  // sourceMap: optional { path: sourceName } mapping for VR content server grouping
+async function scanLibrary(dirPathOrPaths, { log = SILENT_LOG } = {}) {
   const dirPaths = Array.isArray(dirPathOrPaths) ? dirPathOrPaths : [dirPathOrPaths];
-  const dirPath = dirPaths[0]; // for backward compat logging
-  const _sourceMap = sourceMap || {};
+  const dirPath = dirPaths[0];
   const FUNSCRIPT_EXT = '.funscript';
 
   // Canonicalise a path for cross-source dedup: forward slashes, lowercased
-  // drive letter. Matches renderer/js/path-utils.js::canonicalPath so the
-  // settings overlap warning and the scan dedup agree on identity.
+  // drive letter, no trailing slash.
   const canonicalise = (p) => {
     if (!p) return '';
     let out = String(p).replace(/\\/g, '/');
@@ -128,7 +100,6 @@ async function scanLibrary(dirPathOrPaths, sourceMap, { log = SILENT_LOG } = {})
   const videoBaseLocal = new Set();  // dir + '\0' + normalizedBase
   const videoBaseGlobal = new Set(); // normalizedBase
   const videoStemsByDir = new Map(); // dir → raw basenames, for `Title_label` variants
-  await yieldTick();
   for (const entry of entries) {
     if (!entry.isFile()) continue;
     const vext = path.extname(entry.name).toLowerCase();
@@ -144,7 +115,6 @@ async function scanLibrary(dirPathOrPaths, sourceMap, { log = SILENT_LOG } = {})
 
   // Collect all funscripts with variant/axis classification
   const funscriptList = [];
-  await yieldTick();
   for (const entry of entries) {
     if (!entry.isFile()) continue;
     const ext = path.extname(entry.name).toLowerCase();
@@ -234,13 +204,11 @@ async function scanLibrary(dirPathOrPaths, sourceMap, { log = SILENT_LOG } = {})
   // ambiguous variant's `videoBase`.
   const siblingBasesLocal = new Set();
   const siblingBasesGlobal = new Set();
-  await yieldTick();
   for (const fs of funscriptList) {
     if (fs.isAxis || fs.isAmbiguousDotVariant) continue;
     siblingBasesLocal.add(fs.dir + '\0' + fs.videoBase);
     siblingBasesGlobal.add(fs.videoBase);
   }
-  await yieldTick();
   for (const fs of funscriptList) {
     if (!fs.isAmbiguousDotVariant) continue;
     const localKey = fs.dir + '\0' + fs.videoBase;
@@ -260,7 +228,6 @@ async function scanLibrary(dirPathOrPaths, sourceMap, { log = SILENT_LOG } = {})
   // Build two maps: same-directory (preferred) and global (fallback)
   const funscriptMapLocal = new Map(); // dir+base → fs
   const funscriptMapGlobal = new Map(); // base → fs
-  await yieldTick();
   for (const fs of funscriptList) {
     const localKey = fs.dir + '\0' + fs.videoBase;
     const globalKey = fs.videoBase;
@@ -270,7 +237,6 @@ async function scanLibrary(dirPathOrPaths, sourceMap, { log = SILENT_LOG } = {})
     }
   }
   // Fallback: if no default variant, use first matching
-  await yieldTick();
   for (const fs of funscriptList) {
     const localKey = fs.dir + '\0' + fs.videoBase;
     const globalKey = fs.videoBase;
@@ -280,26 +246,8 @@ async function scanLibrary(dirPathOrPaths, sourceMap, { log = SILENT_LOG } = {})
     }
   }
 
-  // Collect subtitle basenames — local (same-dir) and global maps
-  const subtitleMapLocal = new Map();
-  const subtitleMapGlobal = new Map();
-  await yieldTick();
-  for (const entry of entries) {
-    if (!entry.isFile()) continue;
-    const ext = path.extname(entry.name).toLowerCase();
-    if (SUBTITLE_EXTS.includes(ext)) {
-      const baseName = normalizeName(path.basename(entry.name, ext));
-      const dir = entryDir(entry);
-      const localKey = dir + '\0' + baseName;
-      const sub = { name: entry.name, path: entryPath(entry), dir, _used: false };
-      if (!subtitleMapLocal.has(localKey)) subtitleMapLocal.set(localKey, sub);
-      if (!subtitleMapGlobal.has(baseName)) subtitleMapGlobal.set(baseName, sub);
-    }
-  }
-
-  // Build video list with funscript + subtitle + variant pairing
+  // Build video list with funscript + variant pairing
   const videos = [];
-  await yieldTick();
   for (const entry of entries) {
     if (!entry.isFile()) continue;
     const ext = path.extname(entry.name).toLowerCase();
@@ -313,11 +261,6 @@ async function scanLibrary(dirPathOrPaths, sourceMap, { log = SILENT_LOG } = {})
     const fsEntry = funscriptMapLocal.get(localKey) || funscriptMapGlobal.get(baseName) || null;
     const funscriptPath = fsEntry ? fsEntry.path : null;
     if (fsEntry) fsEntry._used = true;
-
-    // Subtitle: prefer same directory, fall back to global
-    const subEntry = subtitleMapLocal.get(localKey) || subtitleMapGlobal.get(baseName) || null;
-    const subtitlePath = subEntry ? subEntry.path : null;
-    if (subEntry) subEntry._used = true;
 
     // Collect variants: same directory first, then global matches
     const variants = [];
@@ -344,92 +287,18 @@ async function scanLibrary(dirPathOrPaths, sourceMap, { log = SILENT_LOG } = {})
       return a.label.localeCompare(b.label);
     });
 
-    // Resolve source name from sourceMap (match longest prefix)
-    const fullPath = entryPath(entry);
-    let sourceName = '';
-    for (const [srcPath, srcName] of Object.entries(_sourceMap)) {
-      if (fullPath.startsWith(srcPath) && srcPath.length > sourceName.length) {
-        sourceName = srcName;
-      }
-    }
-
     videos.push({
       name: entry.name,
-      path: fullPath,
+      path: entryPath(entry),
       ext,
       hasFunscript: funscriptPath !== null,
       funscriptPath,
-      hasSubtitle: subtitlePath !== null,
-      subtitlePath,
-      // Pass ALL detected variants through, even a single one. The
-      // renderer decides whether to SHOW the switcher (it hides the
-      // dropdown when the combined auto+manual count is < 2), and it
-      // combines these with manually-associated variants — so dropping a
-      // lone auto variant here used to hide the switcher for a video that
-      // had 1 auto script + 1 manual variant (2 real scripts). It also
-      // preserved the real label/path instead of a synthesised "Default".
       variants,
-      sourceName: sourceName || path.basename(path.dirname(fullPath)) || 'Library',
-      // `dateAdded` is populated in a batched stat pass below. Using `mtimeMs`
-      // as a pragmatic "date added" proxy — cross-platform reliable (unlike
-      // birthtimeMs on Linux ext4). Users typically want "recently appeared
-      // in my folder", which matches mtime for fresh-dropped files.
-      dateAdded: 0,
-      // File size in bytes, from the same stat pass (the library overview's
-      // capacity total); 0 when the stat failed.
-      size: 0,
     });
   }
 
-  // Batched stat pass to fill `dateAdded` and `size`. Runs all stats in
-  // parallel (libuv's thread pool naturally caps concurrency). Typical cost
-  // for 1000 videos: ~10-50ms on SSD, ~100-500ms on HDD. Failures fall back
-  // to 0, which sorts to the "oldest" end of the list.
-  await Promise.all(videos.map(async (v) => {
-    try {
-      const st = await fs.promises.stat(v.path);
-      v.dateAdded = st.mtimeMs || 0;
-      v.size = st.size || 0;
-    } catch {
-      v.dateAdded = 0;
-    }
-  }));
-
-  // Discovery scenes carry where they came from in a sidecar: the EroScripts
-  // post in `eroscripts.json` (scripts/eroscripts-scout.mjs), the FapTap
-  // scene in `faptap.json` (scripts/faptap-scout.mjs). Attach it so the
-  // renderer can record the tags like a download from the app.
-  const sidecarDirs = new Map();
-  for (const e of entries) {
-    if (!e.isFile() || (e.name !== SCOUT_SIDECAR && e.name !== FAPTAP_SIDECAR)) continue;
-    const dir = path.resolve(entryDir(e));
-    if (!sidecarDirs.has(dir)) sidecarDirs.set(dir, []);
-    sidecarDirs.get(dir).push(e.name);
-  }
-  const fold = (s) => String(s).normalize('NFC').toLowerCase();
-  const cleanTags = (tags) => (Array.isArray(tags) ? tags.filter((t) => typeof t === 'string' && t.trim()) : []);
-  await Promise.all(videos.map((v) => {
-    const dir = path.dirname(v.path);
-    return Promise.all((sidecarDirs.get(path.resolve(dir)) || []).map(async (name) => {
-      try {
-        const rec = JSON.parse(await fs.promises.readFile(path.join(dir, name), 'utf8'));
-        if (rec?.file && fold(rec.file) !== fold(v.name)) return;
-        const url = typeof rec?.url === 'string' ? rec.url : null;
-        if (name === SCOUT_SIDECAR && rec?.topicId != null) {
-          v.eroscripts = { topicId: rec.topicId, url, tags: cleanTags(rec.tags) };
-          // rule34video's cover when the video came from there (renderer/js/eroscripts-preview.js), that link only.
-          if (isRule34videoPosterUrl(rec.posterUrl)) v.eroscripts.posterUrl = rec.posterUrl;
-        } else if (name === FAPTAP_SIDECAR && rec?.faptapId != null && rec.faptapId !== '') {
-          v.faptap = { faptapId: String(rec.faptapId), url, tags: cleanTags(rec.tags) };
-          // FapTap's thumbnail (renderer/js/eroscripts-preview.js), FapTap hosts only.
-          if (isFaptapThumbnailUrl(rec.thumbnailUrl)) v.faptap.thumbnailUrl = rec.thumbnailUrl;
-        }
-      } catch { /* unreadable sidecar: no source for this video */ }
-    }));
-  }));
-
   // Fuzzy match pass: pair unmatched videos with high-confidence funscript matches
-  // Uses token overlap (Jaccard index) — same logic as renderer fuzzy-match.js
+  // Uses token overlap (Jaccard index)
   const fuzzyTokenize = (s) => s.toLowerCase().replace(/[_.\-()[\]{}]/g, ' ').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
   const fuzzyScore = (a, b) => {
     const tokA = new Set(fuzzyTokenize(a));
@@ -493,7 +362,6 @@ async function scanLibrary(dirPathOrPaths, sourceMap, { log = SILENT_LOG } = {})
 
   // Collect unmatched funscripts (not paired to any video)
   const unmatchedFunscripts = [];
-  await yieldTick();
   for (const fs of funscriptList) {
     if (!fs._used) {
       unmatchedFunscripts.push({ name: fs.name, path: fs.path });
@@ -501,28 +369,11 @@ async function scanLibrary(dirPathOrPaths, sourceMap, { log = SILENT_LOG } = {})
   }
   unmatchedFunscripts.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
 
-  // Collect unmatched subtitles
-  const unmatchedSubtitles = [];
-  for (const subEntry of subtitleMapGlobal.values()) {
-    if (!subEntry._used) {
-      unmatchedSubtitles.push({ name: subEntry.name, path: subEntry.path });
-    }
-  }
-  unmatchedSubtitles.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
-
-  // Collect all funscripts for multi-axis dropdowns
-  const allFunscripts = [];
-  await yieldTick();
-  for (const fs of funscriptList) {
-    allFunscripts.push({ name: fs.name, path: fs.path });
-  }
-  allFunscripts.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
-
   // Sort alphabetically
   videos.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
-  log.info(`[Library] Result: ${videos.length} videos, ${unmatchedFunscripts.length} unmatched fs, ${allFunscripts.length} total fs (${Date.now() - scanStart}ms total)`);
+  log.info(`[Library] Result: ${videos.length} videos, ${unmatchedFunscripts.length} unmatched fs (${Date.now() - scanStart}ms total)`);
 
-  return { videos, unmatchedFunscripts, unmatchedSubtitles, allFunscripts, failedPaths };
+  return { videos, unmatchedFunscripts, failedPaths };
 }
 
 module.exports = { scanLibrary, isAppleDoubleSidecar, AXIS_SUFFIXES, VIDEO_EXTS, SUBTITLE_EXTS };

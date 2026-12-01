@@ -6,7 +6,7 @@
 //
 // Two scenes can only be the same video with the same projection and
 // orientation (VR stays apart from flat, portrait from landscape; the
-// backend's stereo check decides VR when it has looked at the file). Titles
+// server's stereo check decides VR when it has looked at the file). Titles
 // match once quality, script-variant and projection words are dropped (the
 // shorter title's words all appear in the longer one, so `Rina` never matches
 // `Yixuan`; `Extreme` and `Hard` are dropped; genre words like `VAM` alone
@@ -150,7 +150,7 @@ function vrShape(width, height) {
 }
 
 /**
- * VR or flat, portrait or landscape. `vr` given (the backend's stereo check,
+ * VR or flat, portrait or landscape. `vr` given (the server's stereo check,
  * see scene-probe.mjs stereoVr) wins; else a name marker or the picture's
  * shape. `portrait` is null when the size is unknown.
  */

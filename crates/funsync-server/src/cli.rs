@@ -15,10 +15,9 @@ Usage:
 
 serve    Serve http://127.0.0.1:<port>/ (default 5300) and scan the library
          at start. --lan listens on every interface; other devices then need
-         the access PIN when the old app's access-pin.json sets one.
-         --supervise also runs the local sites of deploy/sites.json and the
-         job runner, as the desktop app does (a site already running is left
-         alone).
+         the access PIN when <userData>/access-pin.json (npm run access:pin)
+         sets one. --supervise also runs the local sites of deploy/sites.json
+         and the job runner (a site already running is left alone).
 import   Copy library sources, playlists, categories and ratings from the old
          app's config.json (read-only) into <data-dir>/library.json.
          Refuses to replace an earlier import without --force.

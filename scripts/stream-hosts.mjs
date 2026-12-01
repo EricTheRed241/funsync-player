@@ -51,8 +51,8 @@ export function rule34videoLinks(hrefs) {
  * The cover of a rule34video video page, the image the site shows for it:
  * `https://rule34video.com/contents/videos_screenshots/<id rounded down to
  * 1000>/<id>/preview.jpg` (public, no token). The scout writes it into the
- * scene's `eroscripts.json` (`posterUrl`) and the app makes it the
- * library thumbnail (shared/rule34video-thumbnail.js). null when
+ * scene's `eroscripts.json` (`posterUrl`) and the server makes it the
+ * library thumbnail (crates/funsync-server/src/posters.rs). null when
  * `pageUrl` isn't a video page.
  */
 export function rule34videoPosterUrl(pageUrl) {

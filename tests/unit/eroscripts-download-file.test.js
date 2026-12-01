@@ -1,7 +1,6 @@
 /**
  * @vitest-environment node
- * No DOM required — skips jsdom construction. See notes/CLAUDE.md
- * "Test environments" before changing this or adding DOM here.
+ * No DOM required — skips jsdom construction.
  */
 // EroScriptsAPI.downloadFile must not replace an existing file unless told
 // to: the renderer asks the user first, and a file that appears between

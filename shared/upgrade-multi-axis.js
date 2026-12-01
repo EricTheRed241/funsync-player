@@ -15,7 +15,7 @@
 // motion-source.js.
 
 import { generateAxisActions, shapeGeneratedValue, axisPhase, createNoise1D } from './motion-source.js';
-import { getBaseName, detectCompanionFiles } from './multi-axis.js';
+import { getBaseName } from './multi-axis.js';
 import { buildCompanionFiles } from './embedded-multi-axis.js';
 import { generateGuided } from './guided-axis.js';
 
@@ -84,18 +84,6 @@ export function resolveUpgradeAxes(enabledTcodes) {
     if (enabled.has(axis.tcode) || enabled.has(axis.suffix)) extra.push(axis);
   }
   return [...DEFAULT_UPGRADE_AXES, ...extra];
-}
-
-/**
- * Suffixes already present as companions of `primaryPath` in `allFiles`.
- * @param {string} primaryPath
- * @param {string[]} allFiles
- * @returns {Set<string>}
- */
-export function existingSuffixesFromFiles(primaryPath, allFiles) {
-  return new Set(
-    detectCompanionFiles(primaryPath, allFiles).map((c) => c.axis.suffix),
-  );
 }
 
 /**

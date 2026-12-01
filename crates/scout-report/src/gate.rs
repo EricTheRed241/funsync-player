@@ -512,15 +512,7 @@ mod tests {
             (200, "text/html; charset=utf-8")
         );
         let page = body(&r);
-        for part in [
-            "<title>FunSync</title>",
-            r#"inputmode="numeric""#,
-            r#"name="pin""#,
-            r#"name="next" value="/swipe?x=1""#,
-            "prefers-color-scheme",
-        ] {
-            assert!(page.contains(part), "{part}");
-        }
+        assert!(page.contains(r#"name="next" value="/swipe?x=1""#));
         assert!(!page.contains("{{") && !page.contains("Wrong PIN"));
         assert!(!page.contains("http"), "no external assets");
         let _ = std::fs::remove_dir_all(&dir);

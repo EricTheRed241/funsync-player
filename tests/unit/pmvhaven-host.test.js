@@ -1,7 +1,6 @@
 /**
  * @vitest-environment node
- * No DOM required — skips jsdom construction. See notes/CLAUDE.md
- * "Test environments" before changing this or adding DOM here.
+ * No DOM required — skips jsdom construction.
  */
 // pmvhaven.com videos as video files for npm run eroscripts:scout
 // (scripts/stream-hosts.mjs): the links a post holds, the API's video, the

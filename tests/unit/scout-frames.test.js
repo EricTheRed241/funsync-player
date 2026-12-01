@@ -1,7 +1,6 @@
 /**
  * @vitest-environment node
- * No DOM required — skips jsdom construction. See notes/CLAUDE.md
- * "Test environments" before changing this or adding DOM here.
+ * No DOM required — skips jsdom construction.
  */
 // Frames for the swipe deck (scripts/scout-frames.mjs, npm run eroscripts:scout -- --frames):
 // the one-eye crop per video name, the frame times, which free source each host gives (never

@@ -1,7 +1,6 @@
 /**
  * @vitest-environment node
- * No DOM required — skips jsdom construction. See notes/CLAUDE.md
- * "Test environments" before changing this or adding DOM here.
+ * No DOM required — skips jsdom construction.
  */
 // VRBangers member downloads (scripts/vrbangers-lib.mjs): which signed links
 // of a scene page's __NUXT_DATA__ belong to the scene, which quality is taken,

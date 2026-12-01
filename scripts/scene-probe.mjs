@@ -3,8 +3,8 @@
 // `<userData>/scene-probe-cache.json` by path, size and mtime so a library
 // of hundreds of videos is read once. Frame hashes `npm run dedupe:scenes`
 // takes are cached the same way in `<userData>/scene-frame-cache.json`.
-// Whether a video is VR comes from the backend's stereo check
-// (`<userData>/vr-stereo-cache.json`, backend/services/stereo_detect.py,
+// Whether a video is VR comes from the server's stereo check
+// (`<userData>/vr-stereo-cache.json`, crates/funsync-server/src/stereo.rs,
 // only read here) when it has looked at the file. Used by `npm run
 // dedupe:scenes` and the FapTap scout.
 
@@ -52,14 +52,14 @@ export function writeFrameCache(userData, cache) {
   writeCache(frameCachePath(userData), cache);
 }
 
-/** The backend's stereo check results by path (`vr-stereo-cache.json` entries); `{}` without one. */
+/** The server's stereo check results by path (`vr-stereo-cache.json` entries); `{}` without one. */
 export function readStereoCache(userData) {
   const entries = readJson(path.join(userData, 'vr-stereo-cache.json')).entries;
   return entries && typeof entries === 'object' ? entries : {};
 }
 
 /**
- * VR by the backend's look at the frames: true for two eyes side by side,
+ * VR by the server's look at the frames: true for two eyes side by side,
  * false for one picture (a VR-shaped or VR-named frame too), undefined when
  * it has no current answer for `file` (not looked at, undecided, or the file
  * changed since).

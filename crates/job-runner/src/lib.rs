@@ -1,5 +1,5 @@
 //! `npm run jobs -- <command>`: FunSync's jobs on this Mac (`deploy/jobs.json`),
-//! run by a scheduler the desktop app starts: at their `schedule`, else when
+//! run by a scheduler `funsync-server --supervise` starts: at their `schedule`, else when
 //! asked with `start` (Orca automations).
 
 pub mod exec;
@@ -15,19 +15,20 @@ use std::path::{Path, PathBuf};
 
 pub const USAGE: &str = "\
 Usage: npm run jobs -- <command> [options]
-FunSync's jobs on this Mac (deploy/jobs.json), run by the scheduler the desktop
-app starts, so jobs get the app's access to Documents and the library drive. A
-job with a `schedule` (cron: minute hour day-of-month month day-of-week, local
-time) is started by the scheduler then; the others by `start` (Orca automations).
+FunSync's jobs on this Mac (deploy/jobs.json), run by the scheduler that
+`funsync-server --supervise` starts, so jobs get the server's access to
+Documents and the library drive. A job with a `schedule` (cron: minute hour
+day-of-month month day-of-week, local time) is started by the scheduler then;
+the others by `start` (Orca automations).
   status               every job: its schedule and next run, running or its last run
   start <job>          have the app's scheduler run a job now (it starts within 20 s,
                        outside this terminal; exit 2 when it's already running,
                        1 when the scheduler isn't running)
   run <job>            run a job now in this terminal and wait for it (exit code: the job's)
   logs <job>           print the job's latest log
-  serve                the scheduler (the desktop app starts it; one per data folder)
+  serve                the scheduler (funsync-server --supervise starts it; one per data folder)
 Options:
-  --user-data <dir>    app data folder (default: $FUNSYNC_USER_DATA, else the desktop app's)
+  --user-data <dir>    app data folder (default: $FUNSYNC_USER_DATA, else ~/Library/Application Support/funsync-player)
   --jobs <file>        job definitions instead of the built-in deploy/jobs.json
 Exit codes: 0 done, 1 error, 2 work left or already running, 3 a login expired.
 Files: <userData>/job-runner/ (state, locks, requests/, logs/<job>/).
@@ -136,7 +137,7 @@ pub fn run(args: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
         "run" => find(&opts.target).map(|job| exec::run(&user_data, job, opts.trigger, out)),
         "start" => find(&opts.target).and_then(|job| {
             if exec::holder_at(&state::dir(&user_data).join("serve.lock")).is_none() {
-                return Err("The scheduler isn't running (the desktop app starts it); `run` runs a job here instead.".into());
+                return Err("The scheduler isn't running (funsync-server --supervise starts it); `run` runs a job here instead.".into());
             }
             if let Some(h) = exec::holder(&user_data, &job.name) {
                 let _ = writeln!(out, "{} is already running ({h}).", job.name);
@@ -182,7 +183,7 @@ fn status(user_data: &Path, jobs: &[jobs::Job], out: &mut dyn Write) {
         Some(h) => writeln!(out, "Scheduler: running ({h})"),
         None => writeln!(
             out,
-            "Scheduler: not running (the desktop app starts it); `start` won't work"
+            "Scheduler: not running (funsync-server --supervise starts it); `start` won't work"
         ),
     };
     match exec::missing_sources(user_data) {

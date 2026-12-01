@@ -3,23 +3,22 @@
 // hand-made axes, known artist, favourite artist, likes, 2D hentai) plus the
 // tag scores.
 //
-// One implementation for everything that ranks: the EroScripts and FapTap
-// scouts order their candidates by it (scripts/eroscripts-scout-lib.mjs
-// re-exports it), and the app scores every library scene with it after each
-// scan (library-scores.js), so a scene ranks in the library as its post did
-// in the scouting. Tag scores start from TAG_SCORE_GROUPS (creampie, riding,
-// music, POV, monster, feet, FFM) and the user changes them per tag
-// (`library.tagScores`, set from the web remote's Tags view); the favourite
-// artist bonus is RANKING.favouriteArtist or the user's
-// `library.favouriteArtistScore` (favourite-artists.js). Callers pass both in
-// (`scoring`). Pure and renderer-safe: no Node imports.
+// The EroScripts and FapTap scouts order their candidates by it
+// (scripts/eroscripts-scout-lib.mjs re-exports it); the server scores every
+// library scene by the same rules (crates/funsync-server/src/prefs/score.rs),
+// so a scene ranks in the library as its post did in the scouting. Tag scores
+// start from TAG_SCORE_GROUPS (creampie, riding, music, POV, monster, feet,
+// FFM) and the user changes them per tag (`library.tagScores`, set from the
+// web remote's Tags view); the favourite artist bonus is
+// RANKING.favouriteArtist or the user's `library.favouriteArtistScore`
+// (favourite-artists.js). Callers pass both in (`scoring`).
 
 import {
   FEET_TAGS, FEET_TITLE, FFM_TAGS, FFM_TITLE, FLAT_HENTAI_TAGS, MONSTER_TAGS, MONSTER_TITLE, RANKING, TAG_SCORE_GROUPS, THREE_D_TAGS, THREE_D_TITLE,
   WEREWOLF_TOKEN,
 } from './content-preferences.js';
 
-/** Tag scores run from -TAG_SCORE_MAX to +TAG_SCORE_MAX in TAG_SCORE_STEP steps (backend copy: services/library_edits.py). */
+/** Tag scores run from -TAG_SCORE_MAX to +TAG_SCORE_MAX in TAG_SCORE_STEP steps (server copy: prefs/score.rs). */
 export const TAG_SCORE_MAX = 10;
 export const TAG_SCORE_STEP = 0.5;
 
@@ -47,21 +46,6 @@ const GROUP_OF = new Map(TAG_SCORE_GROUPS.flatMap((g) => g.tags.map((t) => [tagK
 
 /** Every grouped tag's starting score (its group's). */
 export const DEFAULT_TAG_SCORES = Object.freeze(Object.fromEntries([...GROUP_OF].map(([tag, g]) => [tag, g.score])));
-
-/**
- * What the web remote's Tags view shows besides the scores: each grouped
- * tag's group name, and the built-in RANKING weights that aren't about a
- * tag (read-only there).
- */
-export function tagScoreInfo() {
-  return {
-    groups: Object.fromEntries([...GROUP_OF].map(([tag, g]) => [tag, g.name])),
-    rules: {
-      multiAxis: RANKING.multiAxis, vr: RANKING.vr, artistInLibrary: RANKING.artistInLibrary, favouriteArtist: RANKING.favouriteArtist,
-      likes: RANKING.likesMax, hentaiOnly: -RANKING.hentaiOnly,
-    },
-  };
-}
 
 /**
  * Every tag's score: DEFAULT_TAG_SCORES with the user's changes

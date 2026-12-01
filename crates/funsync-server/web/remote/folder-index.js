@@ -1,9 +1,7 @@
 // Folder-tree index for the web-remote "Browse by Folder" view.
 //
-// Direct port of renderer/js/folder-index.js (plus the one helper it
-// imported from path-utils.js). Kept as a pure module so it stays easy
-// to test and mirror against the desktop version — if you change one,
-// port to the other.
+// Ported from the old desktop app. Kept as a pure module so it stays easy
+// to test.
 
 /**
  * Normalise a filesystem path for comparison:
@@ -135,8 +133,7 @@ export function descendantsOf(index, folderPath) {
  * Used by mobile collection detail to show "this collection lives in X"
  * so users can jump into folder-browse at that location.
  *
- * Port of renderer/js/path-utils.js::commonAncestorOfFiles — kept here
- * to avoid adding another module file.
+ * Kept here to avoid adding another module file.
  */
 export function commonAncestorOfFiles(filePaths) {
   if (!filePaths || filePaths.length === 0) return '';

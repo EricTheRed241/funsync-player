@@ -1,27 +1,23 @@
 #!/usr/bin/env node
 // npm run eroscripts:sync — link library videos to their EroScripts posts.
 //
-// Reads the desktop app's config (library sources, EroScripts session) but
-// never writes it: the app owns config.json and may be running. Links go to
-// `<userData>/eroscripts-links.json`, which the app merges into
-// `library.scriptTags` on its next library scan; the EroScripts preview
+// Reads the funsync-player config (library sources, EroScripts session) but
+// never writes it: the server owns config.json and may be running. Links go to
+// `<userData>/eroscripts-links.json`, which the server merges into
+// `library.scriptTags` on its next library scan; its EroScripts preview
 // batch then covers the linked videos. See scripts/eroscripts-sync-lib.mjs.
 //
 //   npm run eroscripts:sync -- [--dry-run] [--refresh] [--limit N]
 //       [--stale-days N] [--install-axes] [--archive <dir>] [--report <file>]
 //       [--user-data <dir>]
-//   npm run eroscripts:sync -- --install-schedule 3d
-//   npm run eroscripts:sync -- --uninstall-schedule
 //
 // Exit codes: 0 done, 1 error, 2 rate limited (progress saved), 3 not logged
 // in / session expired.
 
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
 
 // shared/*.js is ESM inside a CommonJS package. Re-exec once so Node does
 // not print MODULE_TYPELESS_PACKAGE_JSON on every run.
@@ -49,10 +45,8 @@ const USAGE = `Usage: npm run eroscripts:sync -- [options]
   --archive <dir>        where --install-axes archives generated companions
                          (default <library parent>/Archive/_pruned-<date>)
   --report <file>        report path (.md or .json; default <userData>/eroscripts-sync-report.md)
-  --user-data <dir>      app data folder (default: $FUNSYNC_USER_DATA, else the desktop app's)
-  --only <text>          check only videos whose path contains <text> (case-insensitive)
-  --install-schedule 3d  run every 3 days via launchd (macOS); also 12h, 90m
-  --uninstall-schedule   remove the launchd schedule`;
+  --user-data <dir>      app data folder (default: $FUNSYNC_USER_DATA, else the funsync-player userData folder)
+  --only <text>          check only videos whose path contains <text> (case-insensitive)`;
 
 function parseArgs(argv) {
   const opts = { dryRun: false, refresh: false, retry: false, limit: Infinity, staleDays: lib.DEFAULT_STALE_DAYS, installAxes: false };
@@ -67,14 +61,12 @@ function parseArgs(argv) {
       case '--refresh': opts.refresh = true; break;
       case '--retry': opts.retry = true; break;
       case '--install-axes': opts.installAxes = true; break;
-      case '--uninstall-schedule': opts.uninstallSchedule = true; break;
       case '--limit': opts.limit = Number(value(i, a)); i++; break;
       case '--stale-days': opts.staleDays = Number(value(i, a)); i++; break;
       case '--archive': opts.archive = path.resolve(value(i, a)); i++; break;
       case '--report': opts.report = path.resolve(value(i, a)); i++; break;
       case '--user-data': opts.userData = path.resolve(value(i, a)); i++; break;
       case '--only': opts.only = value(i, a).toLowerCase(); i++; break;
-      case '--install-schedule': opts.installSchedule = value(i, a); i++; break;
       case '-h': case '--help': opts.help = true; break;
       default: throw new Error(`Unknown option: ${a}`);
     }
@@ -82,41 +74,6 @@ function parseArgs(argv) {
   if (!(opts.limit > 0)) throw new Error('--limit must be a positive number');
   if (!(opts.staleDays >= 0)) throw new Error('--stale-days must be 0 or more');
   return opts;
-}
-
-const plistPath = () => path.join(os.homedir(), 'Library', 'LaunchAgents', `${lib.LAUNCHD_LABEL}.plist`);
-const launchctl = (...args) => spawnSync('launchctl', args, { encoding: 'utf8' });
-
-function installSchedule(interval, userData) {
-  if (process.platform !== 'darwin') throw new Error('--install-schedule uses launchd and works on macOS only.');
-  const seconds = lib.parseInterval(interval);
-  if (!seconds) throw new Error(`--install-schedule: "${interval}" is not an interval like 3d, 12h or 90m.`);
-  const scriptPath = fileURLToPath(import.meta.url);
-  const logDir = path.join(userData, 'logs');
-  fs.mkdirSync(logDir, { recursive: true });
-  const plist = lib.launchdPlist({
-    nodePath: process.execPath,
-    scriptPath,
-    workingDirectory: path.dirname(path.dirname(scriptPath)),
-    intervalSeconds: seconds,
-    logPath: path.join(logDir, 'eroscripts-sync.log'),
-  });
-  const target = plistPath();
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  const domain = `gui/${process.getuid()}`;
-  launchctl('bootout', `${domain}/${lib.LAUNCHD_LABEL}`); // replace an older schedule
-  fs.writeFileSync(target, plist);
-  const r = launchctl('bootstrap', domain, target);
-  if (r.status !== 0) throw new Error(`launchctl bootstrap failed: ${(r.stderr || r.stdout).trim()}`);
-  console.log(`Scheduled every ${interval}: ${target}\nLogs: ${path.join(logDir, 'eroscripts-sync.log')}`);
-}
-
-function uninstallSchedule() {
-  if (process.platform !== 'darwin') throw new Error('--uninstall-schedule uses launchd and works on macOS only.');
-  launchctl('bootout', `gui/${process.getuid()}/${lib.LAUNCHD_LABEL}`);
-  const target = plistPath();
-  if (fs.existsSync(target)) { fs.unlinkSync(target); console.log(`Removed ${target}`); }
-  else console.log('No schedule installed.');
 }
 
 function readConfig(userData) {
@@ -134,8 +91,6 @@ async function main() {
   const opts = parseArgs(process.argv.slice(2));
   if (opts.help) { console.log(USAGE); return 0; }
   const userData = opts.userData || defaultUserDataDir();
-  if (opts.installSchedule) { installSchedule(opts.installSchedule, userData); return 0; }
-  if (opts.uninstallSchedule) { uninstallSchedule(); return 0; }
 
   console.log(`[${new Date().toISOString()}] EroScripts sync${opts.dryRun ? ' (dry run)' : ''}`);
   const config = readConfig(userData);
@@ -148,7 +103,7 @@ async function main() {
     return 3;
   }
 
-  // The API module logs through electron-log; keep the CLI's output clean.
+  // The API module logs through shared/logger.js; keep the CLI's output clean.
   const log = require('../shared/logger.js');
   log.transports.file.level = false;
   log.transports.console.level = false;

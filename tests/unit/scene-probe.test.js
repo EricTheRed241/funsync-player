@@ -1,7 +1,6 @@
 /**
  * @vitest-environment node
- * No DOM required — skips jsdom construction. See notes/CLAUDE.md
- * "Test environments" before changing this or adding DOM here.
+ * No DOM required — skips jsdom construction.
  */
 // scripts/scene-probe.mjs — video facts for duplicate checks. VR comes from
 // the backend's stereo check (vr-stereo-cache.json) when it has looked at the

@@ -2,7 +2,7 @@
 //! scene count and whether her tag is applied, and video path → applied
 //! tags. Recomputed from the library on every run; written atomically
 //! (previous file kept as `pornstar-tags.json.bak`) only when its content
-//! changes. Read by the app on every library scan (electron/video-tags.js).
+//! changes. Read by the server on every library scan (`prefs/tags.rs`).
 //! `pornstar-tags.last-run` records the last `--apply` run, for `--daily`.
 
 use serde::{Deserialize, Serialize};

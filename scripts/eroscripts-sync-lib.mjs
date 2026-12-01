@@ -935,52 +935,11 @@ export function creatorOf(videoPath, sourceRoots) {
   return parts.length > 1 ? parts[0] : null;
 }
 
-// ── launchd schedule (macOS) ────────────────────────────────────────────
-
-export const LAUNCHD_LABEL = 'com.funsync.eroscripts-sync';
+// ── Intervals ───────────────────────────────────────────────────────────
 
 /** `3d` / `12h` / `90m` → seconds; null when unreadable. */
 export function parseInterval(text) {
   const m = String(text || '').trim().match(/^(\d+)\s*([dhm])$/i);
   if (!m || Number(m[1]) <= 0) return null;
   return Number(m[1]) * { d: 86400, h: 3600, m: 60 }[m[2].toLowerCase()];
-}
-
-const xml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-
-/** launchd agent running the sync every `intervalSeconds`, logging into userData. */
-export function launchdPlist({ nodePath, scriptPath, workingDirectory, intervalSeconds, logPath, args = [], pathEnv = '/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin' }) {
-  const argv = [nodePath, scriptPath, ...args].map((a) => `    <string>${xml(a)}</string>`).join('\n');
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key>
-  <string>${LAUNCHD_LABEL}</string>
-  <key>ProgramArguments</key>
-  <array>
-${argv}
-  </array>
-  <key>WorkingDirectory</key>
-  <string>${xml(workingDirectory)}</string>
-  <key>StartInterval</key>
-  <integer>${intervalSeconds}</integer>
-  <key>RunAtLoad</key>
-  <false/>
-  <key>ProcessType</key>
-  <string>Background</string>
-  <key>LowPriorityIO</key>
-  <true/>
-  <key>EnvironmentVariables</key>
-  <dict>
-    <key>PATH</key>
-    <string>${xml(pathEnv)}</string>
-  </dict>
-  <key>StandardOutPath</key>
-  <string>${xml(logPath)}</string>
-  <key>StandardErrorPath</key>
-  <string>${xml(logPath)}</string>
-</dict>
-</plist>
-`;
 }

@@ -1,7 +1,6 @@
 /**
  * @vitest-environment node
- * No DOM required — skips jsdom construction. See notes/CLAUDE.md
- * "Test environments" before changing this or adding DOM here.
+ * No DOM required — skips jsdom construction.
  */
 // npm run eroscripts:scout's run locks, one per kind of work (lib.SCOUT_LOCKS): which lock each
 // run takes, and the CLI itself against a temp userData whose other locks are held by a live pid

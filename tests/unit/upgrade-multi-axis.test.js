@@ -1,6 +1,6 @@
 /**
  * @vitest-environment node
- * Pure planner — no DOM. See notes/CLAUDE.md "Test environments".
+ * Pure planner — no DOM.
  */
 // Stroke-only → multi-axis companion upgrade. Writes the same motion-source
 // values live playback already generates, as OFS-canonical companions the
@@ -13,7 +13,6 @@ import { extractEmbeddedAxes } from '../../shared/embedded-multi-axis.js';
 import {
   planUpgrade,
   serialiseUpgradeWrites,
-  existingSuffixesFromFiles,
   companionPathForScript,
   resolveUpgradeAxes,
   depthWeights,
@@ -73,8 +72,7 @@ describe('planUpgrade', () => {
   it('does not clobber an existing twist file on a second run', () => {
     const first = plan();
     const names = [PRIMARY, ...first.writes.map((w) => w.path)];
-    const existing = existingSuffixesFromFiles(PRIMARY, names);
-    expect(existing.has('twist')).toBe(true);
+    expect(detectCompanionFiles(PRIMARY, names).map((c) => c.axis.suffix)).toContain('twist');
 
     const second = plan({ existingSuffixes: new Set(['twist']) });
     expect(second.writes.map((w) => w.suffix)).toEqual(['roll', 'pitch']);

@@ -20,8 +20,8 @@ const configPath = (userData) => path.join(userData, 'config.json');
 export const readConfig = (userData) => JSON.parse(fs.readFileSync(configPath(userData), 'utf8'));
 
 /**
- * The app holds Chromium's SingletonLock (`<host>-<pid>`) in userData while it
- * runs; it counts as running while that pid lives. FUNSYNC_CONFIG_READONLY:
+ * The server holds `<userData>/SingletonLock` (a symlink to `funsync-server-<pid>`)
+ * while it runs; it counts as running while that pid lives. FUNSYNC_CONFIG_READONLY:
  * always running, so every "only while the app is closed" write is skipped.
  */
 export function appRunning(userData, { env = process.env, alive = pidAlive } = {}) {
@@ -219,7 +219,7 @@ export function dedupeAfterFetch(userData) {
 /**
  * A scout's download folder (`{name, path}`): --incoming, else the library
  * source called `name` (EroScripts / FapTap), else `<name>` beside the first
- * library source (the library:reorganize layout).
+ * library source.
  */
 export function downloadFolder(config, name, override) {
   if (override) return { name, path: override };

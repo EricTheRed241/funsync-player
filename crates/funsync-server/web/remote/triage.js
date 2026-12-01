@@ -2,10 +2,7 @@
 // from a playlist.
 //
 // The phone never edits the library itself. Every write goes to the
-// backend (`routes/remote.py`), which hands it to the desktop app as a
-// library edit — queued while the desktop isn't connected and applied when
-// it reconnects. A response with `delivered: false` is a success ("saved,
-// applies when the desktop app reconnects"), not an error.
+// server (`/api/remote/*`, `edits.rs`), which applies it at once.
 
 import { svgIcon } from './icons.js';
 import { t } from './i18n.js';
@@ -87,16 +84,13 @@ export function removeFromPlaylist(videoId, target, fetchImpl) {
 }
 
 /**
- * Toast for a write's outcome: queued → "applies when the desktop
- * reconnects", error → the server's reason. Successful live writes stay
- * quiet unless `successText` is given.
+ * Toast for a write's outcome: error → the server's reason. Successful
+ * writes stay quiet unless `successText` is given.
  */
 export function reportResult(result, successText) {
   if (!result.ok) {
     const detail = result.data?.detail;
     showToast(t('webRemote.triage.failed', { reason: typeof detail === 'string' ? detail : `HTTP ${result.status}` }), 'error');
-  } else if (result.data?.delivered === false) {
-    showToast(t('webRemote.triage.queued'), 'info');
   } else if (successText) {
     showToast(successText, 'success');
   }

@@ -14,8 +14,8 @@
 import { postJson } from './triage.js';
 import { t } from './i18n.js';
 
-// Same limits as the desktop (renderer/js/preference-score.js) and the
-// backend (services/library_edits.py).
+// Same limits as shared/preference-score.js and the server
+// (`prefs/mirror.json`).
 export const TAG_SCORE_MAX = 10;
 export const TAG_SCORE_STEP = 0.5;
 

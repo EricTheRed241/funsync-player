@@ -60,7 +60,7 @@
 //       "R1": [...]
 //     }
 //   }
-// Same rules as backend/services/funscript.py `embedded_axes`.
+// Same rules as the server's `embedded` (crates/funsync-server/src/devices/script.rs).
 //
 // An axis counts only with at least 2 actions, in every format.
 //
@@ -259,29 +259,6 @@ export function buildCompanionFiles(extracted) {
         actions: actions.map(a => ({ at: a.at, pos: a.pos })),
       },
     });
-  }
-  return out;
-}
-
-/**
- * Build a `library.associations[path].axes` map (suffix → path) from
- * the extracted suffixes and a video path. Used after writing the
- * companion files to register them so FunSync picks them up on next
- * load like any other multi-axis setup.
- *
- * @param {string} videoPath
- * @param {Iterable<string>} suffixes
- * @returns {Object} { [suffix]: companionFunscriptPath }
- */
-export function companionPathMap(videoPath, suffixes) {
-  if (!videoPath) return {};
-  // Mirror multi-axis.js::buildCompanionPath but inlined to keep this
-  // module self-contained (avoids a runtime dep on multi-axis.js).
-  const dot = videoPath.lastIndexOf('.');
-  const stem = dot >= 0 ? videoPath.slice(0, dot) : videoPath;
-  const out = {};
-  for (const s of suffixes) {
-    out[s] = `${stem}.${s}.funscript`;
   }
   return out;
 }

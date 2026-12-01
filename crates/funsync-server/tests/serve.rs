@@ -85,8 +85,7 @@ fn import_then_serve() {
     );
     let (head, body) = http(port, "GET", "/remote/", "");
     assert!(head.starts_with("HTTP/1.1 200"), "{head}");
-    let page = String::from_utf8_lossy(&body);
-    assert!(page.contains("app.js") && page.contains("/remote/extras.js"));
+    assert!(String::from_utf8_lossy(&body).contains("/remote/extras.js"));
     // The library rules ran after the scan; the old backend's flag endpoints.
     let (_, body) = http(port, "GET", "/api/media/axis-flags", "");
     let flags: serde_json::Value = serde_json::from_slice(&body).unwrap();

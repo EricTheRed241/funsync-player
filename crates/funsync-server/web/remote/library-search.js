@@ -1,9 +1,5 @@
-// Phone-side port of renderer/js/library-search.js
-// Only fuzzySearch + sortVideos are needed for v1.1 — no speed stats, no
-// collection/category filtering.
-//
-// Keep this module in sync with the desktop version: if you change matching
-// behaviour in one, port to the other.
+// Library search and sort for the web remote (ported from the old desktop
+// app): fuzzySearch + sortVideos.
 
 const DIACRITICS_RE = new RegExp('[\\u0300-\\u036f]', 'g');
 const SEPARATOR_RE = /[._\-\[\]()\/\\&+]/g;

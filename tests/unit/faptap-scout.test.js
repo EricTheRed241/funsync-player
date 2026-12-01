@@ -1,7 +1,6 @@
 /**
  * @vitest-environment node
- * No DOM required — skips jsdom construction. See notes/CLAUDE.md
- * "Test environments" before changing this or adding DOM here.
+ * No DOM required — skips jsdom construction.
  */
 // npm run faptap:scout — which faptap.net videos qualify, which stream is
 // taken and how FapTap's script becomes a funscript

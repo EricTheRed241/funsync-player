@@ -10,9 +10,9 @@
 //! `shared/content-preferences.json`.
 //!
 //! A swipe only marks: left = delete, right = keep (hidden from the tab), in
-//! `free-space-swipes.json` by the backend's video id. `POST /api/free-space/delete` then rates
-//! each marked video `deleteAtOrBelow` through the backend, and the desktop app deletes it the
-//! way triage does (scripts, axes, sidecar, empty folders; the scouts never fetch it again).
+//! `free-space-swipes.json` by the server's video id. `POST /api/free-space/delete` then rates
+//! each marked video `deleteAtOrBelow` through the server, which deletes it the way triage
+//! does (scripts, axes, sidecar, empty folders; the scouts never fetch it again).
 
 use crate::swipes::{Dir, Store, Swipes};
 use age_screen::backend::{Backend, Error as BackendError};
@@ -180,7 +180,7 @@ pub struct FreeCard {
     /// The backend's thumbnail path (`/api/media/thumb/<id>?v=…`); the page puts the backend's
     /// origin in front.
     pub thumb: Option<String>,
-    /// The desktop's categories.
+    /// The library's categories.
     pub tags: Vec<String>,
     /// File date, ms since 1970 (the scan's `dateAdded`).
     pub added_ms: Option<u64>,

@@ -19,11 +19,6 @@ export function driveSpace(dir) {
   return { free: s.bavail * s.bsize, total: s.blocks * s.bsize };
 }
 
-/** Bytes free for this user on the drive holding `dir`. */
-export function freeBytes(dir) {
-  return driveSpace(dir).free;
-}
-
 const gb = (bytes) => `${Number((bytes / 1e9).toFixed(1))} GB`;
 
 /**

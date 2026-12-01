@@ -1,7 +1,6 @@
 /**
  * @vitest-environment node
- * No DOM required — skips jsdom construction. See notes/CLAUDE.md
- * "Test environments" before changing this or adding DOM here.
+ * No DOM required — skips jsdom construction.
  */
 // What the scouts take for the library's creators (scripts/discovery-io.mjs
 // libraryState): artist folders, aliases (ARTIST_ALIASES) under the artist

@@ -1,8 +1,7 @@
 //! Diagnostics: the `/api/status` device part (`issues`, `devices`,
-//! `session`, `phone`, `backend`, `desktop`) and the device dashboard
-//! (`/device`: `web/device-dashboard/`, fed by `GET /api/device/telemetry`
-//! from the server's own engine; its "desktop app" is this server, always
-//! connected).
+//! `session`, `phone`, `backend`) and the device dashboard (`/device`:
+//! `web/device-dashboard/`, fed by `GET /api/device/telemetry` from the
+//! server's own engine).
 
 use std::collections::VecDeque;
 use std::net::SocketAddr;
@@ -248,8 +247,6 @@ pub async fn status(st: &AppState) -> Value {
         "backend": {"pid": std::process::id(), "startedAt": iso(st.started_at),
                     "uptimeS": (now - st.started_at) / 1000,
                     "videos": st.snapshot.read().await.videos.len()},
-        "desktop": {"connected": true, "connectedSince": iso(st.started_at),
-                    "statusAt": iso(now), "statusAgeS": 0},
     })
 }
 

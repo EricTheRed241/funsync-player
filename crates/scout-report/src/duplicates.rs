@@ -16,9 +16,9 @@
 //! A swipe only marks, in `duplicate-swipes.json` by pair (`<id>-<id>`, the smaller backend id
 //! first, the left card): left = keep the left video and delete the right one, right = the
 //! other way round, up = not duplicates (never dealt again). A video marked for deletion leaves
-//! every other pair. `POST /api/duplicates/delete` then asks the backend to delete each marked
-//! copy as a duplicate of the kept one (`/api/remote/delete-duplicate`); the desktop app deletes
-//! it the way triage does, with the rejection reason `duplicate`.
+//! every other pair. `POST /api/duplicates/delete` then asks the server to delete each marked
+//! copy as a duplicate of the kept one (`/api/remote/delete-duplicate`); it deletes it the way
+//! triage does, with the rejection reason `duplicate`.
 
 use crate::free_space::{self, Library, id_text};
 use crate::report;
@@ -1524,8 +1524,8 @@ pub fn plan(
     p
 }
 
-/// `POST /api/duplicates/delete`: the desktop deletes every copy marked for deletion (as a
-/// duplicate of the one kept); the marks of those pairs go once the backend took it, and so do
+/// `POST /api/duplicates/delete`: the server deletes every copy marked for deletion (as a
+/// duplicate of the one kept); the marks of those pairs go once the server took it, and so do
 /// marks of pairs a side of which left the library.
 pub fn delete(user_data: &Path) -> Result<Value, (u16, String)> {
     let (sources, backend, _) = free_space::app(user_data).map_err(|e| (500, e))?;

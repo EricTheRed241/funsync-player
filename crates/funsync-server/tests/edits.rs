@@ -3,27 +3,11 @@
 
 mod common;
 
-use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
+use common::call;
 use serde_json::{Value, json};
-
-fn call(port: u16, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
-    let body = body.map(|b| b.to_string()).unwrap_or_default();
-    let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
-    write!(
-        s,
-        "{method} {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
-        body.len()
-    )
-    .unwrap();
-    let mut buf = String::new();
-    s.read_to_string(&mut buf).unwrap();
-    let (head, rest) = buf.split_once("\r\n\r\n").unwrap();
-    let code = head[9..12].parse().unwrap();
-    (code, serde_json::from_str(rest).unwrap_or(Value::Null))
-}
 
 fn post(port: u16, path: &str, body: Value) -> Value {
     let (code, v) = call(port, "POST", path, Some(body));

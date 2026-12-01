@@ -1,7 +1,6 @@
 /**
  * @vitest-environment node
- * No DOM required — skips jsdom construction. See notes/CLAUDE.md
- * "Test environments" before changing this or adding DOM here.
+ * No DOM required — skips jsdom construction.
  */
 // npm run dedupe:scenes — which library videos are the same video, and which
 // copy stays (scripts/scene-dedupe-lib.mjs). Frames are synthetic pictures

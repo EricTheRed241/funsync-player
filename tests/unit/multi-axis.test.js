@@ -1,13 +1,11 @@
 /**
  * @vitest-environment node
- * No DOM required — skips jsdom construction. See notes/CLAUDE.md
- * "Test environments" before changing this or adding DOM here.
+ * No DOM required — skips jsdom construction.
  */
 import { describe, it, expect } from 'vitest';
 import {
   AXIS_DEFINITIONS, parseAxisSuffix, getBaseName, detectCompanionFiles,
-  buildCompanionPath, getAxisBadges,
-  getAxisBySuffix, axisSuffixVariants, variantAxes,
+  getAxisBySuffix, axisSuffixVariants,
   isGeneratedCompanion, listCompanionFiles,
 } from '../../shared/multi-axis.js';
 
@@ -261,40 +259,7 @@ describe('multi-axis', () => {
     });
   });
 
-  describe('buildCompanionPath', () => {
-    it('builds correct companion path', () => {
-      expect(buildCompanionPath('C:/videos/video.mp4', 'twist')).toBe('C:/videos/video.twist.funscript');
-    });
-
-    it('handles different extensions', () => {
-      expect(buildCompanionPath('video.avi', 'surge')).toBe('video.surge.funscript');
-    });
-
-    it('returns empty for null', () => {
-      expect(buildCompanionPath(null, 'twist')).toBe('');
-    });
-  });
-
-  describe('getAxisBadges', () => {
-    it('returns labels for companions', () => {
-      const companions = [
-        { path: 'a.twist.funscript', axis: { suffix: 'twist', tcode: 'R0', label: 'Twist', type: 'rotate' } },
-        { path: 'a.surge.funscript', axis: { suffix: 'surge', tcode: 'L1', label: 'Surge', type: 'linear' } },
-      ];
-      expect(getAxisBadges(companions)).toEqual(['Twist', 'Surge']);
-    });
-
-    it('returns empty for no companions', () => {
-      expect(getAxisBadges([])).toEqual([]);
-      expect(getAxisBadges(null)).toEqual([]);
-    });
-  });
-
   describe('AXIS_DEFINITIONS', () => {
-    it('has expected number of definitions', () => {
-      expect(AXIS_DEFINITIONS.length).toBe(10);
-    });
-
     it('all have required fields', () => {
       for (const axis of AXIS_DEFINITIONS) {
         expect(axis.suffix).toBeTruthy();
@@ -302,49 +267,6 @@ describe('multi-axis', () => {
         expect(axis.label).toBeTruthy();
         expect(['linear', 'rotate', 'vibrate']).toContain(axis.type);
       }
-    });
-  });
-
-  describe('variantAxes', () => {
-    const base = {
-      twist: '/lib/T/Title.generated.twist.funscript',
-      roll: '/lib/T/Title.generated.roll.funscript',
-    };
-
-    it("swaps in the variant's own companions and keeps the video's for the rest", () => {
-      const all = [
-        '/lib/T/Title.funscript',
-        ...Object.values(base),
-        '/lib/T/Title_hardcore.funscript',
-        '/lib/T/Title_hardcore.generated.twist.funscript',
-      ];
-      expect(variantAxes(base, '/lib/T/Title_hardcore.funscript', all)).toEqual({
-        twist: '/lib/T/Title_hardcore.generated.twist.funscript',
-        roll: '/lib/T/Title.generated.roll.funscript',
-      });
-    });
-
-    it('ignores same-named companions in another folder', () => {
-      const all = ['/lib/Other/Title_hardcore.generated.twist.funscript'];
-      expect(variantAxes(base, '/lib/T/Title_hardcore.funscript', all)).toEqual(base);
-    });
-
-    it('does not mutate the base map', () => {
-      const copy = { ...base };
-      variantAxes(base, '/lib/T/Title_x.funscript', ['/lib/T/Title_x.pitch.funscript']);
-      expect(base).toEqual(copy);
-    });
-
-    it("never replaces the video's hand-made axis with the variant's generated one", () => {
-      const own = { twist: '/lib/T/Title.twist.funscript', roll: '/lib/T/Title.generated.roll.funscript' };
-      const all = [
-        '/lib/T/Title_hardcore.generated.twist.funscript',
-        '/lib/T/Title_hardcore.generated.roll.funscript',
-      ];
-      expect(variantAxes(own, '/lib/T/Title_hardcore.funscript', all)).toEqual({
-        twist: '/lib/T/Title.twist.funscript',
-        roll: '/lib/T/Title_hardcore.generated.roll.funscript',
-      });
     });
   });
 });

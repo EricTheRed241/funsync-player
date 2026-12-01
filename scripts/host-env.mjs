@@ -1,20 +1,17 @@
 // What the CLIs share about where they run: `FUNSYNC_USER_DATA` names the
 // userData folder, `FUNSYNC_CONFIG_READONLY=1` keeps a CLI from ever writing
-// config.json, and pid lock files keep two runs of one kind apart. No
-// renderer imports: any CLI can load it.
+// config.json, and pid lock files keep two runs of one kind apart.
 
 import fs from 'node:fs';
 import path from 'node:path';
 
 /**
  * The userData folder when no `--user-data` is given: `FUNSYNC_USER_DATA`, else
- * where the desktop app keeps it on this OS.
+ * the funsync-player folder in ~/Library/Application Support.
  */
-export function defaultUserDataDir(platform = process.platform, env = process.env, home = env.HOME || env.USERPROFILE || '') {
+export function defaultUserDataDir(env = process.env, home = env.HOME || '') {
   if (env.FUNSYNC_USER_DATA) return path.resolve(env.FUNSYNC_USER_DATA);
-  if (platform === 'darwin') return path.join(home, 'Library', 'Application Support', 'funsync-player');
-  if (platform === 'win32') return path.join(env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'funsync-player');
-  return path.join(env.XDG_CONFIG_HOME || path.join(home, '.config'), 'funsync-player');
+  return path.join(home, 'Library', 'Application Support', 'funsync-player');
 }
 
 /** `FUNSYNC_CONFIG_READONLY=1`: never write config.json; the app counts as running. */
@@ -30,14 +27,9 @@ export function pidAlive(pid) {
   try { process.kill(pid, 0); return true; } catch (err) { return err.code === 'EPERM'; }
 }
 
-/**
- * A lock file's holder (`{pid}`): a bare `<pid>`; files from older versions
- * hold `<pid>@<host>`, whose host is ignored. Null when unreadable.
- */
+/** A lock file's holder (`{pid}`): a bare `<pid>`. Null when unreadable. */
 export function parseLock(text) {
-  const s = String(text ?? '').trim();
-  const at = s.indexOf('@');
-  const pid = Number(at < 0 ? s : s.slice(0, at));
+  const pid = Number(String(text ?? '').trim());
   if (!Number.isInteger(pid) || pid <= 0) return null;
   return { pid };
 }

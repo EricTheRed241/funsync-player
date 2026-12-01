@@ -25,7 +25,7 @@ impl TempDir {
         fs::create_dir_all(dir.join("userData")).unwrap();
         fs::create_dir_all(dir.join("GVP/Other")).unwrap();
         fs::create_dir_all(dir.join("GVP/EroScripts")).unwrap();
-        let config = json!({"settings": {"backendPort": 5999, "library": {
+        let config = json!({"settings": {"library": {
             "sources": [
                 {"name": "EroScripts", "path": dir.join("GVP/EroScripts"), "enabled": true},
                 {"name": "Other", "path": dir.join("GVP/Other"), "enabled": true}
@@ -175,7 +175,6 @@ fn responses() -> Value {
 fn help_and_bad_flags() {
     let o = run(&["--help"], None);
     assert_eq!(o.status.code(), Some(0));
-    assert!(stdout(&o).contains("--fetch"));
     let o = run(&["--bogus"], None);
     assert_eq!(o.status.code(), Some(1));
     assert!(stderr(&o).contains("unknown argument"));

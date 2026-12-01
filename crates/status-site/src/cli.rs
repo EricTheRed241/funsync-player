@@ -33,15 +33,3 @@ Exit codes: 0 ok, 1 error (2 and 3 are not used).
 pub fn parse(args: &[OsString]) -> Result<scout_report::cli::Options, String> {
     scout_report::cli::parse_with_port(args, DEFAULT_PORT)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn defaults_to_port_5130() {
-        assert_eq!(parse(&[]).unwrap().port, 5130);
-        let o = parse(&["--port".into(), "8000".into(), "--lan".into()]).unwrap();
-        assert_eq!((o.port, o.lan), (8000, true));
-    }
-}

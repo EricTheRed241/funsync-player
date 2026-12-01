@@ -1,15 +1,12 @@
 /**
  * @vitest-environment node
- * No DOM required — skips jsdom construction. See notes/CLAUDE.md
- * "Test environments" before changing this or adding DOM here.
+ * No DOM required — skips jsdom construction.
  */
 // Which axes of a stroke script are hand-made: the shared rule.
 import { describe, it, expect } from 'vitest';
 import {
   handmadeAxisSuffixes,
-  hasHandmadeAxes,
   generatedCompanionFiles,
-  filesBeside,
 } from '../../shared/handmade-axes.js';
 
 const two = [{ at: 0, pos: 10 }, { at: 100, pos: 90 }];
@@ -30,7 +27,7 @@ describe('handmadeAxisSuffixes — companion files', () => {
       'Other.pitch.funscript',
       '._Title.roll.funscript',
     ];
-    expect(hasHandmadeAxes({ primaryPath: 'Title.funscript', allFiles })).toBe(false);
+    expect(handmadeAxisSuffixes({ primaryPath: 'Title.funscript', allFiles })).toEqual([]);
   });
 
   it('reports canonical suffixes for alias spellings', () => {
@@ -66,7 +63,7 @@ describe('handmadeAxisSuffixes — embedded axes', () => {
       channels: { sway: one, R2: { actions: [] } },
       vib: one,
     };
-    expect(hasHandmadeAxes({ primaryPath: 'Title.funscript', parsed })).toBe(false);
+    expect(handmadeAxisSuffixes({ primaryPath: 'Title.funscript', parsed })).toEqual([]);
   });
 
   it('unions companions and embedded axes', () => {
@@ -78,9 +75,9 @@ describe('handmadeAxisSuffixes — embedded axes', () => {
   });
 
   it('a plain stroke script with no companions has none', () => {
-    expect(hasHandmadeAxes({ primaryPath: 'Title.funscript', allFiles: ['Title.funscript'], parsed: { actions: two } }))
-      .toBe(false);
-    expect(hasHandmadeAxes({ primaryPath: 'Title.funscript', parsed: null })).toBe(false);
+    expect(handmadeAxisSuffixes({ primaryPath: 'Title.funscript', allFiles: ['Title.funscript'], parsed: { actions: two } }))
+      .toEqual([]);
+    expect(handmadeAxisSuffixes({ primaryPath: 'Title.funscript', parsed: null })).toEqual([]);
   });
 });
 
@@ -93,13 +90,5 @@ describe('generatedCompanionFiles', () => {
       '._Title.generated.pitch.funscript',
       'Title.GENERATED.Pitch.funscript',
     ])).toEqual(['Title.generated.twist.funscript', 'Title.GENERATED.Pitch.funscript']);
-  });
-});
-
-describe('filesBeside', () => {
-  it('keeps files in the folders of the anchors only', () => {
-    const all = ['/a/T.twist.funscript', '/b/T.twist.funscript', 'C:\\v\\T.roll.funscript'];
-    expect(filesBeside(all, '/a/T.funscript', null, 'C:\\v\\T.mp4'))
-      .toEqual(['/a/T.twist.funscript', 'C:\\v\\T.roll.funscript']);
   });
 });
