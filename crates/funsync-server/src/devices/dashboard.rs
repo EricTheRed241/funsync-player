@@ -73,23 +73,18 @@ impl Telem {
     }
 }
 
-/// Where the TCode device is: its URL, port or host.
+/// Where the TCode device is: its serial port, or the browser relay.
 pub fn address(tc: &Value) -> String {
-    let s = |k: &str| tc[k].as_str().unwrap_or("").to_string();
     match tc["transport"].as_str().unwrap_or("") {
-        "websocket" => s("wsUrl"),
-        "udp" => format!("{}:{}", s("udpHost"), tc["udpPort"]),
         "remote-serial" => "browser serial relay".into(),
-        _ => s("port"),
+        _ => tc["port"].as_str().unwrap_or("").to_string(),
     }
 }
 
-/// How the server reaches the TCode device: on this computer's USB, over the
-/// network, or through a browser tab on another computer.
+/// How the server reaches the TCode device: on this computer's USB, or through a
+/// browser tab on another computer.
 pub fn link_kind(tc: &Value) -> &'static str {
     match tc["transport"].as_str().unwrap_or("") {
-        "websocket" => "network, WebSocket",
-        "udp" => "network, UDP",
         "remote-serial" => "USB on another computer",
         _ => "USB on this computer",
     }
@@ -336,13 +331,11 @@ mod tests {
 
     #[test]
     fn labels_name_the_profile() {
-        let tc = json!({"transport": "websocket", "wsUrl": "ws://device.local:8888"});
+        let tc = json!({"transport": "remote-serial"});
         assert_eq!(
             label(&tc),
-            "TCode (network, WebSocket: ws://device.local:8888)"
+            "TCode (USB on another computer: browser serial relay)"
         );
-        let tc = json!({"transport": "udp", "udpHost": "h", "udpPort": 9});
-        assert_eq!(label(&tc), "TCode (network, UDP: h:9)");
         let tc = json!({"transport": "serial", "port": "/dev/cu.x", "profiles": {"active": "funsr-mini"}});
         assert_eq!(
             label(&tc),

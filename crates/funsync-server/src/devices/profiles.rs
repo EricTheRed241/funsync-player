@@ -4,13 +4,10 @@
 
 use serde_json::{Map, Value, json};
 
-const FIELDS: [&str; 14] = [
+const FIELDS: [&str; 11] = [
     "transport",
     "port",
     "baudRate",
-    "udpHost",
-    "udpPort",
-    "wsUrl",
     "remoteBaudRate",
     "precision",
     "updateRateHz",
@@ -36,8 +33,8 @@ fn axes_only(on: &[&str]) -> Value {
 
 fn defaults(id: &str) -> Value {
     let mut d = json!({
-        "transport": "serial", "port": "", "baudRate": 115200, "udpHost": "", "udpPort": 0,
-        "wsUrl": "", "remoteBaudRate": 115200, "precision": 3, "updateRateHz": 60, "axes": {},
+        "transport": "serial", "port": "", "baudRate": 115200,
+        "remoteBaudRate": 115200, "precision": 3, "updateRateHz": 60, "axes": {},
         "defaultOffset": null, "defaultOffsetSource": null, "autoConnect": null, "funsr": null,
     });
     let own = match id {
@@ -110,7 +107,7 @@ mod tests {
 
     #[test]
     fn switching_saves_the_current_and_loads_defaults_then_saved() {
-        let mut tc = json!({"transport": "websocket", "wsUrl": "ws://device.local:8888",
+        let mut tc = json!({"transport": "remote-serial", "remoteBaudRate": 250000,
             "precision": 4, "defaultOffset": 40, "profiles": {"active": "gone"}})
         .as_object()
         .unwrap()
@@ -128,7 +125,8 @@ mod tests {
         assert!(!switch(&mut tc, "funsr-mini"));
         assert!(!switch(&mut tc, "nope"));
         assert!(switch(&mut tc, "custom"));
-        assert_eq!(tc["wsUrl"], "ws://device.local:8888");
+        assert_eq!(tc["transport"], "remote-serial");
+        assert_eq!(tc["remoteBaudRate"], 250000);
         assert_eq!(tc["defaultOffset"], 40);
         assert_eq!(tc["profiles"]["saved"]["funsr-mini"]["transport"], "serial");
     }

@@ -30,7 +30,6 @@ slr-scout = { path = "../slr-scout" }
 video-tags = { path = "../video-tags" }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "fs", "process", "sync", "time", "signal", "io-util"] }
-tokio-tungstenite = "0.29"
 tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.6", features = ["fs"] }
 unicode-normalization = "0.1"
@@ -38,3 +37,5 @@ zip = { version = "9.8.2", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 tempfile = "3"
+# The tests' fake phone and browser tab (the server's own WebSockets are axum's).
+tokio-tungstenite = "0.29"
