@@ -30,7 +30,6 @@
         <nav class="breadcrumb" id="breadcrumb" aria-label="Location" data-i18n-aria-label="webRemote.header.locationAria" hidden></nav>
       </div>
       <span class="header__count" id="count" aria-live="polite"></span>
-      <button class="header__action icon-btn" id="serialRelayBtn" aria-haspopup="dialog" aria-label="Device on this computer" data-i18n-aria-label="webRemote.serialRelay.title" title="Device on this computer" data-i18n-title="webRemote.serialRelay.title" hidden></button>
       <button class="header__action icon-btn" id="refreshBtn" aria-label="Refresh library" data-i18n-aria-label="webRemote.header.refresh" title="Refresh library" data-i18n-title="webRemote.header.refresh"></button>
     </header>
 
@@ -128,6 +127,10 @@
         <span class="nav-tabs__icon" id="navArtistsIcon"></span>
         <span class="nav-tabs__label" data-i18n="webRemote.nav.artists">Artists</span>
       </button>
+      <button class="nav-tabs__tab" data-mode="device" role="tab" aria-selected="false">
+        <span class="nav-tabs__icon" id="navDeviceIcon"></span>
+        <span class="nav-tabs__label" data-i18n="webRemote.nav.device">Device</span>
+      </button>
     </nav>
 
     <!-- Filters sheet — bottom-sheet on phone, side drawer on tablet,
@@ -223,38 +226,205 @@
       </div>
     </div>
 
-    <!-- "Device on this computer" sheet: a TCode device plugged into the
-         computer showing this page, opened with Web Serial and driven by
-         the desktop app through the backend relay (serial-relay.js). Shown
-         only where Web Serial exists, or on desktop Chrome / Edge over plain
-         http, where it explains how to allow it. -->
-    <div class="sheet" id="serialRelaySheet" role="dialog" aria-modal="true" aria-labelledby="serialRelaySheetTitle" hidden>
-      <div class="sheet__backdrop" data-close-sheet></div>
-      <div class="sheet__panel" role="document">
-        <div class="sheet__handle" aria-hidden="true"></div>
-        <header class="sheet__header">
-          <h2 class="sheet__title" id="serialRelaySheetTitle" data-i18n="webRemote.serialRelay.title">Device on this computer</h2>
-          <button class="sheet__close icon-btn" data-close-sheet aria-label="Close" data-i18n-aria-label="webRemote.serialRelay.close"></button>
-        </header>
-        <div class="sheet__body">
-          <p class="serial-relay__text" data-i18n="webRemote.serialRelay.intro">Plug a TCode device into this computer and the desktop app drives it through this page. Keep this tab open while playing.</p>
-          <div id="serialRelayInsecure" hidden>
-            <p class="serial-relay__text" data-i18n="webRemote.serialRelay.insecure">Not available on this page: the browser only allows USB devices on secure (https) pages. To allow it for this address, quit Chrome or Edge completely and start it with this flag:</p>
-            <code class="serial-relay__code" id="serialRelayFlag"></code>
-            <p class="serial-relay__text" data-i18n="webRemote.serialRelay.insecureFlags">Or open chrome://flags/#unsafely-treat-insecure-origin-as-secure (edge://flags/#unsafely-treat-insecure-origin-as-secure in Edge), add this address, set it to Enabled and click Relaunch:</p>
-            <code class="serial-relay__code" id="serialRelayOrigin"></code>
+    <!-- Device tab (#device, device-panel.js): the TCode device's state,
+         how to connect a FUNSR MINI while it isn't connected, and its
+         settings and Test stroke once it is; the browser relay ("Device on
+         this computer", serial-relay.js) lives in the browser-USB steps.
+         Cloned into #mainContent; `data-ref` elements are wired by JS. -->
+    <template id="tmpl-device-panel">
+      <div class="device-panel">
+        <section class="device-card device-status">
+          <span class="device-status__dot" data-ref="dot" aria-hidden="true"></span>
+          <div class="device-status__text">
+            <div class="device-status__state" data-ref="state"></div>
+            <div class="device-status__label" data-ref="label"></div>
+            <div class="device-status__error" data-ref="error" hidden></div>
           </div>
-          <div id="serialRelayControls" hidden>
-            <dl class="serial-relay__status" id="serialRelayStatus"></dl>
-            <p class="serial-relay__text serial-relay__text--warn" id="serialRelayNotice" hidden></p>
-            <div class="serial-relay__actions">
-              <button type="button" class="serial-relay__btn serial-relay__btn--primary" id="serialRelayConnect" data-i18n="webRemote.serialRelay.connect">Connect device</button>
-              <button type="button" class="serial-relay__btn" id="serialRelayDisconnect" data-i18n="webRemote.serialRelay.disconnect" hidden>Disconnect</button>
+          <div class="device-actions">
+            <button type="button" class="device-btn device-btn--primary" data-ref="test" data-i18n="webRemote.device.test" data-i18n-title="webRemote.device.testHint" title="Moves the stroke to its Min, then slowly to its Max and back, to check the device and its range">Test stroke (5 s)</button>
+            <button type="button" class="device-btn" data-ref="connect" data-i18n="webRemote.device.connect">Connect</button>
+            <button type="button" class="device-btn" data-ref="disconnect" data-i18n="webRemote.device.disconnect">Disconnect</button>
+          </div>
+          <p class="device-note" data-ref="testMsg" hidden></p>
+        </section>
+
+        <details class="device-card device-setup" data-ref="setup">
+          <summary class="device-card__title" data-ref="setupTitle"></summary>
+          <label class="device-field">
+            <span data-i18n="webRemote.device.how">How is it connected?</span>
+            <select data-ref="how">
+              <option value="remote-serial" data-i18n="webRemote.device.howRelay">USB to the computer you're using now (this browser)</option>
+              <option value="serial" data-i18n="webRemote.device.howSerial">USB to the computer running FunSync</option>
+              <option value="websocket" data-i18n="webRemote.device.howWebsocket">Wi-Fi (WebSocket)</option>
+              <option value="udp" data-i18n="webRemote.device.howUdp">Wi-Fi (UDP)</option>
+            </select>
+          </label>
+
+          <ol class="device-steps" data-steps="remote-serial">
+            <li data-i18n="webRemote.device.relay.browser">Use Chrome or Edge on a computer (phones and other browsers can't reach USB devices).</li>
+            <li data-i18n="webRemote.device.relay.cable">Plug the FUNSR MINI into this computer with a USB data cable (a charge-only cable shows no port).</li>
+            <li data-ref="relayFlagStep" hidden>
+              <span data-i18n="webRemote.device.relay.flag">Allow USB on this page (once per computer): open chrome://flags/#unsafely-treat-insecure-origin-as-secure (edge://flags/… in Edge), add this address, set it to Enabled and click Relaunch:</span>
+              <code class="serial-relay__code" data-ref="relayOrigin"></code>
+              <span data-i18n="webRemote.device.relay.flagCli">Or start Chrome or Edge with this flag:</span>
+              <code class="serial-relay__code" data-ref="relayFlag"></code>
+            </li>
+            <li data-i18n="webRemote.device.relay.driver">Mac: when no USB port shows up, install the CH34x driver: search "CH34XSER_MAC" on wch-ic.com, move CH34xVCPDriver to Applications, open it there and click Install, allow it in System Settings (General → Login Items & Extensions → Driver Extensions, or Privacy & Security), then restart.</li>
+            <li data-i18n="webRemote.device.relay.pick">Press Connect device and pick the port named cu.wchusbserial… or cu.usbserial…, not FUNSR-MINI-… (that is Bluetooth, which lags) and not tty.…</li>
+            <li data-i18n="webRemote.device.relay.keepOpen">Keep this tab open while playing: every command goes through it.</li>
+          </ol>
+          <div class="device-relay" data-ref="relay" hidden>
+            <dl class="serial-relay__status" data-ref="relayStatus"></dl>
+            <p class="serial-relay__text serial-relay__text--warn" data-ref="relayNotice" hidden></p>
+            <div class="device-actions">
+              <button type="button" class="device-btn device-btn--primary" data-ref="relayConnect" data-i18n="webRemote.serialRelay.connect">Connect device</button>
+              <button type="button" class="device-btn" data-ref="relayDisconnect" data-i18n="webRemote.serialRelay.disconnect" hidden>Disconnect</button>
             </div>
           </div>
-        </div>
+          <p class="device-note device-note--warn" data-ref="relayUnavailable" data-i18n="webRemote.device.relay.unavailable" hidden>This browser can't open USB devices. Open this page in Chrome or Edge on the computer the device is plugged into.</p>
+
+          <ol class="device-steps" data-steps="serial">
+            <li data-i18n="webRemote.device.serial.cable">Plug the FUNSR MINI into the computer running FunSync with a USB data cable (a charge-only cable shows no port).</li>
+            <li>
+              <span data-i18n="webRemote.device.serial.pick">Pick its port (usbserial or wchusbserial in the name):</span>
+              <select data-ref="portPick"></select>
+              <input data-setting="port" placeholder="/dev/cu.usbserial-…" aria-label="Serial port" data-i18n-aria-label="webRemote.device.serial.port">
+            </li>
+            <li data-i18n="webRemote.device.serial.none">No port listed: try another cable or USB port, and switch the device on.</li>
+          </ol>
+          <ol class="device-steps" data-steps="websocket">
+            <li data-i18n="webRemote.device.ws.network">Put the device on the same Wi-Fi as the computer running FunSync.</li>
+            <li>
+              <span data-i18n="webRemote.device.ws.url">Its address:</span>
+              <input data-setting="wsUrl" placeholder="ws://device.local:8888" aria-label="WebSocket URL" data-i18n-aria-label="webRemote.device.ws.url">
+            </li>
+          </ol>
+          <ol class="device-steps" data-steps="udp">
+            <li data-i18n="webRemote.device.ws.network">Put the device on the same Wi-Fi as the computer running FunSync.</li>
+            <li>
+              <span data-i18n="webRemote.device.udp.address">Its host and port:</span>
+              <input data-setting="udpHost" placeholder="192.168.1.50" aria-label="UDP host" data-i18n-aria-label="webRemote.device.udp.host">
+              <input data-setting="udpPort" type="number" placeholder="8000" aria-label="UDP port" data-i18n-aria-label="webRemote.device.udp.port">
+            </li>
+          </ol>
+          <div class="device-actions">
+            <button type="button" class="device-btn device-btn--primary" data-ref="saveConnect" data-i18n="webRemote.device.saveConnect">Save and connect</button>
+          </div>
+        </details>
+
+        <section class="device-card" data-ref="funsr" hidden>
+          <h3 class="device-card__title" data-i18n="webRemote.device.funsr.title">FUNSR MINI</h3>
+          <label class="device-field"><span data-i18n="webRemote.device.funsr.dag">Stroke length (1.0 longest – 3.0 shortest)</span>
+            <input data-funsr="dag" type="number" step="0.05" min="1" max="3"></label>
+          <label class="device-field"><span data-i18n="webRemote.device.funsr.dkp">Speed (0.5 – 5.0, higher is faster and louder)</span>
+            <input data-funsr="dkp" type="number" step="0.1" min="0.5" max="5"></label>
+          <label class="device-field"><span data-i18n="webRemote.device.funsr.dsp">Start position</span>
+            <select data-funsr="dsp">
+              <option value="">—</option>
+              <option value="1" data-i18n="webRemote.device.funsr.bottom">Bottom</option>
+              <option value="2" data-i18n="webRemote.device.funsr.middle">Middle</option>
+              <option value="3" data-i18n="webRemote.device.funsr.top">Top</option>
+            </select></label>
+          <div class="device-actions">
+            <button type="button" class="device-btn device-btn--primary" data-ref="funsrSave" data-i18n="webRemote.device.funsr.save">Save and send</button>
+            <button type="button" class="device-btn" data-ref="funsrReset" data-i18n="webRemote.device.funsr.reset">Reset to device defaults</button>
+          </div>
+        </section>
+
+        <details class="device-card">
+          <summary class="device-card__title" data-i18n="webRemote.device.connection">Connection settings</summary>
+          <label class="device-field"><span data-i18n="webRemote.device.profile">Device</span>
+            <select data-ref="profile">
+              <option value="funsr-mini">FUNSR MINI</option>
+              <option value="custom" data-i18n="webRemote.device.profileCustom">Other TCode device</option>
+            </select></label>
+          <label class="device-field"><span data-i18n="webRemote.device.baud">Serial baud rate</span>
+            <input data-setting="baudRate" type="number" placeholder="115200"></label>
+          <label class="device-field"><span data-i18n="webRemote.device.relayBaud">Browser USB baud rate</span>
+            <input data-setting="remoteBaudRate" type="number" placeholder="115200"></label>
+          <label class="device-field"><span data-i18n="webRemote.device.offset">Offset (ms)</span>
+            <input data-setting="defaultOffset" type="number"></label>
+          <div class="device-actions">
+            <button type="button" class="device-btn" data-ref="saveSettings" data-i18n="webRemote.device.save">Save</button>
+          </div>
+        </details>
+
+        <details class="device-card">
+          <summary class="device-card__title" data-i18n="webRemote.device.axes">Axes</summary>
+          <table class="device-table">
+            <thead><tr>
+              <th data-i18n="webRemote.device.axis">Axis</th><th data-i18n="webRemote.device.axisOn">On</th>
+              <th data-i18n="webRemote.device.axisMin">Min</th><th data-i18n="webRemote.device.axisMax">Max</th>
+              <th data-i18n="webRemote.device.axisInvert">Invert</th>
+            </tr></thead>
+            <tbody data-ref="axes"></tbody>
+          </table>
+          <div class="device-actions">
+            <button type="button" class="device-btn" data-ref="saveAxes" data-i18n="webRemote.device.save">Save</button>
+          </div>
+        </details>
+
+        <details class="device-card">
+          <summary class="device-card__title" data-i18n="webRemote.device.smoothing">Smoothing</summary>
+          <label class="device-field"><span data-i18n="webRemote.device.interpolation">Interpolation</span>
+            <select data-player="smoothing">
+              <option value="linear">Linear</option><option value="pchip">PCHIP</option><option value="makima">Makima</option>
+            </select></label>
+          <label class="device-field"><span data-i18n="webRemote.device.speedLimit">Speed limit (units/s, 0 = off)</span>
+            <input data-player="speedLimit" type="number"></label>
+          <div class="device-actions">
+            <button type="button" class="device-btn" data-ref="savePlayer" data-i18n="webRemote.device.save">Save</button>
+          </div>
+        </details>
+
+        <details class="device-card">
+          <summary class="device-card__title" data-i18n="webRemote.device.sync">Sync</summary>
+          <p class="device-note" data-i18n="webRemote.device.syncHint">The TCode device's offset adds to the source's: the VR bridge's offset applies on top while the headset drives.</p>
+          <table class="device-table">
+            <thead><tr>
+              <th data-i18n="webRemote.device.syncDevice">Device</th><th data-i18n="webRemote.device.syncOwn">Device offset</th>
+              <th data-i18n="webRemote.device.syncRemote">Web remote</th><th data-i18n="webRemote.device.syncVr">VR bridge</th>
+            </tr></thead>
+            <tbody data-ref="sync"></tbody>
+          </table>
+        </details>
+
+        <details class="device-card">
+          <summary class="device-card__title" data-i18n="webRemote.device.vr.title">PCVR companion bridge</summary>
+          <p class="device-note" data-ref="vrState"></p>
+          <label class="device-field"><span data-i18n="webRemote.device.vr.host">Host</span>
+            <input data-vr="lastHost" placeholder="127.0.0.1"></label>
+          <label class="device-field"><span data-i18n="webRemote.device.vr.port">Port</span>
+            <input data-vr="lastPort" type="number" placeholder="23554"></label>
+          <label class="device-field"><span data-i18n="webRemote.device.offset">Offset (ms)</span>
+            <input data-vr="offset" type="number"></label>
+          <div class="device-actions">
+            <button type="button" class="device-btn" data-ref="vrConnect" data-i18n="webRemote.device.connect">Connect</button>
+            <button type="button" class="device-btn" data-ref="vrDisconnect" data-i18n="webRemote.device.disconnect">Disconnect</button>
+            <button type="button" class="device-btn" data-ref="vrSave" data-i18n="webRemote.device.save">Save</button>
+          </div>
+        </details>
+
+        <details class="device-card">
+          <summary class="device-card__title" data-i18n="webRemote.device.session">Session</summary>
+          <p class="device-note" data-ref="session"></p>
+          <ol class="device-history" data-ref="history" reversed></ol>
+        </details>
+
+        <details class="device-card">
+          <summary class="device-card__title" data-i18n="webRemote.device.routing.title">Custom routing</summary>
+          <label class="device-field"><span data-i18n="webRemote.device.routing.video">Video</span>
+            <input data-ref="routeSearch" placeholder="Search a video" data-i18n-placeholder="webRemote.device.routing.search"></label>
+          <select data-ref="routeVideos" size="5" hidden></select>
+          <p class="device-note" data-ref="routeState"></p>
+          <table class="device-table"><tbody data-ref="routes"></tbody></table>
+          <div class="device-actions">
+            <button type="button" class="device-btn" data-ref="routeSave" data-i18n="webRemote.device.routing.save" hidden>Save routing</button>
+            <button type="button" class="device-btn" data-ref="routeClear" data-i18n="webRemote.device.routing.clear" hidden>Clear routing</button>
+          </div>
+        </details>
       </div>
-    </div>
+    </template>
 
     <!-- Skeleton templates. Cloned by app.js on render-pending state.
          Match the shape of real cards / rows / grouping rows so the

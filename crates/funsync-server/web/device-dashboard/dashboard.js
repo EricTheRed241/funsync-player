@@ -168,7 +168,7 @@ function checks() {
 
   const link = L.tcode?.link;
   if (!link || link.state === 'stopped') {
-    add('TCode link', 'bad', 'no TCode device: connect it in the app (Devices → TCode)');
+    add('TCode link', 'bad', 'no TCode device: connect it in the web remote (Device tab)');
   } else if (link.state === 'connected') {
     const up = link.connectedSince ? `, up ${dur(since(link.connectedSince))}` : '';
     add('TCode link', 'ok', `${link.url || link.transport}${link.ip ? ` (${link.ip})` : ''}${up}`);

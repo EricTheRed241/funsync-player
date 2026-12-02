@@ -96,7 +96,8 @@
         say(`${decodeURIComponent((document.title || '').trim())}\n${clock(v.currentTime)} / ${clock(v.duration || 0)}`
           + ` · ${v.videoWidth}×${v.videoHeight} · ${v.playbackRate}×${loop.a !== null ? `\nLoop ${clock(loop.a)} → ${loop.b !== null ? clock(loop.b) : '…'}` : ''}`, 4000);
         break;
-      case 'h': case 'H': window.open('/remote/devices.html', 'funsync-devices'); break;
+      // Same tab: a second remote tab would take the browser USB relay over.
+      case 'h': case 'H': location.href = '/remote/#device'; break;
       case 'r': case 'R': v.style.objectFit = FITS[(FITS.indexOf(v.style.objectFit || 'contain') + 1) % FITS.length]; break;
       case 'v': case 'V': {
         // The player's variant menu (its radio rows); V next, Shift+V previous.

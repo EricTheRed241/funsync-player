@@ -39,7 +39,8 @@
       "tags": "标签",
       "artists": "作者",
       "folders": "文件夹",
-      "queue": "队列"
+      "queue": "队列",
+      "device": "设备"
     },
     "filterSheet": {
       "title": "筛选",
@@ -167,7 +168,7 @@
       "ready": "设备已就绪",
       "noScript": "无 funscript——仅播放视频",
       "noScriptMatch": "桌面端找不到匹配的脚本",
-      "noDevices": "桌面端没有连接的设备",
+      "noDevices": "未连接设备：轻点进行设置",
       "connectedCount": "{count, plural, other {已连接设备 · #}}",
       "playPause": "播放 / 暂停",
       "seek": "进度",
@@ -254,12 +255,7 @@
       "loadFailedBody": "请确认桌面上的 FunSync 正在运行，然后重试。"
     },
     "serialRelay": {
-      "title": "此电脑上的设备",
-      "close": "关闭",
-      "intro": "将 TCode 设备插入此电脑，桌面应用会通过此页面驱动它。播放时请保持此标签页打开。",
-      "insecure": "此页面不可用：浏览器只允许在安全 (https) 页面上使用 USB 设备。要为此地址启用，请完全退出 Chrome 或 Edge，并用以下参数启动：",
-      "insecureFlags": "或打开 chrome://flags/#unsafely-treat-insecure-origin-as-secure (Edge 中为 edge://flags/#unsafely-treat-insecure-origin-as-secure)，添加此地址，设为 Enabled 并点击 Relaunch：",
-      "relayLabel": "桌面连接",
+      "relayLabel": "服务器连接",
       "relay": {
         "off": "未连接",
         "connecting": "正在连接…",
@@ -277,6 +273,108 @@
       "disconnect": "断开连接",
       "kicked": "另一个浏览器接管了该设备。要在此使用，请重新连接。",
       "error": "错误：{message}"
+    },
+    "device": {
+      "loadFailed": "无法加载设备设置。请检查 FunSync 是否正在运行，然后重试。",
+      "connected": "已连接",
+      "waiting": "正在等待设备",
+      "notConnected": "未连接",
+      "connect": "连接",
+      "disconnect": "断开连接",
+      "test": "测试行程 (5 秒)",
+      "testHint": "将行程移到 Min，再缓慢移到 Max 并返回，以检查设备及其范围",
+      "testRunning": "移动中：到 Min，再缓慢到 Max 并返回…",
+      "testDone": "完成。",
+      "setupTitle": "连接你的 {name}",
+      "setupConnected": "你的 {name} 的连接方式",
+      "how": "它是如何连接的？",
+      "howRelay": "USB 连接到你正在使用的电脑 (此浏览器)",
+      "howSerial": "USB 连接到运行 FunSync 的电脑",
+      "howWebsocket": "Wi-Fi (WebSocket)",
+      "howUdp": "Wi-Fi (UDP)",
+      "saveConnect": "保存并连接",
+      "relay": {
+        "browser": "请在电脑上使用 Chrome 或 Edge (手机和其他浏览器无法访问 USB 设备)。",
+        "cable": "用 USB 数据线将 FUNSR MINI 插入此电脑 (仅充电线不会显示端口)。",
+        "flag": "在此页面允许 USB (每台电脑一次)：打开 chrome://flags/#unsafely-treat-insecure-origin-as-secure (Edge 中为 edge://flags/…)，添加此地址，设为 Enabled 并点击 Relaunch：",
+        "flagCli": "或者用以下参数启动 Chrome 或 Edge：",
+        "driver": "Mac：如果没有出现 USB 端口，请安装 CH34x 驱动：在 wch-ic.com 搜索 \"CH34XSER_MAC\"，将 CH34xVCPDriver 移到“应用程序”，在那里打开并点击“安装”，在“系统设置”中允许 (通用 → 登录项与扩展 → 驱动程序扩展，或隐私与安全性)，然后重启。",
+        "pick": "按“连接设备”，选择名为 cu.wchusbserial… 或 cu.usbserial… 的端口，不要选 FUNSR-MINI-… (那是蓝牙，有延迟)，也不要选 tty.…",
+        "keepOpen": "播放时请保持此标签页打开：所有命令都经由它发送。",
+        "unavailable": "此浏览器无法打开 USB 设备。请在插着设备的电脑上用 Chrome 或 Edge 打开此页面。"
+      },
+      "serial": {
+        "cable": "用 USB 数据线将 FUNSR MINI 插入运行 FunSync 的电脑 (仅充电线不会显示端口)。",
+        "pick": "选择它的端口 (名称中含 usbserial 或 wchusbserial)：",
+        "port": "串口",
+        "none": "未列出端口：请换一根线或 USB 端口，并打开设备电源。",
+        "noPorts": "未找到 USB 端口",
+        "other": "其他 (输入路径)"
+      },
+      "ws": {
+        "network": "让设备与运行 FunSync 的电脑连接到同一 Wi-Fi。",
+        "url": "它的地址："
+      },
+      "udp": {
+        "address": "它的主机和端口：",
+        "host": "UDP 主机",
+        "port": "UDP 端口"
+      },
+      "funsr": {
+        "title": "FUNSR MINI",
+        "dag": "行程长度 (1.0 最长 – 3.0 最短)",
+        "dkp": "速度 (0.5 – 5.0，越高越快、越响)",
+        "dsp": "起始位置",
+        "bottom": "底部",
+        "middle": "中间",
+        "top": "顶部",
+        "save": "保存并发送",
+        "reset": "恢复设备默认值"
+      },
+      "connection": "连接设置",
+      "profile": "设备",
+      "profileCustom": "其他 TCode 设备",
+      "baud": "串口波特率",
+      "relayBaud": "浏览器 USB 波特率",
+      "offset": "偏移 (ms)",
+      "save": "保存",
+      "axes": "轴",
+      "axis": "轴",
+      "axisOn": "启用",
+      "axisMin": "Min",
+      "axisMax": "Max",
+      "axisInvert": "反转",
+      "smoothing": "平滑",
+      "interpolation": "插值",
+      "speedLimit": "速度限制 (单位/秒，0 = 关闭)",
+      "sync": "同步",
+      "syncHint": "TCode 设备的偏移会叠加到来源的偏移上：头显控制时，还会额外叠加 VR 桥接的偏移。",
+      "syncDevice": "设备",
+      "syncOwn": "设备偏移",
+      "syncRemote": "网页遥控",
+      "syncVr": "VR 桥接",
+      "vr": {
+        "title": "PCVR 配套桥接",
+        "host": "主机",
+        "port": "端口",
+        "connected": "已连接到 {host}"
+      },
+      "session": "会话",
+      "noSession": "无会话",
+      "sourceRemote": "网页遥控",
+      "sourceVr": "VR",
+      "noVideo": "无视频",
+      "routing": {
+        "title": "自定义路由",
+        "video": "视频",
+        "search": "搜索视频",
+        "save": "保存路由",
+        "clear": "清除路由",
+        "on": "{video}：已启用自定义路由",
+        "off": "{video}：无自定义路由",
+        "notRouted": "— 未分配 —",
+        "notConnected": "(未连接)"
+      }
     }
   }
 }

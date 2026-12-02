@@ -52,17 +52,23 @@ export function looksLikeDesktopChromium(userAgent) {
 }
 
 /**
- * Whether the page offers "Device on this computer". Only while the server's
- * TCode transport is the browser relay (`remote-serial`): with any other
- * transport nothing is sent through this page, and opening a USB port here
- * takes it away from a server driving that device itself (2026-11-29: the
- * FUNSR MINI on the server's own Mac went "Resource busy"). Then: where Web
- * Serial exists, or on desktop Chrome / Edge over plain http, where the sheet
+ * Whether this browser can drive a device through the relay: where Web Serial
+ * exists, or on desktop Chrome / Edge over plain http, where the Device tab
  * explains the flag that allows it.
  */
-export function relayOffered({ transport, support, userAgent }) {
-  if (transport !== 'remote-serial') return false;
+export function browserCanRelay({ support, userAgent }) {
   return support.supported || (support.reason === 'insecure' && looksLikeDesktopChromium(userAgent));
+}
+
+/**
+ * Whether the page reopens a remembered device on load. Only while the
+ * server's TCode transport is the browser relay (`remote-serial`): with any
+ * other transport nothing is sent through this page, and opening a USB port
+ * here takes it away from a server driving that device itself (2026-11-29:
+ * the FUNSR MINI on the server's own Mac went "Resource busy").
+ */
+export function relayOffered({ transport, support, userAgent }) {
+  return transport === 'remote-serial' && browserCanRelay({ support, userAgent });
 }
 
 export class SerialRelaySink {

@@ -166,6 +166,36 @@ fn callout_path(port: &str) -> String {
     }
 }
 
+/// The USB serial ports in `names` (a `/dev` listing), as `/dev/<name>`, sorted: macOS
+/// callout devices (`cu.*`) without the built-in and Bluetooth ones (`cu.Bluetooth-…`,
+/// `cu.debug-console`, `cu.wlan-debug`, a paired device's Bluetooth port has no
+/// `usb` in its name), Linux `ttyUSB*` / `ttyACM*`.
+pub fn usb_serial_ports<'a>(names: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let mut out: Vec<String> = names
+        .into_iter()
+        .filter(|n| {
+            n.strip_prefix("cu.")
+                .is_some_and(|rest| rest.to_ascii_lowercase().contains("usb"))
+                || n.starts_with("ttyUSB")
+                || n.starts_with("ttyACM")
+        })
+        .map(|n| format!("/dev/{n}"))
+        .collect();
+    out.sort();
+    out
+}
+
+/// This computer's USB serial ports (usb_serial_ports of `/dev`).
+pub fn local_serial_ports() -> Vec<String> {
+    let names: Vec<String> = std::fs::read_dir("/dev")
+        .map(|d| {
+            d.filter_map(|e| e.ok()?.file_name().into_string().ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    usb_serial_ports(names.iter().map(String::as_str))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -222,6 +252,34 @@ mod tests {
         assert_eq!(
             callout_path("/dev/cu.wchusbserial2110"),
             "/dev/cu.wchusbserial2110"
+        );
+    }
+
+    #[test]
+    fn usb_serial_ports_leave_out_bluetooth_and_built_in_ports() {
+        let names = [
+            "cu.wchusbserial2110",
+            "tty.wchusbserial2110",
+            "cu.usbserial-1410",
+            "cu.usbmodem101",
+            "cu.Bluetooth-Incoming-Port",
+            "cu.FUNSR-MINI-31857",
+            "cu.debug-console",
+            "cu.wlan-debug",
+            "ttyACM0",
+            "ttyUSB1",
+            "ttyS0",
+            "null",
+        ];
+        assert_eq!(
+            usb_serial_ports(names),
+            [
+                "/dev/cu.usbmodem101",
+                "/dev/cu.usbserial-1410",
+                "/dev/cu.wchusbserial2110",
+                "/dev/ttyACM0",
+                "/dev/ttyUSB1"
+            ]
         );
     }
 
