@@ -11,8 +11,9 @@
 //! creation date or a scene's release date), so the best and the newest come first; with a
 //! `seed`, each card is shifted by up to the deal's jitter (the request's `jitter`, else the
 //! tab's MULTI_JITTER, VR_JITTER, FLAT_JITTER or SLR_JITTER) either way, so the order wanders a
-//! little. Flat deals only the last FLAT_YEARS year(s) unless the request asks for more
-//! (`years`); the deck says what an older window would add (`older`). Scores, tag scores and
+//! little. Every swipe tab (Multi, VR, Flat, SLR) deals only the last DECK_YEARS year(s)
+//! unless the request asks for more (`years`); the deck says what an older window would add
+//! (`older`). Scores, tag scores and
 //! creampie come from the scouts' files (`score`, `tagScores`, `creampie`); Rust only adds
 //! the yes-creator bonus (`swipeDeck.yesCreatorBonus`) to a yes creator's cards. Dealt cards
 //! name the creators in them (`people`, crate::creators::Creators::add_people), each with her
@@ -54,9 +55,10 @@ pub const SLR_JITTER: f64 = 2.0;
 /// 2026-11-26; the user: "change default for flat from wiggle 10 to wiggle 3", score and
 /// recency lead the order).
 pub const FLAT_JITTER: f64 = 3.0;
-/// Years back the Flat tab deals by default (`years`): older cards wait behind the page's
-/// Load-older button (user, 2026-11-26).
-pub const FLAT_YEARS: u32 = 1;
+/// Years back the swipe tabs (Multi, VR, Flat, SLR) deal by default (`years`): older cards wait
+/// behind the page's Load-older button (user, 2026-11-26 for Flat; every tab since 2026-12-02:
+/// "most recent posts first" on VR and SLR too).
+pub const DECK_YEARS: u32 = 1;
 /// Most years a deck request may ask for (`years=N`; 0 = every card, undated ones too).
 pub const MAX_YEARS: u32 = 100;
 const DAYS_PER_YEAR: i64 = 365;
@@ -140,7 +142,7 @@ pub struct Deal {
     pub exclude: HashSet<String>,
     pub stack: Stack,
     /// Deal only cards dated within this many years (0 = all, undated included). None = the
-    /// stack's default: FLAT_YEARS on Flat, all elsewhere.
+    /// stack's default: DECK_YEARS on the swipe tabs, all on Free space and Duplicates.
     pub years: Option<u32>,
     /// Today as days since 1970-01-01, for the recency bonus and the years window; None (tests
     /// of score order) leaves both out.
@@ -567,7 +569,11 @@ impl Deck {
         if let Some(today) = deal.today {
             let years = deal
                 .years
-                .or((deal.stack == Stack::Flat).then_some(FLAT_YEARS))
+                .or(matches!(
+                    deal.stack,
+                    Stack::Multi | Stack::Vr | Stack::Flat | Stack::Slr
+                )
+                .then_some(DECK_YEARS))
                 .filter(|y| *y > 0);
             if let Some(years) = years {
                 let mut older_days = Vec::new();
@@ -1918,7 +1924,7 @@ mod tests {
     }
 
     #[test]
-    fn new_cards_rise_and_flat_deals_the_last_year_first() {
+    fn new_cards_rise_and_every_swipe_tab_deals_the_last_year_first() {
         let today = day_of("2026-11-26").unwrap();
         let recency = Recency {
             max_bonus: 8.0,
@@ -1935,11 +1941,12 @@ mod tests {
             ]
         };
         let keys = |d: &Deck| d.cards.iter().map(DeckCard::id).collect::<Vec<_>>();
-        // Multi: no window; a week-old 6 (+7.7) and a 5-month-old 9 (+3.4) pass a 1½-year-old 12
-        // (+0.3); undated cards get no bonus.
+        // Every card (years=0): a week-old 6 (+7.7) and a 5-month-old 9 (+3.4) pass a
+        // 1½-year-old 12 (+0.3); undated cards get no bonus.
         let d = deck_of(cards()).dealt_with(
             &Deal {
                 today: Some(today),
+                years: Some(0),
                 ..Deal::default()
             },
             recency,
@@ -1956,11 +1963,11 @@ mod tests {
             ]
         );
         assert_eq!((d.years, &d.older, d.remaining), (None, &None, 6));
-        // Flat: the last year only; the next window back (2 years) adds old-best.
-        let flat = |years| {
+        // Every swipe tab: the last year only; the next window back (2 years) adds old-best.
+        let tab = |stack, years| {
             deck_of(cards()).dealt_with(
                 &Deal {
-                    stack: Stack::Flat,
+                    stack,
                     today: Some(today),
                     years,
                     ..Deal::default()
@@ -1968,6 +1975,15 @@ mod tests {
                 recency,
             )
         };
+        for stack in [Stack::Multi, Stack::Vr, Stack::Flat, Stack::Slr] {
+            assert_eq!(keys(&tab(stack, None)), ["new", "mid"], "{stack:?}");
+        }
+        assert_eq!(
+            tab(Stack::Free, None).remaining,
+            6,
+            "no window on Free space"
+        );
+        let flat = |years| tab(Stack::Flat, years);
         let d = flat(None);
         assert_eq!(keys(&d), ["new", "mid"]);
         assert_eq!(

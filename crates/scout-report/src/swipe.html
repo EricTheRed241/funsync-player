@@ -337,8 +337,8 @@ const BATCH = 20;
 const REFILL_AT = 5;
 // The deal's order: score plus a bonus for new cards (the server's swipeDeck.recency), each
 // shifted by up to ±4 on Multi, ±3 on VR and Flat and ±2 on SLR for this seed, unless ⚙ sets
-// another amplitude for the tab; Shuffle (or a page reload) deals a new order. Flat deals the
-// last year; Load older (when it runs out) goes a year further back.
+// another amplitude for the tab; Shuffle (or a page reload) deals a new order. Every swipe tab
+// deals the last year; Load older (when it runs out) goes a year further back.
 const newSeed = () => Math.floor(Math.random() * 2 ** 32);
 let seed = newSeed();
 let generation = 0;     // bumped by Refresh / Shuffle / a tab change: answers to older deck requests are dropped
@@ -395,8 +395,8 @@ let jitters = (() => {
     return {};
   }
 })();
-// Years back a tab deals (`years`), when Load older asked for more than its default (Flat: the
-// last year, deck.rs FLAT_YEARS); 0 = every card. This visit only.
+// Years back a tab deals (`years`), when Load older asked for more than its default (the last
+// year, deck.rs DECK_YEARS); 0 = every card. This visit only.
 const yearsBack = {};
 const $ = (id) => document.getElementById(id);
 const deckEl = $('deck');
