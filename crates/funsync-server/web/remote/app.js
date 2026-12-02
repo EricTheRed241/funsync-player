@@ -35,7 +35,7 @@ import {
   fetchArtists, setFavouriteArtist, setFavouriteScore, pollArtists, mergeArtistEdits, appliedArtistEdits,
   artistsPending, foldArtist, createFavouriteStar, updateFavouriteStar, sortArtists, ARTIST_SORTS,
 } from './artists.js';
-import { SerialRelaySink, relayOffered } from './serial-relay.js';
+import { SerialRelaySink } from './serial-relay.js';
 import { mountDevicePanel, POLL_MS as DEVICE_POLL_MS } from './device-panel.js';
 import { installLoginRedirect } from './login-redirect.js';
 import { QUALITIES, getQuality, setQuality, playTranscoded } from './stream-quality.js';
@@ -2745,10 +2745,8 @@ function closeSheet(sheetEl) {
 // ============================================================
 // Device tab (#device, device-panel.js). The browser relay sink lives for
 // the whole page (serial-relay.js): a TCode device plugged into the
-// computer showing this page, driven by the server through its relay. On
-// load it reopens the remembered device only while the relay is the
-// server's TCode transport (relayOffered): otherwise the server drives its
-// device itself, and a port opened here would take it away.
+// computer showing this page, driven by the server through its relay. It
+// remembers nothing across page loads: each visit starts with Connect device.
 // ============================================================
 const serialSupport = SerialRelaySink.support({ serial: navigator.serial, isSecureContext: window.isSecureContext });
 let devicePanel = null;
@@ -2758,20 +2756,10 @@ const serialSink = serialSupport.supported
     serial: navigator.serial,
     WebSocketImpl: WebSocket,
     location,
-    storage: window.localStorage,
     isSecureContext: window.isSecureContext,
     onState: () => devicePanel?.renderRelay(),
   })
   : null;
-// Unknown transport = no: never grab a port then.
-fetch('/api/devices')
-  .then((r) => (r.ok ? r.json() : null))
-  .catch(() => null)
-  .then((devices) => {
-    if (relayOffered({ transport: devices?.tcode?.transport, support: serialSupport, userAgent: navigator.userAgent })) {
-      serialSink?.resume();
-    }
-  });
 
 function stopDevicePanel() {
   clearInterval(devicePoll);
