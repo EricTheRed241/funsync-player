@@ -9,8 +9,7 @@
 //! Ordered by score plus a recency bonus (`swipeDeck.recency` in the shared preferences: newest
 //! posts and scenes up to `maxBonus` points, halving every `halfLifeDays` of age, by a post's
 //! creation date or a scene's release date), so the best and the newest come first; with a
-//! `seed`, each card is shifted by up to the deal's jitter (the request's `jitter`, else the
-//! tab's MULTI_JITTER, VR_JITTER, FLAT_JITTER or SLR_JITTER) either way, so the order wanders a
+//! `seed`, each card on a swipe tab is shifted by up to JITTER either way, so the order wanders a
 //! little. Every swipe tab (Multi, VR, Flat, SLR) deals only the last DECK_YEARS year(s)
 //! unless the request asks for more (`years`); the deck says what an older window would add
 //! (`older`). Scores, tag scores and
@@ -42,19 +41,10 @@ pub const DEFAULT_LIMIT: usize = 20;
 pub const MAX_LIMIT: usize = 100;
 /// Most cards one deck request may leave out (`exclude`: the cards the page holds).
 pub const MAX_EXCLUDE: usize = 1000;
-/// Score points a seeded Multi deal moves each card by, at most, either way: multi-axis
-/// scripts are a smaller, more valued pool, so the deck stays close to score order.
-pub const MULTI_JITTER: f64 = 4.0;
-/// Score points a seeded VR deal moves each card by, at most, either way: VR posts and the
-/// studio scenes (VRBangers) cost many GB each, so the order stays close to the score.
-pub const VR_JITTER: f64 = 3.0;
-/// Score points a seeded SLR deal moves each card by, at most, either way: every SLR download
-/// costs the account's quota, so the order stays closest to the score.
-pub const SLR_JITTER: f64 = 2.0;
-/// Score points a seeded Flat deal moves each card by, at most, either way (10 until
-/// 2026-11-26; the user: "change default for flat from wiggle 10 to wiggle 3", score and
-/// recency lead the order).
-pub const FLAT_JITTER: f64 = 3.0;
+/// Score points a seeded deal moves each card of a swipe tab (Multi, VR, Flat, SLR) by, at
+/// most, either way (user, 2026-12-02: "max jitter of 2 everywhere"; Free space and
+/// Duplicates aren't shuffled).
+pub const JITTER: f64 = 2.0;
 /// Years back the swipe tabs (Multi, VR, Flat, SLR) deal by default (`years`): older cards wait
 /// behind the page's Load-older button (user, 2026-11-26 for Flat; every tab since 2026-12-02:
 /// "most recent posts first" on VR and SLR too).
@@ -62,8 +52,6 @@ pub const DECK_YEARS: u32 = 1;
 /// Most years a deck request may ask for (`years=N`; 0 = every card, undated ones too).
 pub const MAX_YEARS: u32 = 100;
 const DAYS_PER_YEAR: i64 = 365;
-/// Largest jitter a deck request may ask for (`jitter=N`), in score points.
-pub const MAX_JITTER: f64 = 30.0;
 /// Images per card (the scouts save at most this many).
 pub const MAX_IMAGES: usize = 5;
 /// Scenes listed per card; the rest only count (`moreScenes`).
@@ -103,12 +91,9 @@ impl Stack {
     }
 
     /// Most score points a seeded deal of this stack moves a card, either way.
-    pub fn jitter(self) -> f64 {
+    fn jitter(self) -> f64 {
         match self {
-            Stack::Multi => MULTI_JITTER,
-            Stack::Vr => VR_JITTER,
-            Stack::Flat => FLAT_JITTER,
-            Stack::Slr => SLR_JITTER,
+            Stack::Multi | Stack::Vr | Stack::Flat | Stack::Slr => JITTER,
             Stack::Free | Stack::Dupes => 0.0,
         }
     }
@@ -131,12 +116,9 @@ impl Stack {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Deal {
     pub limit: usize,
-    /// Shuffle a little (by `jitter`); the same seed deals the same order, so the pages of
-    /// one visit agree. None = strictly by score.
+    /// Shuffle a little (by the stack's jitter); the same seed deals the same order, so the
+    /// pages of one visit agree. None = strictly by score.
     pub seed: Option<u64>,
-    /// Score points a seeded deal moves each card by, at most, either way (0 ..= MAX_JITTER;
-    /// 0 = strictly by score). None = the stack's own (`Stack::jitter`).
-    pub jitter: Option<f64>,
     /// Cards the page holds already (on screen, or skipped for later), as `<source>:<id>`
     /// (DeckCard::key): ids of different sources may be equal.
     pub exclude: HashSet<String>,
@@ -154,7 +136,6 @@ impl Default for Deal {
         Deal {
             limit: DEFAULT_LIMIT,
             seed: None,
-            jitter: None,
             exclude: HashSet::new(),
             stack: Stack::default(),
             years: None,
@@ -596,7 +577,7 @@ impl Deck {
             }
         }
         if deal.seed.is_some() || deal.today.is_some() {
-            let amp = deal.jitter.unwrap_or_else(|| deal.stack.jitter());
+            let amp = deal.stack.jitter();
             let seed = deal.seed;
             let mut keyed: Vec<(f64, usize, Option<f64>)> = picked
                 .iter()
@@ -1456,26 +1437,20 @@ mod tests {
 
     #[test]
     fn jitter_stays_within_bounds_and_repeats_per_seed() {
-        for amp in [MULTI_JITTER, VR_JITTER, FLAT_JITTER, SLR_JITTER] {
-            let shifts: Vec<f64> = (0..10_000).map(|id| jitter(7, id, amp)).collect();
-            assert!(shifts.iter().all(|s| (-amp..=amp).contains(s)));
-            // Spread over the whole range, both ways.
-            assert!(
-                shifts.iter().any(|&s| s < -amp * 0.9) && shifts.iter().any(|&s| s > amp * 0.9)
-            );
-        }
+        let shifts: Vec<f64> = (0..10_000).map(|id| jitter(7, id, JITTER)).collect();
+        assert!(shifts.iter().all(|s| (-JITTER..=JITTER).contains(s)));
+        // Spread over the whole range, both ways.
+        assert!(
+            shifts.iter().any(|&s| s < -JITTER * 0.9) && shifts.iter().any(|&s| s > JITTER * 0.9)
+        );
         assert_eq!(jitter(7, 42, 4.0), jitter(7, 42, 4.0));
         assert_ne!(jitter(7, 42, 4.0), jitter(8, 42, 4.0));
-        assert_eq!(Stack::Multi.jitter(), MULTI_JITTER);
-        assert_eq!(Stack::Vr.jitter(), VR_JITTER);
-        assert_eq!(Stack::Flat.jitter(), FLAT_JITTER);
-        assert_eq!(Stack::Slr.jitter(), SLR_JITTER);
     }
 
     #[test]
     fn a_seed_shuffles_a_little_and_pages_agree() {
         for stack in STACKS {
-            let amp = stack.jitter();
+            let amp = JITTER;
             let all = Deal {
                 limit: MAX_LIMIT,
                 stack,
@@ -1518,32 +1493,6 @@ mod tests {
     }
 
     #[test]
-    fn a_requested_jitter_overrides_the_stacks() {
-        for stack in STACKS {
-            let seeded = |jitter: f64| Deal {
-                limit: MAX_LIMIT,
-                seed: Some(3),
-                jitter: Some(jitter),
-                stack,
-                ..Deal::default()
-            };
-            // 0: strictly by score, seed or not.
-            assert_eq!(
-                ids(&dealt(60, &seeded(0.0))),
-                (0..60).rev().collect::<Vec<_>>()
-            );
-            // A custom amplitude bounds how far a card moves: within 2 × amp points.
-            for amp in [1.5, 25.0] {
-                let order = ids(&dealt(60, &seeded(amp)));
-                assert_ne!(order, (0..60).rev().collect::<Vec<_>>(), "{stack:?} ±{amp}");
-                assert!(most_passed(&order) as f64 <= 2.0 * amp, "{stack:?} ±{amp}");
-            }
-            // Wider than any stack's own.
-            assert!(most_passed(&ids(&dealt(60, &seeded(25.0)))) as f64 > 2.0 * FLAT_JITTER);
-        }
-    }
-
-    #[test]
     fn excludes_by_source_and_id_and_mixes_sources_when_seeded() {
         // eroscripts:11 isn't faptap:11.
         let mut f = files();
@@ -1566,7 +1515,7 @@ mod tests {
             keys(&tie),
             ["eroscripts:20", "vrb:a4", "pmvhaven:p2", "faptap:f2"]
         );
-        // The default VR jitter: a card only passes ones within 2 × VR_JITTER points, and
+        // The jitter: a card only passes ones within 2 × JITTER points, and
         // some seed reorders the sources.
         let base = build(&files(), Stack::Vr);
         let scores: HashMap<String, f64> =
@@ -1582,7 +1531,7 @@ mod tests {
             for (i, a) in d.cards.iter().enumerate() {
                 for b in &d.cards[i + 1..] {
                     assert!(
-                        scores[&b.key()] - scores[&a.key()] <= 2.0 * VR_JITTER,
+                        scores[&b.key()] - scores[&a.key()] <= 2.0 * JITTER,
                         "seed {seed}"
                     );
                 }

@@ -2,7 +2,7 @@
 //! `GET /` (redirects to the deck page),
 //! `GET /swipe` (the deck page), `GET /downloads` and `GET /api/downloads` (every right swipe:
 //! waiting, downloaded lately or turned down, and the download job, crate::downloads),
-//! `GET /api/deck?stack=multi|vr|flat|slr|free|dupes&limit=N&seed=N&jitter=N&exclude=<source>:<id>,…`
+//! `GET /api/deck?stack=multi|vr|flat|slr|free|dupes&limit=N&seed=N&exclude=<source>:<id>,…`
 //! (the next cards of a tab, every source mixed, crate::deck; `free` is the Free space tab's
 //! library videos, crate::free_space; `dupes` the Duplicates tab's pairs, crate::duplicates),
 //! `GET /api/drive` (the library drive's free space and whether swiping is off, crate::drive),
@@ -250,9 +250,9 @@ pub fn route(method: &str, target: &str, body: &[u8], user_data: &Path) -> Respo
 }
 
 /// The deck request from the query: `limit=N` (default DEFAULT_LIMIT, at most MAX_LIMIT),
-/// `seed=N` (shuffle a little), `jitter=N` (how much, in score points: 0 ..= MAX_JITTER;
-/// default the tab's), `exclude=<source>:<id>,…` (the cards the page holds: `eroscripts:<topic
-/// id>`, a scene source's `<source>:<id>` or `library:<video id>`; at most MAX_EXCLUDE),
+/// `seed=N` (shuffle a little, by deck::JITTER), `exclude=<source>:<id>,…` (the cards the page
+/// holds: `eroscripts:<topic id>`, a scene source's `<source>:<id>` or `library:<video id>`; at
+/// most MAX_EXCLUDE),
 /// `years=N` (only cards dated within N years; 0 = all; default deck::DECK_YEARS on the swipe
 /// tabs) and `stack=multi|vr|flat|slr|free|dupes` (default multi). Today is the server's date
 /// (the recency bonus and the years window count from it).
@@ -274,19 +274,6 @@ fn deal(query: &str) -> Result<deck::Deal, String> {
                     v.parse::<u64>()
                         .map_err(|_| format!("seed must be a whole number, got {v:?}\n"))?,
                 );
-            }
-            "jitter" => {
-                let n = v
-                    .parse::<f64>()
-                    .ok()
-                    .filter(|n| (0.0..=deck::MAX_JITTER).contains(n))
-                    .ok_or_else(|| {
-                        format!(
-                            "jitter must be a number from 0 to {}, got {v:?}\n",
-                            deck::MAX_JITTER
-                        )
-                    })?;
-                d.jitter = Some(n);
             }
             "years" => {
                 d.years = Some(
@@ -977,13 +964,6 @@ mod tests {
             "/api/deck?stack=SLR",
             "/api/deck?stack=VR",
             "/api/deck?stack=",
-            "/api/deck?jitter=",
-            "/api/deck?jitter=31",
-            "/api/deck?jitter=30.01",
-            "/api/deck?jitter=-1",
-            "/api/deck?jitter=x",
-            "/api/deck?jitter=NaN",
-            "/api/deck?jitter=inf",
             "/api/deck?years=101",
             "/api/deck?years=-1",
             "/api/deck?years=x",
@@ -1003,18 +983,6 @@ mod tests {
         assert_eq!(
             deal("seed=9&exclude=").map(|d| (d.seed, d.exclude.len())),
             Ok((Some(9), 0))
-        );
-        // jitter: 0 ..= MAX_JITTER score points; 0 deals strictly by score, seed or not.
-        assert_eq!(deal("jitter=0").map(|d| d.jitter), Ok(Some(0.0)));
-        assert_eq!(deal("jitter=2.5").map(|d| d.jitter), Ok(Some(2.5)));
-        assert_eq!(
-            deal("jitter=30").map(|d| d.jitter),
-            Ok(Some(deck::MAX_JITTER))
-        );
-        assert_eq!(deal("seed=1").map(|d| d.jitter), Ok(None));
-        assert_eq!(
-            ids(&get_json("/api/deck?seed=12345&jitter=0", &dir)),
-            [8, 9, 7]
         );
         for (q, stack) in [
             ("stack=multi", deck::Stack::Multi),
