@@ -193,7 +193,7 @@ fn swipes_through_the_deck() {
     assert!(!page.contains("<script src"), "no external scripts");
 
     // The default tab is Multi: only 31 (multi-axis, VR).
-    let deck: Value = serde_json::from_slice(&get(port, "/api/deck?limit=2").2).unwrap();
+    let deck: Value = serde_json::from_slice(&get(port, "/api/deck?limit=2&years=0").2).unwrap();
     assert_eq!(
         (deck["remaining"].as_u64(), deck["wanted"].as_u64()),
         (Some(1), Some(0))
@@ -219,7 +219,7 @@ fn swipes_through_the_deck() {
         (ids(&flat), flat["remaining"].as_u64()),
         (vec![33, 32], Some(2))
     );
-    let vr: Value = serde_json::from_slice(&get(port, "/api/deck?stack=vr").2).unwrap();
+    let vr: Value = serde_json::from_slice(&get(port, "/api/deck?stack=vr&years=0").2).unwrap();
     assert_eq!(vr["remaining"], 0);
     assert_eq!(
         deck["cards"][0],
@@ -245,7 +245,7 @@ fn swipes_through_the_deck() {
     );
     assert_eq!(post(port, "/api/swipe", r#"{"id":32,"dir":"left"}"#).0, 200);
 
-    let deck: Value = serde_json::from_slice(&get(port, "/api/deck").2).unwrap();
+    let deck: Value = serde_json::from_slice(&get(port, "/api/deck?years=0").2).unwrap();
     assert_eq!(
         (
             ids(&deck),
@@ -367,7 +367,7 @@ fn every_source_deals_into_the_tabs_and_swipes_into_its_own_file() {
     };
 
     // Multi: the multi-axis post and the scene with hand-made axes.
-    let multi = deck("/api/deck?stack=multi");
+    let multi = deck("/api/deck?stack=multi&years=0");
     assert_eq!(cards(&multi), ["eroscripts:31", "vrb:7b"]);
     assert_eq!(
         multi["cards"][1]["images"],
@@ -375,7 +375,7 @@ fn every_source_deals_into_the_tabs_and_swipes_into_its_own_file() {
     );
     assert_eq!(multi["cards"][1]["axes"], json!(["twist", "roll"]));
     // VR: VRBangers same-scene loses to its post; 8c is in the library; nothing from SLR.
-    let vr = deck("/api/deck?stack=vr");
+    let vr = deck("/api/deck?stack=vr&years=0");
     assert_eq!(cards(&vr), ["eroscripts:35"]);
     assert_eq!(
         (vr["remaining"].as_u64(), vr["wanted"].as_u64()),
@@ -384,7 +384,7 @@ fn every_source_deals_into_the_tabs_and_swipes_into_its_own_file() {
     assert_eq!(vr["generatedAt"]["vrb"], "2026-11-17T18:00:00.000Z");
     // SLR: everything that downloads from SexLikeReal; post 34 wins over SLR 66249, 70001 is
     // downloaded.
-    let slr_tab = deck("/api/deck?stack=slr");
+    let slr_tab = deck("/api/deck?stack=slr&years=0");
     assert_eq!(cards(&slr_tab), ["slr:51207", "eroscripts:34"]);
     assert_eq!(slr_tab["quota"]["videos"]["remaining"], 30);
     assert_eq!(slr_tab["cards"][0]["scriptSource"], "slr-handcrafted");
@@ -439,7 +439,7 @@ fn every_source_deals_into_the_tabs_and_swipes_into_its_own_file() {
         "right"
     );
     for (tab, left, wanted) in [("multi", 1, 1), ("vr", 1, 0), ("slr", 0, 2), ("flat", 0, 2)] {
-        let d = deck(&format!("/api/deck?stack={tab}"));
+        let d = deck(&format!("/api/deck?stack={tab}&years=0"));
         assert_eq!(
             (d["remaining"].as_u64(), d["wanted"].as_u64()),
             (Some(left), Some(wanted)),
@@ -457,8 +457,8 @@ fn every_source_deals_into_the_tabs_and_swipes_into_its_own_file() {
         true
     );
     assert!(read("vrb-scout-swipes.json")["swipes"].get("7b").is_none());
-    assert_eq!(cards(&deck("/api/deck?stack=multi")).len(), 2);
-    assert_eq!(cards(&deck("/api/deck?stack=slr")).len(), 1);
+    assert_eq!(cards(&deck("/api/deck?stack=multi&years=0")).len(), 2);
+    assert_eq!(cards(&deck("/api/deck?stack=slr&years=0")).len(), 1);
     // The old SLR tab's routes are gone.
     assert_eq!(get(port, "/api/slr/deck").0, 404);
     assert_eq!(

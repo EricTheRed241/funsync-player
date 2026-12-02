@@ -43,8 +43,8 @@ as the post: its script is free. Cards go by score plus a bonus for being new
 dated today, halving every 120 days), so the best and the newest come first. Each deal
 shifts every card by up to 4 either way on Multi (MULTI_JITTER), 3 on VR (VR_JITTER) and
 Flat (FLAT_JITTER; 10 until 2026-11-26) and 2 on SLR (SLR_JITTER); the page's ⚙ sets each
-amplitude from 0 (strictly by score) to 30, per device (/api/deck?jitter=N). Flat deals the
-last year only (FLAT_YEARS); when it runs out the page offers the next year back
+amplitude from 0 (strictly by score) to 30, per device (/api/deck?jitter=N). Every swipe
+tab deals the last year only (DECK_YEARS); when it runs out the page offers the next year back
 (/api/deck?years=N, 0 = every card; the deck's `older` says what that adds).
 On a wide window (900 px and up) the card puts the image on the left and every
 detail beside it: all tags with their tag scores, likes, hosts, size, dates and the
