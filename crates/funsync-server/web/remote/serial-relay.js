@@ -8,6 +8,11 @@
 // `{type:'port'}`. JSON frames from the relay (first char `{`) are control:
 // `config` (baud rate) and `kicked` (another browser took over).
 //
+// Nothing is remembered across page loads (user, 2026-12-02: don't cache the
+// USB device): each visit starts with Connect device and the browser's port
+// picker; within the page, a replugged device reopens. Disconnect also makes
+// the browser forget the port's permission.
+//
 // Browser objects are injected so the logic runs under vitest with fakes.
 
 import { PIN_REQUIRED_CLOSE_CODE, redirectToLogin } from './login-redirect.js';
@@ -15,7 +20,6 @@ import { PIN_REQUIRED_CLOSE_CODE, redirectToLogin } from './login-redirect.js';
 export const RELAY_PATH = '/api/remote/tcode-relay';
 export const DEFAULT_BAUD = 115200;
 export const RECONNECT_MS = 3000;
-export const STORAGE_KEY = 'funsync.serialRelay';
 const MAX_REPLY = 256;
 // Writes still pending in the port's writer. TCode is latest-wins, so when
 // the device can't keep up, new frames are dropped instead of queued.
@@ -60,17 +64,6 @@ export function browserCanRelay({ support, userAgent }) {
   return support.supported || (support.reason === 'insecure' && looksLikeDesktopChromium(userAgent));
 }
 
-/**
- * Whether the page reopens a remembered device on load. Only while the
- * server's TCode transport is the browser relay (`remote-serial`): with any
- * other transport nothing is sent through this page, and opening a USB port
- * here takes it away from a server driving that device itself (2026-11-29:
- * the FUNSR MINI on the server's own Mac went "Resource busy").
- */
-export function relayOffered({ transport, support, userAgent }) {
-  return transport === 'remote-serial' && browserCanRelay({ support, userAgent });
-}
-
 export class SerialRelaySink {
   /**
    * Whether this page can use Web Serial: `navigator.serial` present →
@@ -83,14 +76,13 @@ export class SerialRelaySink {
   }
 
   constructor({
-    serial, WebSocketImpl, location, storage, isSecureContext = true,
+    serial, WebSocketImpl, location, isSecureContext = true,
     setTimeout: setTimer = globalThis.setTimeout, clearTimeout: clearTimer = globalThis.clearTimeout,
     onState = () => {},
   }) {
     this._serial = serial || null;
     this._WebSocket = WebSocketImpl;
     this._location = location;
-    this._storage = storage;
     this._secure = !!isSecureContext;
     // Called as plain functions: the browser's setTimeout throws "Illegal
     // invocation" when called as a method of another object.
@@ -98,9 +90,8 @@ export class SerialRelaySink {
     this._clearTimeout = (id) => clearTimer(id);
     this._onState = onState;
 
-    const saved = this._load();
-    this._device = saved.device;
-    this._baud = saved.baudRate;
+    this._device = null;
+    this._baud = DEFAULT_BAUD;
     this._enabled = false;
 
     this._ws = null;
@@ -134,7 +125,7 @@ export class SerialRelaySink {
     };
   }
 
-  /** User click: pick a device, remember it, open it and attach to the relay. */
+  /** User click: pick a device, open it and attach to the relay. */
   async connect() {
     if (!this._serial) return false;
     this._bindSerialEvents();
@@ -152,54 +143,24 @@ export class SerialRelaySink {
     this._enabled = true;
     const info = portInfo(port);
     this._device = Number.isInteger(info.usbVendorId) ? info : null;
-    this._save();
     this._openRelay();
     await this._queue(() => this._open(port));
     return this._portState === 'open';
   }
 
-  /** Page load: reopen the remembered device without a click when enabled. */
-  async resume() {
-    if (!this._serial) return;
-    this._bindSerialEvents();
-    if (!this._load().enabled) return;
-    this._enabled = true;
-    this._openRelay();
-    const port = await this._findRemembered();
-    if (port && this._enabled) await this._queue(() => this._open(port));
-  }
-
-  /** User: close port and relay, stop auto-reconnect; the device stays remembered. */
+  /** User: close port and relay, stop auto-reconnect, and let the browser forget the device. */
   async disconnect() {
     this._enabled = false;
-    this._save();
     this._cancelRetry();
+    const port = this._port;
     await this._queue(() => this._close());
+    try { await port?.forget?.(); } catch { /* older browser: the grant stays */ }
+    this._device = null;
     const ws = this._ws;
     this._ws = null;
     this._relay = 'off';
     try { ws?.close(); } catch { /* already closed */ }
     this._emit();
-  }
-
-  // --- storage ---------------------------------------------------------
-
-  _load() {
-    let saved = null;
-    try { saved = JSON.parse(this._storage?.getItem(STORAGE_KEY) || 'null'); } catch { /* corrupt → defaults */ }
-    const device = saved?.device && Number.isInteger(saved.device.usbVendorId)
-      ? { usbVendorId: saved.device.usbVendorId, usbProductId: saved.device.usbProductId }
-      : null;
-    const baudRate = Number.isInteger(saved?.baudRate) && saved.baudRate > 0 ? saved.baudRate : DEFAULT_BAUD;
-    return { device, enabled: saved?.enabled === true, baudRate };
-  }
-
-  _save() {
-    try {
-      this._storage?.setItem(STORAGE_KEY, JSON.stringify({
-        device: this._device, enabled: this._enabled, baudRate: this._baud,
-      }));
-    } catch { /* storage full or blocked: only the auto-resume is lost */ }
   }
 
   // --- relay socket ----------------------------------------------------
@@ -252,7 +213,6 @@ export class SerialRelaySink {
   _onConfig(baudRate) {
     if (!Number.isInteger(baudRate) || baudRate <= 0 || baudRate === this._baud) return;
     this._baud = baudRate;
-    this._save();
     this._emit();
     this._queue(async () => {
       const port = this._port;
@@ -266,7 +226,6 @@ export class SerialRelaySink {
   _onKicked() {
     this._kicked = true;
     this._enabled = false;
-    this._save();
     this._cancelRetry();
     this._emit();
     this._queue(() => this._close());
@@ -317,12 +276,12 @@ export class SerialRelaySink {
     const target = e?.target;
     const port = typeof target?.getInfo === 'function'
       ? (sameDevice(target, this._device) || !this._device ? target : null)
-      : await this._findRemembered();
+      : await this._findPicked();
     if (port && this._enabled && !this._port) await this._queue(() => this._open(port));
   }
 
-  /** The remembered device among the granted ports, else the only granted port. */
-  async _findRemembered() {
+  /** The device picked on this page among the granted ports, else the only granted port. */
+  async _findPicked() {
     let ports = [];
     try { ports = await this._serial.getPorts(); } catch { return null; }
     return ports.find((p) => sameDevice(p, this._device)) || (ports.length === 1 ? ports[0] : null);
