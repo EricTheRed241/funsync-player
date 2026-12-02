@@ -288,10 +288,8 @@
       "setupTitle": "{name} 연결",
       "setupConnected": "{name} 연결 방식",
       "how": "어떻게 연결되어 있나요?",
-      "howRelay": "지금 사용 중인 컴퓨터에 USB 연결 (이 브라우저)",
-      "howSerial": "FunSync를 실행 중인 컴퓨터에 USB 연결",
-      "howWebsocket": "Wi-Fi (WebSocket)",
-      "howUdp": "Wi-Fi (UDP)",
+      "howRelay": "브라우저 중계: 이 컴퓨터에 연결, 이 페이지를 거쳐 전달",
+      "howSerial": "USB-C 직접 연결: FunSync를 실행 중인 컴퓨터에 연결",
       "saveConnect": "저장하고 연결",
       "relay": {
         "browser": "컴퓨터에서 Chrome 또는 Edge를 사용하세요 (휴대폰과 다른 브라우저는 USB 기기에 접근할 수 없습니다).",
@@ -310,15 +308,6 @@
         "none": "표시된 포트 없음: 다른 케이블이나 USB 포트를 사용해 보고 기기를 켜세요.",
         "noPorts": "USB 포트를 찾을 수 없음",
         "other": "기타 (경로 입력)"
-      },
-      "ws": {
-        "network": "기기를 FunSync를 실행 중인 컴퓨터와 같은 Wi-Fi에 연결하세요.",
-        "url": "기기 주소:"
-      },
-      "udp": {
-        "address": "기기 호스트와 포트:",
-        "host": "UDP 호스트",
-        "port": "UDP 포트"
       },
       "funsr": {
         "title": "FUNSR MINI",

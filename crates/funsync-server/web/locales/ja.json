@@ -288,10 +288,8 @@
       "setupTitle": "{name} を接続",
       "setupConnected": "{name} の接続方法",
       "how": "接続方法は?",
-      "howRelay": "今使っているコンピューターに USB 接続 (このブラウザー)",
-      "howSerial": "FunSync を実行しているコンピューターに USB 接続",
-      "howWebsocket": "Wi-Fi (WebSocket)",
-      "howUdp": "Wi-Fi (UDP)",
+      "howRelay": "ブラウザー中継: このコンピューターに接続し、このページを経由",
+      "howSerial": "USB-C 直結: FunSync を実行しているコンピューターに接続",
       "saveConnect": "保存して接続",
       "relay": {
         "browser": "コンピューターで Chrome または Edge を使ってください (スマートフォンや他のブラウザーは USB デバイスにアクセスできません)。",
@@ -310,15 +308,6 @@
         "none": "ポートが表示されません: 別のケーブルや USB ポートを試し、デバイスの電源を入れてください。",
         "noPorts": "USB ポートが見つかりません",
         "other": "その他 (パスを入力)"
-      },
-      "ws": {
-        "network": "デバイスを FunSync を実行しているコンピューターと同じ Wi-Fi に接続してください。",
-        "url": "デバイスのアドレス:"
-      },
-      "udp": {
-        "address": "デバイスのホストとポート:",
-        "host": "UDP ホスト",
-        "port": "UDP ポート"
       },
       "funsr": {
         "title": "FUNSR MINI",
