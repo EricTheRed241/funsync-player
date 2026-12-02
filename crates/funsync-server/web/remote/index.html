@@ -253,10 +253,8 @@
           <label class="device-field">
             <span data-i18n="webRemote.device.how">How is it connected?</span>
             <select data-ref="how">
-              <option value="remote-serial" data-i18n="webRemote.device.howRelay">USB to the computer you're using now (this browser)</option>
-              <option value="serial" data-i18n="webRemote.device.howSerial">USB to the computer running FunSync</option>
-              <option value="websocket" data-i18n="webRemote.device.howWebsocket">Wi-Fi (WebSocket)</option>
-              <option value="udp" data-i18n="webRemote.device.howUdp">Wi-Fi (UDP)</option>
+              <option value="serial" data-i18n="webRemote.device.howSerial">USB-C direct: plugged into the computer running FunSync</option>
+              <option value="remote-serial" data-i18n="webRemote.device.howRelay">Browser relay: plugged into this computer, passed through this page</option>
             </select>
           </label>
 
@@ -291,21 +289,6 @@
               <input data-setting="port" placeholder="/dev/cu.usbserial-…" aria-label="Serial port" data-i18n-aria-label="webRemote.device.serial.port">
             </li>
             <li data-i18n="webRemote.device.serial.none">No port listed: try another cable or USB port, and switch the device on.</li>
-          </ol>
-          <ol class="device-steps" data-steps="websocket">
-            <li data-i18n="webRemote.device.ws.network">Put the device on the same Wi-Fi as the computer running FunSync.</li>
-            <li>
-              <span data-i18n="webRemote.device.ws.url">Its address:</span>
-              <input data-setting="wsUrl" placeholder="ws://device.local:8888" aria-label="WebSocket URL" data-i18n-aria-label="webRemote.device.ws.url">
-            </li>
-          </ol>
-          <ol class="device-steps" data-steps="udp">
-            <li data-i18n="webRemote.device.ws.network">Put the device on the same Wi-Fi as the computer running FunSync.</li>
-            <li>
-              <span data-i18n="webRemote.device.udp.address">Its host and port:</span>
-              <input data-setting="udpHost" placeholder="192.168.1.50" aria-label="UDP host" data-i18n-aria-label="webRemote.device.udp.host">
-              <input data-setting="udpPort" type="number" placeholder="8000" aria-label="UDP port" data-i18n-aria-label="webRemote.device.udp.port">
-            </li>
           </ol>
           <div class="device-actions">
             <button type="button" class="device-btn device-btn--primary" data-ref="saveConnect" data-i18n="webRemote.device.saveConnect">Save and connect</button>

@@ -288,10 +288,8 @@
       "setupTitle": "连接你的 {name}",
       "setupConnected": "你的 {name} 的连接方式",
       "how": "它是如何连接的？",
-      "howRelay": "USB 连接到你正在使用的电脑 (此浏览器)",
-      "howSerial": "USB 连接到运行 FunSync 的电脑",
-      "howWebsocket": "Wi-Fi (WebSocket)",
-      "howUdp": "Wi-Fi (UDP)",
+      "howRelay": "浏览器中继：插在这台电脑上，经由此页面传递",
+      "howSerial": "USB-C 直连：插在运行 FunSync 的电脑上",
       "saveConnect": "保存并连接",
       "relay": {
         "browser": "请在电脑上使用 Chrome 或 Edge (手机和其他浏览器无法访问 USB 设备)。",
@@ -310,15 +308,6 @@
         "none": "未列出端口：请换一根线或 USB 端口，并打开设备电源。",
         "noPorts": "未找到 USB 端口",
         "other": "其他 (输入路径)"
-      },
-      "ws": {
-        "network": "让设备与运行 FunSync 的电脑连接到同一 Wi-Fi。",
-        "url": "它的地址："
-      },
-      "udp": {
-        "address": "它的主机和端口：",
-        "host": "UDP 主机",
-        "port": "UDP 端口"
       },
       "funsr": {
         "title": "FUNSR MINI",

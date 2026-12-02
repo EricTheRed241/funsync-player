@@ -1,8 +1,9 @@
 // The Device tab (#device): everything about the device the server drives.
 // On top, the TCode device's state with Test stroke, Connect and Disconnect.
 // While it isn't connected, the setup card is open: how a FUNSR MINI is
-// connected (USB to this browser's computer through the relay, USB to the
-// computer running FunSync, Wi-Fi) with the steps for that way, the browser
+// connected, one of two links (user, 2026-12-02): USB-C direct to the
+// computer running FunSync, or the browser relay (USB-C to this browser's
+// computer, passed through this page), with the steps for that link, the
 // relay's controls ("Device on this computer", serial-relay.js) and Save and
 // connect. Once connected: the FUNSR MINI's own settings, and below, folded,
 // the connection settings, axes, smoothing, sync offsets, the PCVR bridge,
@@ -102,7 +103,9 @@ export function mountDevicePanel({ container, template, sink, support, origin, u
     const f = tc.funsr || {};
     for (const i of all('[data-funsr]')) i.value = f[i.dataset.funsr] ?? '';
     el.profile.value = d.profile || 'custom';
-    el.how.value = tc.transport || 'serial';
+    // The tab offers two links; any other saved transport (WebSocket, UDP) shows as
+    // USB-C direct until saved.
+    el.how.value = tc.transport === 'remote-serial' ? 'remote-serial' : 'serial';
     lastPorts = null;
     el.axes.replaceChildren(...AXES.map((axis) => axisRow(axis, (tc.axes || {})[axis] || {})));
   }

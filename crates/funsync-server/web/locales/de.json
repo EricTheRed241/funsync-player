@@ -288,10 +288,8 @@
       "setupTitle": "{name} verbinden",
       "setupConnected": "So ist {name} verbunden",
       "how": "Wie ist es verbunden?",
-      "howRelay": "USB an diesem Computer (dieser Browser)",
-      "howSerial": "USB am Computer, auf dem FunSync läuft",
-      "howWebsocket": "Wi-Fi (WebSocket)",
-      "howUdp": "Wi-Fi (UDP)",
+      "howRelay": "Browser-Relay: an diesem Computer angeschlossen, über diese Seite weitergeleitet",
+      "howSerial": "USB-C direkt: an dem Computer angeschlossen, auf dem FunSync läuft",
       "saveConnect": "Speichern und verbinden",
       "relay": {
         "browser": "Chrome oder Edge auf einem Computer verwenden (Handys und andere Browser können nicht auf USB-Geräte zugreifen).",
@@ -310,15 +308,6 @@
         "none": "Kein Port aufgeführt: anderes Kabel oder anderen USB-Port probieren und das Gerät einschalten.",
         "noPorts": "Kein USB-Port gefunden",
         "other": "Andere (Pfad eingeben)"
-      },
-      "ws": {
-        "network": "Das Gerät ins selbe Wi-Fi-Netz wie den Computer mit FunSync bringen.",
-        "url": "Seine Adresse:"
-      },
-      "udp": {
-        "address": "Sein Host und Port:",
-        "host": "UDP-Host",
-        "port": "UDP-Port"
       },
       "funsr": {
         "title": "FUNSR MINI",
