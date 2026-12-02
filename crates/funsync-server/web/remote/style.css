@@ -522,7 +522,7 @@ body::-webkit-scrollbar {
      nav whenever chrome retracted. In-flow placement ties the nav to
      #app's height — which is dynamic via `--app-vh` — so the nav
      always sits flush against the visible viewport bottom. */
-  /* Grid (not flex) so the seven tabs are always exactly 1/7 of the
+  /* Grid (not flex) so the eight tabs are always exactly 1/8 of the
      container width. Flex with `flex: 1` was the prior choice but
      flex items default to `min-width: auto`, which prevents them
      from shrinking below their intrinsic content width — at narrow
@@ -532,7 +532,7 @@ body::-webkit-scrollbar {
      right edge. `minmax(0, 1fr)` is the grid equivalent of `flex: 1
      + min-width: 0` and just works. */
   display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-columns: repeat(8, minmax(0, 1fr));
   background: var(--bg-secondary);
   border-top: 1px solid var(--border);
   padding-bottom: var(--safe-bottom);
@@ -552,8 +552,8 @@ body::-webkit-scrollbar {
   border: none;
   color: var(--text-secondary);
   cursor: pointer;
-  /* 1px sides: seven tabs on a 393px phone leave 56px each, and
-     "Collections" / "Categories" need 53px at the label size below. */
+  /* 1px sides: eight tabs on a 393px phone leave 49px each; the longest
+     labels ("Collections", "Categories") ellipsize there. */
   padding: 8px 1px;
   height: var(--nav-height);
   font-family: inherit;
@@ -2801,9 +2801,112 @@ html.pfs-lock, html.pfs-lock body { overflow: hidden; }
 }
 
 /* ============================================================
-   "Device on this computer" sheet (serial-relay.js)
+   Device tab (device-panel.js) and its browser relay status
    ============================================================ */
-.header__action--live { color: var(--accent); }
+.device-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 720px;
+  padding: 12px 16px 24px;
+  /* Native selects and number spinners in the dark palette. */
+  color-scheme: dark;
+}
+.device-card {
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-card);
+}
+.device-card__title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-primary);
+  cursor: default;
+}
+details.device-card > summary { cursor: pointer; }
+h3.device-card__title { margin-bottom: 12px; }
+details.device-card[open] > summary { margin-bottom: 12px; }
+.device-status {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  align-items: start;
+}
+.device-status__dot {
+  width: 12px;
+  height: 12px;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: var(--text-dim);
+}
+.device-status__dot[data-state="on"] { background: #3ecf8e; }
+.device-status__dot[data-state="waiting"] { background: #f5a524; }
+.device-status__state { font-size: 17px; font-weight: 600; color: var(--text-primary); }
+.device-status__label { font-size: 13px; color: var(--text-dim); overflow-wrap: anywhere; }
+.device-status__error { margin-top: 4px; font-size: 13px; color: var(--accent); overflow-wrap: anywhere; }
+.device-status .device-actions,
+.device-status .device-note { grid-column: 1 / -1; }
+.device-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.device-btn {
+  min-height: var(--tap-min, 44px);
+  padding: 0 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.device-btn--primary { border-color: var(--accent); background: var(--accent); color: #fff; }
+.device-btn:disabled { opacity: 0.5; cursor: default; }
+.device-note { margin: 8px 0 0; font-size: 14px; line-height: 1.4; color: var(--text-secondary); }
+.device-note--warn { color: var(--accent); }
+.device-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 0 12px;
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+.device-panel input,
+.device-panel select {
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 14px;
+}
+.device-panel input[type="checkbox"] { min-height: 0; width: 18px; height: 18px; }
+.device-panel input[type="number"] { max-width: 120px; }
+.device-steps {
+  margin: 0 0 12px;
+  padding-left: 22px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+.device-steps li { margin-bottom: 8px; }
+.device-steps li > select,
+.device-steps li > input { display: block; width: 100%; max-width: 420px; margin-top: 6px; }
+.device-relay { margin: 0 0 12px; }
+.device-table { border-collapse: collapse; font-size: 14px; color: var(--text-primary); }
+.device-table th { text-align: left; font-weight: 500; color: var(--text-dim); }
+.device-table th,
+.device-table td { padding: 4px 8px 4px 0; }
+.device-table td input[type="number"] { width: 72px; }
+.device-history { margin: 8px 0 0; padding-left: 22px; font-size: 13px; color: var(--text-secondary); }
 .serial-relay__text {
   margin: 0 0 12px;
   font-size: 14px;
@@ -2833,23 +2936,3 @@ html.pfs-lock, html.pfs-lock body { overflow: hidden; }
 }
 .serial-relay__status dt { color: var(--text-dim); }
 .serial-relay__status dd { margin: 0; color: var(--text-primary); }
-.serial-relay__actions {
-  display: flex;
-  gap: 8px;
-}
-.serial-relay__btn {
-  min-height: var(--tap-min, 44px);
-  padding: 0 16px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--bg-card);
-  color: var(--text-primary);
-  font: inherit;
-  font-weight: 600;
-}
-.serial-relay__btn--primary {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: #fff;
-}
-.serial-relay__btn:disabled { opacity: 0.5; }

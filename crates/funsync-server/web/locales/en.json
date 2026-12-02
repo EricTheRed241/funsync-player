@@ -39,7 +39,8 @@
       "tags": "Tags",
       "artists": "Artists",
       "folders": "Folders",
-      "queue": "Queue"
+      "queue": "Queue",
+      "device": "Device"
     },
     "filterSheet": {
       "title": "Filters",
@@ -167,7 +168,7 @@
       "ready": "Devices ready",
       "noScript": "No funscript — playing video only",
       "noScriptMatch": "Desktop couldn't find a matching script",
-      "noDevices": "No devices connected on desktop",
+      "noDevices": "No device connected: tap to set one up",
       "connectedCount": "{count, plural, one {Connected device · #} other {Connected devices · #}}",
       "playPause": "Play / Pause",
       "seek": "Seek",
@@ -254,12 +255,7 @@
       "loadFailedBody": "Check that FunSync is running on your desktop, then try again."
     },
     "serialRelay": {
-      "title": "Device on this computer",
-      "close": "Close",
-      "intro": "Plug a TCode device into this computer and the desktop app drives it through this page. Keep this tab open while playing.",
-      "insecure": "Not available on this page: the browser only allows USB devices on secure (https) pages. To allow it for this address, quit Chrome or Edge completely and start it with this flag:",
-      "insecureFlags": "Or open chrome://flags/#unsafely-treat-insecure-origin-as-secure (edge://flags/#unsafely-treat-insecure-origin-as-secure in Edge), add this address, set it to Enabled and click Relaunch:",
-      "relayLabel": "Desktop link",
+      "relayLabel": "Server link",
       "relay": {
         "off": "Not connected",
         "connecting": "Connecting…",
@@ -277,6 +273,108 @@
       "disconnect": "Disconnect",
       "kicked": "Another browser took over the device. Connect again to use it here.",
       "error": "Error: {message}"
+    },
+    "device": {
+      "loadFailed": "Couldn't load the device settings. Check that FunSync is running, then try again.",
+      "connected": "Connected",
+      "waiting": "Waiting for the device",
+      "notConnected": "Not connected",
+      "connect": "Connect",
+      "disconnect": "Disconnect",
+      "test": "Test stroke (5 s)",
+      "testHint": "Moves the stroke to its Min, then slowly to its Max and back, to check the device and its range",
+      "testRunning": "Moving: to Min, then slowly to Max and back…",
+      "testDone": "Done.",
+      "setupTitle": "Connect your {name}",
+      "setupConnected": "How your {name} is connected",
+      "how": "How is it connected?",
+      "howRelay": "USB to the computer you're using now (this browser)",
+      "howSerial": "USB to the computer running FunSync",
+      "howWebsocket": "Wi-Fi (WebSocket)",
+      "howUdp": "Wi-Fi (UDP)",
+      "saveConnect": "Save and connect",
+      "relay": {
+        "browser": "Use Chrome or Edge on a computer (phones and other browsers can't reach USB devices).",
+        "cable": "Plug the FUNSR MINI into this computer with a USB data cable (a charge-only cable shows no port).",
+        "flag": "Allow USB on this page (once per computer): open chrome://flags/#unsafely-treat-insecure-origin-as-secure (edge://flags/… in Edge), add this address, set it to Enabled and click Relaunch:",
+        "flagCli": "Or start Chrome or Edge with this flag:",
+        "driver": "Mac: when no USB port shows up, install the CH34x driver: search \"CH34XSER_MAC\" on wch-ic.com, move CH34xVCPDriver to Applications, open it there and click Install, allow it in System Settings (General → Login Items & Extensions → Driver Extensions, or Privacy & Security), then restart.",
+        "pick": "Press Connect device and pick the port named cu.wchusbserial… or cu.usbserial…, not FUNSR-MINI-… (that is Bluetooth, which lags) and not tty.…",
+        "keepOpen": "Keep this tab open while playing: every command goes through it.",
+        "unavailable": "This browser can't open USB devices. Open this page in Chrome or Edge on the computer the device is plugged into."
+      },
+      "serial": {
+        "cable": "Plug the FUNSR MINI into the computer running FunSync with a USB data cable (a charge-only cable shows no port).",
+        "pick": "Pick its port (usbserial or wchusbserial in the name):",
+        "port": "Serial port",
+        "none": "No port listed: try another cable or USB port, and switch the device on.",
+        "noPorts": "No USB port found",
+        "other": "Other (type the path)"
+      },
+      "ws": {
+        "network": "Put the device on the same Wi-Fi as the computer running FunSync.",
+        "url": "Its address:"
+      },
+      "udp": {
+        "address": "Its host and port:",
+        "host": "UDP host",
+        "port": "UDP port"
+      },
+      "funsr": {
+        "title": "FUNSR MINI",
+        "dag": "Stroke length (1.0 longest – 3.0 shortest)",
+        "dkp": "Speed (0.5 – 5.0, higher is faster and louder)",
+        "dsp": "Start position",
+        "bottom": "Bottom",
+        "middle": "Middle",
+        "top": "Top",
+        "save": "Save and send",
+        "reset": "Reset to device defaults"
+      },
+      "connection": "Connection settings",
+      "profile": "Device",
+      "profileCustom": "Other TCode device",
+      "baud": "Serial baud rate",
+      "relayBaud": "Browser USB baud rate",
+      "offset": "Offset (ms)",
+      "save": "Save",
+      "axes": "Axes",
+      "axis": "Axis",
+      "axisOn": "On",
+      "axisMin": "Min",
+      "axisMax": "Max",
+      "axisInvert": "Invert",
+      "smoothing": "Smoothing",
+      "interpolation": "Interpolation",
+      "speedLimit": "Speed limit (units/s, 0 = off)",
+      "sync": "Sync",
+      "syncHint": "The TCode device's offset adds to the source's: the VR bridge's offset applies on top while the headset drives.",
+      "syncDevice": "Device",
+      "syncOwn": "Device offset",
+      "syncRemote": "Web remote",
+      "syncVr": "VR bridge",
+      "vr": {
+        "title": "PCVR companion bridge",
+        "host": "Host",
+        "port": "Port",
+        "connected": "Connected to {host}"
+      },
+      "session": "Session",
+      "noSession": "No session",
+      "sourceRemote": "Web remote",
+      "sourceVr": "VR",
+      "noVideo": "no video",
+      "routing": {
+        "title": "Custom routing",
+        "video": "Video",
+        "search": "Search a video",
+        "save": "Save routing",
+        "clear": "Clear routing",
+        "on": "{video}: custom routing on",
+        "off": "{video}: no custom routing",
+        "notRouted": "— not routed —",
+        "notConnected": "(not connected)"
+      }
     }
   }
 }

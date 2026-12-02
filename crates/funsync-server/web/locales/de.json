@@ -39,7 +39,8 @@
       "tags": "Tags",
       "artists": "Künstler",
       "folders": "Ordner",
-      "queue": "Warteschlange"
+      "queue": "Warteschlange",
+      "device": "Gerät"
     },
     "filterSheet": {
       "title": "Filter",
@@ -167,7 +168,7 @@
       "ready": "Geräte bereit",
       "noScript": "Kein Funscript — nur Video wird abgespielt",
       "noScriptMatch": "Desktop konnte kein passendes Skript finden",
-      "noDevices": "Keine Geräte auf dem Desktop verbunden",
+      "noDevices": "Kein Gerät verbunden: Tippen zum Einrichten",
       "connectedCount": "{count, plural, one {Verbundenes Gerät · #} other {Verbundene Geräte · #}}",
       "playPause": "Wiedergabe / Pause",
       "seek": "Spulen",
@@ -254,12 +255,7 @@
       "loadFailedBody": "Prüfe, ob FunSync auf deinem Desktop läuft, und versuche es erneut."
     },
     "serialRelay": {
-      "title": "Gerät an diesem Computer",
-      "close": "Schließen",
-      "intro": "Ein TCode-Gerät an diesen Computer anschließen, dann steuert die Desktop-App es über diese Seite. Diesen Tab beim Abspielen offen lassen.",
-      "insecure": "Auf dieser Seite nicht verfügbar: Der Browser erlaubt USB-Geräte nur auf sicheren (https) Seiten. Um es für diese Adresse zu erlauben, Chrome oder Edge ganz beenden und mit diesem Flag starten:",
-      "insecureFlags": "Oder chrome://flags/#unsafely-treat-insecure-origin-as-secure öffnen (in Edge edge://flags/#unsafely-treat-insecure-origin-as-secure), diese Adresse eintragen, auf Enabled stellen und Relaunch klicken:",
-      "relayLabel": "Verbindung zum Desktop",
+      "relayLabel": "Serververbindung",
       "relay": {
         "off": "Nicht verbunden",
         "connecting": "Verbinde…",
@@ -277,6 +273,108 @@
       "disconnect": "Trennen",
       "kicked": "Ein anderer Browser hat das Gerät übernommen. Erneut verbinden, um es hier zu nutzen.",
       "error": "Fehler: {message}"
+    },
+    "device": {
+      "loadFailed": "Die Geräteeinstellungen konnten nicht geladen werden. Prüfen, ob FunSync läuft, und erneut versuchen.",
+      "connected": "Verbunden",
+      "waiting": "Warte auf das Gerät",
+      "notConnected": "Nicht verbunden",
+      "connect": "Verbinden",
+      "disconnect": "Trennen",
+      "test": "Testhub (5 s)",
+      "testHint": "Fährt den Hub auf Min, dann langsam auf Max und zurück, um Gerät und Bereich zu prüfen",
+      "testRunning": "Bewegt sich: auf Min, dann langsam auf Max und zurück…",
+      "testDone": "Fertig.",
+      "setupTitle": "{name} verbinden",
+      "setupConnected": "So ist {name} verbunden",
+      "how": "Wie ist es verbunden?",
+      "howRelay": "USB an diesem Computer (dieser Browser)",
+      "howSerial": "USB am Computer, auf dem FunSync läuft",
+      "howWebsocket": "Wi-Fi (WebSocket)",
+      "howUdp": "Wi-Fi (UDP)",
+      "saveConnect": "Speichern und verbinden",
+      "relay": {
+        "browser": "Chrome oder Edge auf einem Computer verwenden (Handys und andere Browser können nicht auf USB-Geräte zugreifen).",
+        "cable": "FUNSR MINI mit einem USB-Datenkabel an diesen Computer anschließen (ein reines Ladekabel zeigt keinen Port).",
+        "flag": "USB auf dieser Seite erlauben (einmal pro Computer): chrome://flags/#unsafely-treat-insecure-origin-as-secure öffnen (in Edge edge://flags/…), diese Adresse eintragen, auf Enabled stellen und Relaunch klicken:",
+        "flagCli": "Oder Chrome bzw. Edge mit diesem Flag starten:",
+        "driver": "Mac: Wenn kein USB-Port erscheint, den CH34x-Treiber installieren: auf wch-ic.com nach \"CH34XSER_MAC\" suchen, CH34xVCPDriver in Programme verschieben, dort öffnen und auf Installieren klicken, in den Systemeinstellungen erlauben (Allgemein → Anmeldeobjekte & Erweiterungen → Treibererweiterungen oder Datenschutz & Sicherheit), dann neu starten.",
+        "pick": "Auf Gerät verbinden tippen und den Port cu.wchusbserial… oder cu.usbserial… wählen, nicht FUNSR-MINI-… (das ist Bluetooth, mit Verzögerung) und nicht tty.…",
+        "keepOpen": "Diesen Tab beim Abspielen offen lassen: Jeder Befehl läuft darüber.",
+        "unavailable": "Dieser Browser kann keine USB-Geräte öffnen. Diese Seite in Chrome oder Edge auf dem Computer öffnen, an dem das Gerät angeschlossen ist."
+      },
+      "serial": {
+        "cable": "FUNSR MINI mit einem USB-Datenkabel an den Computer mit FunSync anschließen (ein reines Ladekabel zeigt keinen Port).",
+        "pick": "Seinen Port wählen (usbserial oder wchusbserial im Namen):",
+        "port": "Serieller Port",
+        "none": "Kein Port aufgeführt: anderes Kabel oder anderen USB-Port probieren und das Gerät einschalten.",
+        "noPorts": "Kein USB-Port gefunden",
+        "other": "Andere (Pfad eingeben)"
+      },
+      "ws": {
+        "network": "Das Gerät ins selbe Wi-Fi-Netz wie den Computer mit FunSync bringen.",
+        "url": "Seine Adresse:"
+      },
+      "udp": {
+        "address": "Sein Host und Port:",
+        "host": "UDP-Host",
+        "port": "UDP-Port"
+      },
+      "funsr": {
+        "title": "FUNSR MINI",
+        "dag": "Hublänge (1.0 am längsten – 3.0 am kürzesten)",
+        "dkp": "Geschwindigkeit (0.5 – 5.0, höher ist schneller und lauter)",
+        "dsp": "Startposition",
+        "bottom": "Unten",
+        "middle": "Mitte",
+        "top": "Oben",
+        "save": "Speichern und senden",
+        "reset": "Auf Gerätestandard zurücksetzen"
+      },
+      "connection": "Verbindungseinstellungen",
+      "profile": "Gerät",
+      "profileCustom": "Anderes TCode-Gerät",
+      "baud": "Serielle Baudrate",
+      "relayBaud": "Baudrate Browser-USB",
+      "offset": "Versatz (ms)",
+      "save": "Speichern",
+      "axes": "Achsen",
+      "axis": "Achse",
+      "axisOn": "An",
+      "axisMin": "Min",
+      "axisMax": "Max",
+      "axisInvert": "Umkehren",
+      "smoothing": "Glättung",
+      "interpolation": "Interpolation",
+      "speedLimit": "Geschwindigkeitslimit (Einheiten/s, 0 = aus)",
+      "sync": "Synchronisation",
+      "syncHint": "Der Versatz des TCode-Geräts addiert sich zu dem der Quelle: Der Versatz der VR-Bridge kommt hinzu, solange das Headset steuert.",
+      "syncDevice": "Gerät",
+      "syncOwn": "Geräteversatz",
+      "syncRemote": "Web-Fernbedienung",
+      "syncVr": "VR-Bridge",
+      "vr": {
+        "title": "PCVR-Begleit-Bridge",
+        "host": "Host",
+        "port": "Port",
+        "connected": "Verbunden mit {host}"
+      },
+      "session": "Sitzung",
+      "noSession": "Keine Sitzung",
+      "sourceRemote": "Web-Fernbedienung",
+      "sourceVr": "VR",
+      "noVideo": "kein Video",
+      "routing": {
+        "title": "Eigenes Routing",
+        "video": "Video",
+        "search": "Video suchen",
+        "save": "Routing speichern",
+        "clear": "Routing löschen",
+        "on": "{video}: eigenes Routing an",
+        "off": "{video}: kein eigenes Routing",
+        "notRouted": "— nicht zugewiesen —",
+        "notConnected": "(nicht verbunden)"
+      }
     }
   }
 }

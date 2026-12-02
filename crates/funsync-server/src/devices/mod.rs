@@ -842,6 +842,8 @@ async fn devices_json(st: &AppState) -> Value {
     s["status"] = json!({"tcode": tc, "vr": vr::json(st)});
     s["profile"] = json!(profiles::active(&s["tcode"]));
     s["sessions"] = sessions_json(st).await;
+    // For the Device tab's FUNSR setup: the USB serial ports this computer has now.
+    s["serialPorts"] = json!(tcode::local_serial_ports());
     s
 }
 

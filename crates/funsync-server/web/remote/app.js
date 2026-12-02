@@ -36,6 +36,7 @@ import {
   artistsPending, foldArtist, createFavouriteStar, updateFavouriteStar, sortArtists, ARTIST_SORTS,
 } from './artists.js';
 import { SerialRelaySink, relayOffered } from './serial-relay.js';
+import { mountDevicePanel, POLL_MS as DEVICE_POLL_MS } from './device-panel.js';
 import { installLoginRedirect } from './login-redirect.js';
 import { QUALITIES, getQuality, setQuality, playTranscoded } from './stream-quality.js';
 
@@ -214,6 +215,7 @@ document.getElementById('navCategoriesIcon').appendChild(svgIcon('tag', 22));
 document.getElementById('navTagsIcon').appendChild(svgIcon('hash', 22));
 document.getElementById('navArtistsIcon').appendChild(svgIcon('user', 22));
 document.getElementById('navQueueIcon').appendChild(svgIcon('listVideo', 22));
+document.getElementById('navDeviceIcon').appendChild(svgIcon('usb', 22));
 
 let library = null;       // cached list of video objects
 // Whether the library views put watched (rated) videos last: the desktop's
@@ -232,8 +234,8 @@ let categories = null;    // cached list from /api/remote/categories
 // Null when not yet built; rebuilt on refresh.
 let searchContextMap = null;
 let _searchContextLoading = false;
-let currentView = 'list'; // 'list' | 'player' | 'groupings' | 'grouping-detail' | 'folders' | 'folder-detail' | 'queue'
-let currentMode = 'library'; // 'library' | 'queue' | 'collections' | 'playlists' | 'categories' | 'tags' | 'artists'
+let currentView = 'list'; // 'list' | 'player' | 'groupings' | 'grouping-detail' | 'folders' | 'folder-detail' | 'queue' | 'device'
+let currentMode = 'library'; // 'library' | 'queue' | 'collections' | 'playlists' | 'categories' | 'tags' | 'artists' | 'device'
 let activeSyncClient = null;  // torn down on view change / unload
 
 // Persisted filter/sort state, with the one-time switch to the score sort
@@ -575,6 +577,7 @@ async function render() {
     activeSyncClient.stop();
     activeSyncClient = null;
   }
+  stopDevicePanel();
 
   const hash = location.hash.slice(1); // strip '#'
   // Queue buttons on every view follow the shared queue; the ones already
@@ -595,6 +598,15 @@ async function render() {
     backBtn.hidden = true;
     setBrandTitle();
     await renderQueueView();
+    return;
+  }
+
+  if (hash === 'device') {
+    currentMode = 'device';
+    currentView = 'device';
+    backBtn.hidden = true;
+    setBrandTitle();
+    renderDeviceView();
     return;
   }
 
@@ -2731,20 +2743,16 @@ function closeSheet(sheetEl) {
 }
 
 // ============================================================
-// "Device on this computer" (serial-relay.js): a TCode device plugged
-// into the computer showing this page, driven by the server through its
-// relay. Offered only while the server's TCode transport is that relay
-// (relayOffered): otherwise the server drives its device itself, and a
-// port opened here would take it away. Web Serial only exists on secure
-// pages, so desktop Chrome / Edge over plain http get the button too and
-// the sheet names the browser flag that allows it for this address.
-// Hidden elsewhere (phones, Safari, Firefox).
+// Device tab (#device, device-panel.js). The browser relay sink lives for
+// the whole page (serial-relay.js): a TCode device plugged into the
+// computer showing this page, driven by the server through its relay. On
+// load it reopens the remembered device only while the relay is the
+// server's TCode transport (relayOffered): otherwise the server drives its
+// device itself, and a port opened here would take it away.
 // ============================================================
-const serialRelaySheetEl = document.getElementById('serialRelaySheet');
-const serialRelayBtn = document.getElementById('serialRelayBtn');
-const serialRelayConnectBtn = document.getElementById('serialRelayConnect');
-const serialRelayDisconnectBtn = document.getElementById('serialRelayDisconnect');
 const serialSupport = SerialRelaySink.support({ serial: navigator.serial, isSecureContext: window.isSecureContext });
+let devicePanel = null;
+let devicePoll = null;
 const serialSink = serialSupport.supported
   ? new SerialRelaySink({
     serial: navigator.serial,
@@ -2752,73 +2760,50 @@ const serialSink = serialSupport.supported
     location,
     storage: window.localStorage,
     isSecureContext: window.isSecureContext,
-    onState: renderSerialRelay,
+    onState: () => devicePanel?.renderRelay(),
   })
   : null;
-serialRelayBtn.appendChild(svgIcon('usb', 18));
-// Reopen the remembered device after a reload, without a click: only when
-// the relay is the server's transport (unknown = no: never grab a port then).
+// Unknown transport = no: never grab a port then.
 fetch('/api/devices')
   .then((r) => (r.ok ? r.json() : null))
   .catch(() => null)
   .then((devices) => {
-    if (!relayOffered({ transport: devices?.tcode?.transport, support: serialSupport, userAgent: navigator.userAgent })) return;
-    serialRelayBtn.hidden = false;
-    serialSink?.resume();
+    if (relayOffered({ transport: devices?.tcode?.transport, support: serialSupport, userAgent: navigator.userAgent })) {
+      serialSink?.resume();
+    }
   });
 
-function usbId(device) {
-  const hex = (n) => (Number.isInteger(n) ? n.toString(16).padStart(4, '0') : '????');
-  return `${hex(device.usbVendorId)}:${hex(device.usbProductId)}`;
+function stopDevicePanel() {
+  clearInterval(devicePoll);
+  devicePoll = null;
+  devicePanel?.stop();
+  devicePanel = null;
 }
 
-function renderSerialRelay() {
-  const state = serialSink?.state;
-  serialRelayBtn.classList.toggle('header__action--live', state?.port === 'open');
-  if (serialRelaySheetEl.hidden) return;
-  const insecure = serialSupport.reason === 'insecure';
-  document.getElementById('serialRelayInsecure').hidden = !insecure;
-  document.getElementById('serialRelayControls').hidden = !state;
-  if (insecure) {
-    document.getElementById('serialRelayFlag').textContent =
-      `--unsafely-treat-insecure-origin-as-secure=${location.origin}`;
-    document.getElementById('serialRelayOrigin').textContent = location.origin;
-  }
-  if (!state) return;
-  const rows = [
-    ['webRemote.serialRelay.relayLabel', t(`webRemote.serialRelay.relay.${state.relay}`)],
-    ['webRemote.serialRelay.portLabel', t(`webRemote.serialRelay.port.${state.port}`)],
-    ['webRemote.serialRelay.baudLabel', String(state.baudRate)],
-  ];
-  if (state.device) rows.push(['webRemote.serialRelay.usbLabel', usbId(state.device)]);
-  const statusEl = document.getElementById('serialRelayStatus');
-  statusEl.replaceChildren();
-  for (const [labelKey, value] of rows) {
-    const dt = document.createElement('dt');
-    dt.textContent = t(labelKey);
-    const dd = document.createElement('dd');
-    dd.textContent = value;
-    statusEl.append(dt, dd);
-  }
-  const noticeEl = document.getElementById('serialRelayNotice');
-  noticeEl.textContent = state.kicked
-    ? t('webRemote.serialRelay.kicked')
-    : (state.error ? t('webRemote.serialRelay.error', { message: state.error }) : '');
-  noticeEl.hidden = !noticeEl.textContent;
-  serialRelayConnectBtn.hidden = state.port === 'open';
-  serialRelayDisconnectBtn.hidden = state.relay === 'off' && state.port !== 'open';
+function renderDeviceView() {
+  toolbarEl.classList.add('toolbar--hidden');
+  syncControlsUI();
+  renderBreadcrumb([{ label: getModeTitle('device') }]);
+  countEl.textContent = '';
+  devicePanel = mountDevicePanel({
+    container: mainEl,
+    template: document.getElementById('tmpl-device-panel'),
+    sink: serialSink,
+    support: serialSupport,
+    origin: location.origin,
+    userAgent: navigator.userAgent,
+  });
+  const panel = devicePanel;
+  panel.refresh(true).catch(() => {
+    if (devicePanel !== panel) return;
+    mainEl.innerHTML = `
+      <div class="empty">
+        <div class="empty__title">${escapeHtml(t('webRemote.device.loadFailed'))}</div>
+      </div>`;
+    stopDevicePanel();
+  });
+  devicePoll = setInterval(() => { devicePanel?.refresh(false).catch(() => {}); }, DEVICE_POLL_MS);
 }
-
-serialRelayBtn.addEventListener('click', () => {
-  openSheet(serialRelaySheetEl);
-  renderSerialRelay();
-});
-// connect() must start inside the click: requestPort() needs the user gesture.
-serialRelayConnectBtn.addEventListener('click', async () => {
-  serialRelayConnectBtn.disabled = true;
-  try { await serialSink?.connect(); } finally { serialRelayConnectBtn.disabled = false; }
-});
-serialRelayDisconnectBtn.addEventListener('click', () => { serialSink?.disconnect(); });
 
 // ============================================================
 // Filter chips — visualise active filters; clicking the X removes
@@ -4265,9 +4250,10 @@ function renderDevicePill(pill, devices) {
   pill.replaceChildren();
 
   if (!devices || devices.length === 0) {
+    // A tap opens the Device tab, which says how to connect one.
     pill.dataset.state = 'nodevice';
     pill.textContent = t('webRemote.player.noDevices');
-    pill.onclick = null;
+    pill.onclick = () => { location.hash = 'device'; };
     return;
   }
 

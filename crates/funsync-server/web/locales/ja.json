@@ -39,7 +39,8 @@
       "tags": "タグ",
       "artists": "アーティスト",
       "folders": "フォルダー",
-      "queue": "キュー"
+      "queue": "キュー",
+      "device": "デバイス"
     },
     "filterSheet": {
       "title": "フィルター",
@@ -167,7 +168,7 @@
       "ready": "デバイスの準備完了",
       "noScript": "funscript なし — 動画のみ再生",
       "noScriptMatch": "デスクトップで一致するスクリプトが見つかりません",
-      "noDevices": "デスクトップに接続されたデバイスはありません",
+      "noDevices": "デバイスが接続されていません: タップして設定",
       "connectedCount": "{count, plural, other {接続中のデバイス · #}}",
       "playPause": "再生 / 一時停止",
       "seek": "シーク",
@@ -254,12 +255,7 @@
       "loadFailedBody": "デスクトップで FunSync が起動しているか確認して、もう一度お試しください。"
     },
     "serialRelay": {
-      "title": "このコンピューターのデバイス",
-      "close": "閉じる",
-      "intro": "このコンピューターに TCode デバイスを接続すると、デスクトップアプリがこのページ経由で操作します。再生中はこのタブを開いたままにしてください。",
-      "insecure": "このページでは使用できません: ブラウザーは安全な (https) ページでのみ USB デバイスを許可します。このアドレスで許可するには、Chrome または Edge を完全に終了し、次のフラグを付けて起動してください:",
-      "insecureFlags": "または chrome://flags/#unsafely-treat-insecure-origin-as-secure (Edge では edge://flags/#unsafely-treat-insecure-origin-as-secure) を開き、このアドレスを追加して Enabled にし、Relaunch をクリックしてください:",
-      "relayLabel": "デスクトップとの接続",
+      "relayLabel": "サーバーとの接続",
       "relay": {
         "off": "未接続",
         "connecting": "接続中…",
@@ -277,6 +273,108 @@
       "disconnect": "切断",
       "kicked": "別のブラウザーがデバイスを引き継ぎました。ここで使うには再度接続してください。",
       "error": "エラー: {message}"
+    },
+    "device": {
+      "loadFailed": "デバイス設定を読み込めませんでした。FunSync が実行中か確認して、もう一度お試しください。",
+      "connected": "接続済み",
+      "waiting": "デバイスを待機中",
+      "notConnected": "未接続",
+      "connect": "接続",
+      "disconnect": "切断",
+      "test": "テストストローク (5 秒)",
+      "testHint": "ストロークを Min に移動し、ゆっくり Max まで動かして戻し、デバイスと範囲を確認します",
+      "testRunning": "動作中: Min へ、その後ゆっくり Max まで動かして戻します…",
+      "testDone": "完了。",
+      "setupTitle": "{name} を接続",
+      "setupConnected": "{name} の接続方法",
+      "how": "接続方法は?",
+      "howRelay": "今使っているコンピューターに USB 接続 (このブラウザー)",
+      "howSerial": "FunSync を実行しているコンピューターに USB 接続",
+      "howWebsocket": "Wi-Fi (WebSocket)",
+      "howUdp": "Wi-Fi (UDP)",
+      "saveConnect": "保存して接続",
+      "relay": {
+        "browser": "コンピューターで Chrome または Edge を使ってください (スマートフォンや他のブラウザーは USB デバイスにアクセスできません)。",
+        "cable": "FUNSR MINI を USB データケーブルでこのコンピューターに接続してください (充電専用ケーブルではポートが表示されません)。",
+        "flag": "このページで USB を許可します (コンピューターごとに 1 回): chrome://flags/#unsafely-treat-insecure-origin-as-secure (Edge では edge://flags/…) を開き、このアドレスを追加して Enabled にし、Relaunch をクリックしてください:",
+        "flagCli": "または Chrome か Edge を次のフラグを付けて起動してください:",
+        "driver": "Mac: USB ポートが表示されない場合は CH34x ドライバーをインストールしてください: wch-ic.com で \"CH34XSER_MAC\" を検索し、CH34xVCPDriver をアプリケーションに移動してそこで開き、インストールをクリックし、システム設定 (一般 → ログイン項目と機能拡張 → ドライバ機能拡張、またはプライバシーとセキュリティ) で許可してから再起動します。",
+        "pick": "「デバイスを接続」を押し、cu.wchusbserial… または cu.usbserial… という名前のポートを選んでください。FUNSR-MINI-… (Bluetooth で遅延あり) や tty.… は選ばないでください",
+        "keepOpen": "再生中はこのタブを開いたままにしてください: すべてのコマンドがここを経由します。",
+        "unavailable": "このブラウザーでは USB デバイスを開けません。デバイスを接続したコンピューターの Chrome または Edge でこのページを開いてください。"
+      },
+      "serial": {
+        "cable": "FUNSR MINI を USB データケーブルで FunSync を実行しているコンピューターに接続してください (充電専用ケーブルではポートが表示されません)。",
+        "pick": "ポートを選択してください (名前に usbserial または wchusbserial を含むもの):",
+        "port": "シリアルポート",
+        "none": "ポートが表示されません: 別のケーブルや USB ポートを試し、デバイスの電源を入れてください。",
+        "noPorts": "USB ポートが見つかりません",
+        "other": "その他 (パスを入力)"
+      },
+      "ws": {
+        "network": "デバイスを FunSync を実行しているコンピューターと同じ Wi-Fi に接続してください。",
+        "url": "デバイスのアドレス:"
+      },
+      "udp": {
+        "address": "デバイスのホストとポート:",
+        "host": "UDP ホスト",
+        "port": "UDP ポート"
+      },
+      "funsr": {
+        "title": "FUNSR MINI",
+        "dag": "ストローク長 (1.0 最長 – 3.0 最短)",
+        "dkp": "速度 (0.5 – 5.0、高いほど速く音も大きい)",
+        "dsp": "開始位置",
+        "bottom": "下",
+        "middle": "中央",
+        "top": "上",
+        "save": "保存して送信",
+        "reset": "デバイスの初期値に戻す"
+      },
+      "connection": "接続設定",
+      "profile": "デバイス",
+      "profileCustom": "その他の TCode デバイス",
+      "baud": "シリアルのボーレート",
+      "relayBaud": "ブラウザー USB のボーレート",
+      "offset": "オフセット (ms)",
+      "save": "保存",
+      "axes": "軸",
+      "axis": "軸",
+      "axisOn": "オン",
+      "axisMin": "Min",
+      "axisMax": "Max",
+      "axisInvert": "反転",
+      "smoothing": "スムージング",
+      "interpolation": "補間",
+      "speedLimit": "速度制限 (単位/秒、0 = オフ)",
+      "sync": "同期",
+      "syncHint": "TCode デバイスのオフセットはソースのオフセットに加算されます: ヘッドセットが操作している間は VR ブリッジのオフセットも加わります。",
+      "syncDevice": "デバイス",
+      "syncOwn": "デバイスのオフセット",
+      "syncRemote": "Web リモート",
+      "syncVr": "VR ブリッジ",
+      "vr": {
+        "title": "PCVR コンパニオンブリッジ",
+        "host": "ホスト",
+        "port": "ポート",
+        "connected": "{host} に接続済み"
+      },
+      "session": "セッション",
+      "noSession": "セッションなし",
+      "sourceRemote": "Web リモート",
+      "sourceVr": "VR",
+      "noVideo": "動画なし",
+      "routing": {
+        "title": "カスタムルーティング",
+        "video": "動画",
+        "search": "動画を検索",
+        "save": "ルーティングを保存",
+        "clear": "ルーティングをクリア",
+        "on": "{video}: カスタムルーティング オン",
+        "off": "{video}: カスタムルーティングなし",
+        "notRouted": "— 未割り当て —",
+        "notConnected": "(未接続)"
+      }
     }
   }
 }

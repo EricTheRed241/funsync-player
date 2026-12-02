@@ -39,7 +39,8 @@
       "tags": "태그",
       "artists": "아티스트",
       "folders": "폴더",
-      "queue": "대기열"
+      "queue": "대기열",
+      "device": "기기"
     },
     "filterSheet": {
       "title": "필터",
@@ -167,7 +168,7 @@
       "ready": "장치 준비 완료",
       "noScript": "funscript 없음 — 동영상만 재생",
       "noScriptMatch": "데스크톱에서 일치하는 스크립트를 찾을 수 없습니다",
-      "noDevices": "데스크톱에 연결된 장치 없음",
+      "noDevices": "연결된 기기 없음: 탭하여 설정",
       "connectedCount": "{count, plural, other {연결된 장치 · #}}",
       "playPause": "재생 / 일시정지",
       "seek": "탐색",
@@ -254,12 +255,7 @@
       "loadFailedBody": "데스크톱에서 FunSync가 실행 중인지 확인한 뒤 다시 시도하세요."
     },
     "serialRelay": {
-      "title": "이 컴퓨터의 기기",
-      "close": "닫기",
-      "intro": "이 컴퓨터에 TCode 기기를 연결하면 데스크톱 앱이 이 페이지를 통해 기기를 제어합니다. 재생 중에는 이 탭을 열어 두세요.",
-      "insecure": "이 페이지에서는 사용할 수 없습니다: 브라우저는 보안(https) 페이지에서만 USB 기기를 허용합니다. 이 주소에서 허용하려면 Chrome 또는 Edge를 완전히 종료한 뒤 다음 플래그로 실행하세요:",
-      "insecureFlags": "또는 chrome://flags/#unsafely-treat-insecure-origin-as-secure (Edge는 edge://flags/#unsafely-treat-insecure-origin-as-secure)를 열고 이 주소를 추가한 뒤 Enabled로 설정하고 Relaunch를 클릭하세요:",
-      "relayLabel": "데스크톱 연결",
+      "relayLabel": "서버 연결",
       "relay": {
         "off": "연결 안 됨",
         "connecting": "연결 중…",
@@ -277,6 +273,108 @@
       "disconnect": "연결 해제",
       "kicked": "다른 브라우저가 기기를 가져갔습니다. 여기서 사용하려면 다시 연결하세요.",
       "error": "오류: {message}"
+    },
+    "device": {
+      "loadFailed": "기기 설정을 불러오지 못했습니다. FunSync가 실행 중인지 확인한 뒤 다시 시도하세요.",
+      "connected": "연결됨",
+      "waiting": "기기 대기 중",
+      "notConnected": "연결 안 됨",
+      "connect": "연결",
+      "disconnect": "연결 해제",
+      "test": "테스트 스트로크 (5초)",
+      "testHint": "스트로크를 Min으로 옮긴 뒤 천천히 Max까지 갔다가 돌아와 기기와 범위를 확인합니다",
+      "testRunning": "이동 중: Min으로, 그다음 천천히 Max까지 갔다가 돌아오는 중…",
+      "testDone": "완료.",
+      "setupTitle": "{name} 연결",
+      "setupConnected": "{name} 연결 방식",
+      "how": "어떻게 연결되어 있나요?",
+      "howRelay": "지금 사용 중인 컴퓨터에 USB 연결 (이 브라우저)",
+      "howSerial": "FunSync를 실행 중인 컴퓨터에 USB 연결",
+      "howWebsocket": "Wi-Fi (WebSocket)",
+      "howUdp": "Wi-Fi (UDP)",
+      "saveConnect": "저장하고 연결",
+      "relay": {
+        "browser": "컴퓨터에서 Chrome 또는 Edge를 사용하세요 (휴대폰과 다른 브라우저는 USB 기기에 접근할 수 없습니다).",
+        "cable": "USB 데이터 케이블로 FUNSR MINI를 이 컴퓨터에 연결하세요 (충전 전용 케이블은 포트가 표시되지 않습니다).",
+        "flag": "이 페이지에서 USB 허용 (컴퓨터당 한 번): chrome://flags/#unsafely-treat-insecure-origin-as-secure (Edge는 edge://flags/…)를 열고 이 주소를 추가한 뒤 Enabled로 설정하고 Relaunch를 클릭하세요:",
+        "flagCli": "또는 다음 플래그로 Chrome 또는 Edge를 실행하세요:",
+        "driver": "Mac: USB 포트가 보이지 않으면 CH34x 드라이버를 설치하세요: wch-ic.com에서 \"CH34XSER_MAC\"을 검색하고, CH34xVCPDriver를 응용 프로그램으로 옮겨 그곳에서 열고 설치를 클릭한 뒤, 시스템 설정 (일반 → 로그인 항목 및 확장 프로그램 → 드라이버 확장 프로그램, 또는 개인정보 보호 및 보안)에서 허용하고 재시동하세요.",
+        "pick": "기기 연결을 누르고 cu.wchusbserial… 또는 cu.usbserial… 이름의 포트를 선택하세요. FUNSR-MINI-… (지연이 있는 Bluetooth)나 tty.…는 선택하지 마세요",
+        "keepOpen": "재생하는 동안 이 탭을 열어 두세요: 모든 명령이 이 탭을 거칩니다.",
+        "unavailable": "이 브라우저는 USB 기기를 열 수 없습니다. 기기가 연결된 컴퓨터의 Chrome 또는 Edge에서 이 페이지를 여세요."
+      },
+      "serial": {
+        "cable": "USB 데이터 케이블로 FUNSR MINI를 FunSync를 실행 중인 컴퓨터에 연결하세요 (충전 전용 케이블은 포트가 표시되지 않습니다).",
+        "pick": "포트를 선택하세요 (이름에 usbserial 또는 wchusbserial 포함):",
+        "port": "시리얼 포트",
+        "none": "표시된 포트 없음: 다른 케이블이나 USB 포트를 사용해 보고 기기를 켜세요.",
+        "noPorts": "USB 포트를 찾을 수 없음",
+        "other": "기타 (경로 입력)"
+      },
+      "ws": {
+        "network": "기기를 FunSync를 실행 중인 컴퓨터와 같은 Wi-Fi에 연결하세요.",
+        "url": "기기 주소:"
+      },
+      "udp": {
+        "address": "기기 호스트와 포트:",
+        "host": "UDP 호스트",
+        "port": "UDP 포트"
+      },
+      "funsr": {
+        "title": "FUNSR MINI",
+        "dag": "스트로크 길이 (1.0 가장 김 – 3.0 가장 짧음)",
+        "dkp": "속도 (0.5 – 5.0, 높을수록 빠르고 시끄러움)",
+        "dsp": "시작 위치",
+        "bottom": "아래",
+        "middle": "가운데",
+        "top": "위",
+        "save": "저장하고 전송",
+        "reset": "기기 기본값으로 재설정"
+      },
+      "connection": "연결 설정",
+      "profile": "기기",
+      "profileCustom": "기타 TCode 기기",
+      "baud": "시리얼 보드레이트",
+      "relayBaud": "브라우저 USB 보드레이트",
+      "offset": "오프셋 (ms)",
+      "save": "저장",
+      "axes": "축",
+      "axis": "축",
+      "axisOn": "켜기",
+      "axisMin": "Min",
+      "axisMax": "Max",
+      "axisInvert": "반전",
+      "smoothing": "스무딩",
+      "interpolation": "보간",
+      "speedLimit": "속도 제한 (단위/초, 0 = 끔)",
+      "sync": "동기화",
+      "syncHint": "TCode 기기의 오프셋은 소스의 오프셋에 더해집니다: 헤드셋이 제어하는 동안에는 VR 브리지의 오프셋이 추가로 적용됩니다.",
+      "syncDevice": "기기",
+      "syncOwn": "기기 오프셋",
+      "syncRemote": "웹 리모컨",
+      "syncVr": "VR 브리지",
+      "vr": {
+        "title": "PCVR 컴패니언 브리지",
+        "host": "호스트",
+        "port": "포트",
+        "connected": "{host}에 연결됨"
+      },
+      "session": "세션",
+      "noSession": "세션 없음",
+      "sourceRemote": "웹 리모컨",
+      "sourceVr": "VR",
+      "noVideo": "동영상 없음",
+      "routing": {
+        "title": "사용자 지정 라우팅",
+        "video": "동영상",
+        "search": "동영상 검색",
+        "save": "라우팅 저장",
+        "clear": "라우팅 지우기",
+        "on": "{video}: 사용자 지정 라우팅 켜짐",
+        "off": "{video}: 사용자 지정 라우팅 없음",
+        "notRouted": "— 할당 안 됨 —",
+        "notConnected": "(연결 안 됨)"
+      }
     }
   }
 }
