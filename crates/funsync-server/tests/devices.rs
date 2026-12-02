@@ -1,5 +1,6 @@
-//! End to end: a fake TCode WebSocket device receives the script's strokes
-//! while a fake phone plays the video over `/api/remote/sync`.
+//! End to end: the TCode device, a fake browser tab with its USB port open on
+//! the serial relay (the wired links are USB serial and that relay), receives
+//! the script's strokes while a fake phone plays the video over `/api/remote/sync`.
 
 mod common;
 
@@ -47,11 +48,7 @@ async fn post(port: u16, path: &str, body: &str) -> serde_json::Value {
 }
 
 #[tokio::test]
-async fn phone_playback_drives_a_tcode_websocket_device() {
-    // The fake device.
-    let dev = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let dev_port = dev.local_addr().unwrap().port();
-
+async fn phone_playback_drives_the_tcode_device() {
     let lib = tempfile::tempdir().unwrap();
     std::fs::write(lib.path().join("Scene.mp4"), b"0").unwrap();
     std::fs::write(
@@ -76,16 +73,10 @@ async fn phone_playback_drives_a_tcode_websocket_device() {
     .unwrap();
     let (_srv, port, _data) = serve(serde_json::json!({"settings": {
         "library": {"sources": [{"id": "1", "name": "Lib", "path": lib.path(), "enabled": true}]},
-        "tcode": {"transport": "websocket", "wsUrl": format!("ws://127.0.0.1:{dev_port}"),
-                  "axes": {"L0": {"min": 0, "max": 100}}},
+        "tcode": {"transport": "remote-serial", "axes": {"L0": {"min": 0, "max": 100}}},
     }}));
 
-    // The server auto-connects to the device.
-    let (sock, _) = tokio::time::timeout(Duration::from_secs(30), dev.accept())
-        .await
-        .expect("server never connected to the device")
-        .unwrap();
-    let mut device = tokio_tungstenite::accept_async(sock).await.unwrap();
+    let mut device = relay_device(port).await;
 
     let id = loop {
         let v = get(port, "/api/videos").await;
@@ -229,24 +220,17 @@ async fn phone_playback_drives_a_tcode_websocket_device() {
         r#"{"kind":"tcode","profile":"custom","action":"disconnect"}"#,
     )
     .await;
-    assert_eq!(d["tcode"]["wsUrl"], format!("ws://127.0.0.1:{dev_port}"));
+    assert_eq!(d["tcode"]["transport"], "remote-serial");
 }
 
 /// The Devices page's Test stroke: with nothing playing, the device gets the
 /// stroke axis' min, then its max and its min again, each with its move time.
 #[tokio::test]
 async fn test_stroke_sweeps_the_axis_range_on_the_device() {
-    let dev = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let dev_port = dev.local_addr().unwrap().port();
     let (_srv, port, _data) = serve(serde_json::json!({"settings": {
-        "tcode": {"transport": "websocket", "wsUrl": format!("ws://127.0.0.1:{dev_port}"),
-                  "axes": {"L0": {"min": 3, "max": 97}}},
+        "tcode": {"transport": "remote-serial", "axes": {"L0": {"min": 3, "max": 97}}},
     }}));
-    let (sock, _) = tokio::time::timeout(Duration::from_secs(30), dev.accept())
-        .await
-        .expect("server never connected to the device")
-        .unwrap();
-    let mut device = tokio_tungstenite::accept_async(sock).await.unwrap();
+    let mut device = relay_device(port).await;
     status_until(port, |s| s["devices"]["tcode"]["connected"] == true).await;
 
     let started = post(port, "/api/devices/test", "").await;
@@ -279,10 +263,7 @@ fn serve(cfg: serde_json::Value) -> (Kill, u16, tempfile::TempDir) {
 /// The next TCode frame the fake device gets that starts with `prefix`
 /// (frames already queued that don't match are skipped; a generous budget,
 /// the suite runs many servers at once).
-async fn frame_starting(
-    device: &mut tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
-    prefix: &str,
-) -> String {
+async fn frame_starting(device: &mut Tab, prefix: &str) -> String {
     loop {
         let m = tokio::time::timeout(Duration::from_secs(20), device.next())
             .await
@@ -314,8 +295,6 @@ async fn status_until(port: u16, ok: impl Fn(&serde_json::Value) -> bool) -> ser
 
 #[tokio::test]
 async fn headset_bridge_then_phone_take_over_and_orgasm_switch() {
-    let dev = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let dev_port = dev.local_addr().unwrap().port();
     let hs = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let hs_port = hs.local_addr().unwrap().port();
     let lib = tempfile::tempdir().unwrap();
@@ -333,16 +312,11 @@ async fn headset_bridge_then_phone_take_over_and_orgasm_switch() {
     .unwrap();
     let (_srv, port, _data) = serve(serde_json::json!({"settings": {
         "library": {"sources": [{"id": "1", "name": "Lib", "path": lib.path(), "enabled": true}]},
-        "tcode": {"transport": "websocket", "wsUrl": format!("ws://127.0.0.1:{dev_port}"),
-                  "axes": {"L0": {"min": 0, "max": 100}}},
+        "tcode": {"transport": "remote-serial", "axes": {"L0": {"min": 0, "max": 100}}},
         "vr": {"lastHost": "127.0.0.1", "lastPort": hs_port},
         "player": {"orgasmConfig": {"active": "single", "single": finisher}},
     }}));
-    let (sock, _) = tokio::time::timeout(Duration::from_secs(30), dev.accept())
-        .await
-        .unwrap()
-        .unwrap();
-    let mut device = tokio_tungstenite::accept_async(sock).await.unwrap();
+    let mut device = relay_device(port).await;
     let id = loop {
         if let Some(id) = get(port, "/api/videos").await[0]["id"].as_str() {
             break id.to_string();
@@ -426,8 +400,6 @@ async fn headset_bridge_then_phone_take_over_and_orgasm_switch() {
 
 #[tokio::test]
 async fn routing_editor_sends_tcode_another_script_and_edge_holds_it() {
-    let dev = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let dev_port = dev.local_addr().unwrap().port();
     let lib = tempfile::tempdir().unwrap();
     std::fs::write(lib.path().join("Scene.mp4"), b"0").unwrap();
     std::fs::write(
@@ -443,14 +415,9 @@ async fn routing_editor_sends_tcode_another_script_and_edge_holds_it() {
     .unwrap();
     let (_srv, port, data) = serve(serde_json::json!({"settings": {
         "library": {"sources": [{"id": "1", "name": "Lib", "path": lib.path(), "enabled": true}]},
-        "tcode": {"transport": "websocket", "wsUrl": format!("ws://127.0.0.1:{dev_port}"),
-                  "axes": {"L0": {"min": 0, "max": 100}}},
+        "tcode": {"transport": "remote-serial", "axes": {"L0": {"min": 0, "max": 100}}},
     }}));
-    let (sock, _) = tokio::time::timeout(Duration::from_secs(30), dev.accept())
-        .await
-        .unwrap()
-        .unwrap();
-    let mut device = tokio_tungstenite::accept_async(sock).await.unwrap();
+    let mut device = relay_device(port).await;
     let id = loop {
         if let Some(id) = get(port, "/api/videos").await[0]["id"].as_str() {
             break id.to_string();
@@ -533,14 +500,14 @@ async fn routing_editor_sends_tcode_another_script_and_edge_holds_it() {
     }
 }
 
+type Tab =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
 /// A browser tab attaching to the serial relay, as `serial-relay.js` does.
 async fn sink(
     port: u16,
     origin: Option<&str>,
-) -> Result<
-    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
-    tokio_tungstenite::tungstenite::Error,
-> {
+) -> Result<Tab, tokio_tungstenite::tungstenite::Error> {
     use tokio_tungstenite::tungstenite::client::IntoClientRequest;
     let mut req = format!("ws://127.0.0.1:{port}/api/remote/tcode-relay?role=sink")
         .into_client_request()
@@ -549,6 +516,28 @@ async fn sink(
         req.headers_mut().insert("Origin", o.parse().unwrap());
     }
     tokio_tungstenite::connect_async(req).await.map(|x| x.0)
+}
+
+/// The TCode device: a tab on the relay with the device's USB port open, once the
+/// server has connected to it (its `config` message read).
+async fn relay_device(port: u16) -> Tab {
+    let mut tab = sink(port, Some(&format!("http://127.0.0.1:{port}")))
+        .await
+        .unwrap();
+    let first = tokio::time::timeout(Duration::from_secs(20), tab.next())
+        .await
+        .expect("no config from the relay");
+    assert!(matches!(first, Some(Ok(Message::Text(t))) if t.contains("config")));
+    tab.send(Message::text(
+        r#"{"type":"port","open":true,"info":{"usbVendorId":6790},"baudRate":115200}"#,
+    ))
+    .await
+    .unwrap();
+    status_until(port, |s| {
+        s["devices"]["tcode"]["link"]["state"] == "connected"
+    })
+    .await;
+    tab
 }
 
 #[tokio::test]

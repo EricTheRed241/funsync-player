@@ -2,8 +2,9 @@
 //! (its playback state over `/api/remote/sync`, sent by
 //! `web/remote/remote-sync.js`) or from the PCVR companion bridge
 //! (HereSphere's timestamp server); the newest source owns the session. A
-//! 60 Hz engine plays the video's scripts and sends TCode (WebSocket, UDP,
-//! USB serial). Settings: `settings.tcode` (with its device profiles),
+//! 60 Hz engine plays the video's scripts and sends TCode to a wired device:
+//! USB serial on this computer, or USB on another computer through the browser
+//! relay. Settings: `settings.tcode` (with its device profiles),
 //! `settings.vr`,
 //! `settings.player.{smoothing,speedLimit,orgasmConfig,orgasmSwitchMode}`.
 

@@ -1,9 +1,10 @@
-//! TCode: frames (`L09999I17 R05000I17`) from `settings.tcode` and the
-//! transports (WebSocket client, UDP, USB serial via a raw tty).
+//! TCode: frames (`L09999I17 R05000I17`) from `settings.tcode` and the wired
+//! transport, USB serial via a raw tty (the browser relay is `relay.rs`). Wi-Fi
+//! devices (WebSocket, UDP) were dropped on 2026-12-02 (user: "we only have wired
+//! devices until further notice").
 
 use std::collections::HashMap;
 
-use futures_util::SinkExt;
 use serde_json::Value;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::watch;
@@ -99,31 +100,6 @@ pub async fn session(
     let s = |k: &str| cfg[k].as_str().unwrap_or("").to_string();
     let e = |e: std::io::Error| e.to_string();
     match cfg["transport"].as_str().unwrap_or("") {
-        "websocket" => {
-            let url = s("wsUrl");
-            let (mut ws, _) = tokio_tungstenite::connect_async(url.as_str())
-                .await
-                .map_err(|e| e.to_string())?;
-            connected();
-            loop {
-                rx.changed().await.map_err(|e| e.to_string())?;
-                let f = rx.borrow_and_update().clone();
-                ws.send(f.into()).await.map_err(|e| e.to_string())?;
-            }
-        }
-        "udp" => {
-            let sock = tokio::net::UdpSocket::bind("0.0.0.0:0").await.map_err(e)?;
-            let port = cfg["udpPort"].as_u64().unwrap_or(0);
-            sock.connect(format!("{}:{port}", s("udpHost")))
-                .await
-                .map_err(e)?;
-            connected();
-            loop {
-                rx.changed().await.map_err(|e| e.to_string())?;
-                let f = rx.borrow_and_update().clone();
-                sock.send(f.as_bytes()).await.map_err(e)?;
-            }
-        }
         "serial" => {
             let port = callout_path(&s("port"));
             let baud = cfg["baudRate"].as_u64().unwrap_or(115200).to_string();
@@ -152,6 +128,9 @@ pub async fn session(
                 f.write_all(fr.as_bytes()).await.map_err(e)?;
             }
         }
+        t @ ("websocket" | "udp") => Err(format!(
+            "Wi-Fi devices ({t}) aren't supported: connect the device by USB, to this computer or through the browser relay"
+        )),
         t => Err(format!("unsupported transport {t:?}")),
     }
 }

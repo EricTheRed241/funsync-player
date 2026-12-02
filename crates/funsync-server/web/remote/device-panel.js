@@ -14,7 +14,7 @@ import { t, translatePage } from './i18n.js';
 import { browserCanRelay } from './serial-relay.js';
 
 const AXES = ['L0', 'L1', 'L2', 'R0', 'R1', 'R2', 'V0', 'A0'];
-const NUMBERS = new Set(['baudRate', 'udpPort', 'defaultOffset', 'remoteBaudRate', 'speedLimit', 'lastPort', 'offset']);
+const NUMBERS = new Set(['baudRate', 'defaultOffset', 'remoteBaudRate', 'speedLimit', 'lastPort', 'offset']);
 const OTHER_PORT = '*';
 /** How often the tab rereads the device state while shown. */
 export const POLL_MS = 2000;
@@ -103,8 +103,8 @@ export function mountDevicePanel({ container, template, sink, support, origin, u
     const f = tc.funsr || {};
     for (const i of all('[data-funsr]')) i.value = f[i.dataset.funsr] ?? '';
     el.profile.value = d.profile || 'custom';
-    // The tab offers two links; any other saved transport (WebSocket, UDP) shows as
-    // USB-C direct until saved.
+    // Two wired links; a transport saved before Wi-Fi was dropped (WebSocket, UDP)
+    // shows as USB-C direct until saved.
     el.how.value = tc.transport === 'remote-serial' ? 'remote-serial' : 'serial';
     lastPorts = null;
     el.axes.replaceChildren(...AXES.map((axis) => axisRow(axis, (tc.axes || {})[axis] || {})));
