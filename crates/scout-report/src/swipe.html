@@ -46,15 +46,6 @@ a:hover { text-decoration: underline; }
 .bar .status button { font-size: 13px; padding: 0; color: inherit; cursor: default; }
 .status .low { color: var(--undo); font-weight: 600; }
 .status .full { color: var(--nope); font-weight: 650; }
-.settings { position: absolute; top: 100%; right: 12px; z-index: 20; width: min(300px, calc(100vw - 24px));
-  display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; font-size: 13px;
-  background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 24px rgba(0,0,0,.22); }
-.settings label { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.settings input { width: 76px; font: inherit; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px;
-  background: var(--bg); color: var(--fg); text-align: right; }
-.settings .note { color: var(--muted); font-size: 12px; }
-.settings .reset { align-self: flex-end; background: none; border: 1px solid var(--line); border-radius: 6px;
-  padding: 3px 10px; font: inherit; font-size: 12px; color: var(--accent); cursor: pointer; }
 .stacks { display: flex; gap: 0; width: min(100% - 32px, 528px); margin: 0 auto 8px; border: 1px solid var(--line);
   border-radius: 8px; overflow: hidden; }
 .stacks button { flex: 1; background: none; border: none; border-radius: 0; padding: 6px 4px; font: inherit; font-size: 13px;
@@ -287,19 +278,10 @@ a.badge { color: var(--fg); }
   <span class="counter" id="counter">Loading…</span>
   <button type="button" id="refresh" title="Refresh: load the deck again (new images, runtimes, heat strips; skipped cards come back)" aria-label="Refresh">↻</button>
   <button type="button" id="shuffle" title="Shuffle: deal the deck in a new order" aria-label="Shuffle">⇄</button>
-  <button type="button" id="gear" title="Shuffle settings: how far each stack's order may wander" aria-label="Shuffle settings" aria-expanded="false" aria-controls="settings">⚙</button>
   <a class="downloads" href="downloads" title="What you swiped right: waiting for the next download run, downloaded lately, or turned down">Downloads</a>
   <div class="status" id="status">
     <a id="status-link" href="downloads" title="Downloads: what waits for the next download run, and the pixeldrain files to save by hand">…</a>
     <button type="button" id="status-drive" aria-expanded="false" aria-controls="drive scanned" hidden></button>
-  </div>
-  <div class="settings" id="settings" hidden>
-    <label>Multi shuffle ± <input type="number" id="jitter-multi" data-stack="multi" min="0" max="30" step="0.5" inputmode="decimal"></label>
-    <label>VR shuffle ± <input type="number" id="jitter-vr" data-stack="vr" min="0" max="30" step="0.5" inputmode="decimal"></label>
-    <label>Flat shuffle ± <input type="number" id="jitter-flat" data-stack="flat" min="0" max="30" step="0.5" inputmode="decimal"></label>
-    <label>SLR shuffle ± <input type="number" id="jitter-slr" data-stack="slr" min="0" max="30" step="0.5" inputmode="decimal"></label>
-    <div class="note">Score points each card may move either way, 0–30 (0 = strictly by score). Empty = the default (±4 Multi, ±3 VR, ±10 Flat, ±2 SLR). Saved on this device.</div>
-    <button type="button" class="reset" id="jitter-reset">Reset to defaults</button>
   </div>
 </header>
 <nav class="stacks" id="stacks" aria-label="Which cards">
@@ -336,9 +318,8 @@ a.badge { color: var(--fg); }
 const BATCH = 20;
 const REFILL_AT = 5;
 // The deal's order: score plus a bonus for new cards (the server's swipeDeck.recency), each
-// shifted by up to ±4 on Multi, ±3 on VR and Flat and ±2 on SLR for this seed, unless ⚙ sets
-// another amplitude for the tab; Shuffle (or a page reload) deals a new order. Every swipe tab
-// deals the last year; Load older (when it runs out) goes a year further back.
+// shifted by up to ±2 for this seed (deck.rs JITTER); Shuffle (or a page reload) deals a new
+// order. Every swipe tab deals the last year; Load older (when it runs out) goes a year further back.
 const newSeed = () => Math.floor(Math.random() * 2 ** 32);
 let seed = newSeed();
 let generation = 0;     // bumped by Refresh / Shuffle / a tab change: answers to older deck requests are dropped
@@ -382,19 +363,6 @@ const TAB_JOBS = {
 const SOURCE_NAMES = { eroscripts: 'EroScripts', slr: 'SLR', vrb: 'VRBangers', pmvhaven: 'PMVHaven', faptap: 'FapTap' };
 const SITE_NAMES = { vrbangers: 'VRBangers', vrconk: 'VRConk', eroscripts: 'EroScripts', faptap: 'FapTap' };
 const sourceName = (c) => SITE_NAMES[c.site] || SOURCE_NAMES[sourceOf(c)] || sourceOf(c);
-// ⚙ shuffle amplitude per tab, in score points; unset = the server's default (deck.rs
-// MULTI_JITTER / VR_JITTER / FLAT_JITTER / SLR_JITTER), shown as the placeholder. Remembered on this device.
-const JITTER_DEFAULT = { multi: 4, vr: 3, flat: 3, slr: 2 };
-const JITTER_MAX = 30;
-const validJitter = (n) => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= JITTER_MAX;
-let jitters = (() => {
-  try {
-    const v = JSON.parse(localStorage.getItem('swipeJitter') || '{}');
-    return Object.fromEntries(Object.entries(v).filter(([k, n]) => k in JITTER_DEFAULT && validJitter(n)));
-  } catch {
-    return {};
-  }
-})();
 // Years back a tab deals (`years`), when Load older asked for more than its default (the last
 // year, deck.rs DECK_YEARS); 0 = every card. This visit only.
 const yearsBack = {};
@@ -1641,9 +1609,8 @@ function more() {
   // The cards this page holds (on screen or skipped), as <source>:<id>: the server leaves them out.
   const held = [...queue, ...skipped].map(keyOf).join(',');
   serial(async () => {
-    const jitter = jitters[stack] == null ? '' : `&jitter=${jitters[stack]}`;
     const years = yearsBack[stack] == null ? '' : `&years=${yearsBack[stack]}`;
-    const res = await fetch(`api/deck?stack=${stack}&limit=${BATCH}&seed=${seed}${jitter}${years}&exclude=${held}`, { cache: 'no-store' });
+    const res = await fetch(`api/deck?stack=${stack}&limit=${BATCH}&seed=${seed}${years}&exclude=${held}`, { cache: 'no-store' });
     if (!res.ok) throw new Error((await res.text()).trim() || res.status);
     return res.json();
   }).then((d) => {
@@ -1780,46 +1747,6 @@ $('stacks').addEventListener('click', (e) => {
 });
 showStack();
 
-/** ⚙: one shuffle amplitude per stack; a change to the dealt stack's re-deals it in the same seed. */
-function showJitters() {
-  for (const k of Object.keys(JITTER_DEFAULT)) {
-    const input = $('jitter-' + k);
-    input.placeholder = String(JITTER_DEFAULT[k]);
-    input.value = jitters[k] == null ? '' : String(jitters[k]);
-  }
-}
-function setJitters(next) {
-  const before = jitters[stack];
-  jitters = next;
-  localStorage.setItem('swipeJitter', JSON.stringify(jitters));
-  showJitters();
-  if (jitters[stack] !== before) restart(false);
-}
-function toggleSettings(open) {
-  $('settings').hidden = !open;
-  $('gear').setAttribute('aria-expanded', String(open));
-  if (open) showJitters();
-}
-$('gear').addEventListener('click', (e) => { e.currentTarget.blur(); toggleSettings($('settings').hidden); });
-$('settings').addEventListener('change', (e) => {
-  const input = e.target.closest('input');
-  if (!input) return;
-  const next = { ...jitters };
-  if (input.value === '' && !input.validity.badInput) {
-    delete next[input.dataset.stack];
-  } else {
-    const n = Number(input.value);
-    if (input.validity.badInput || !Number.isFinite(n)) { showJitters(); return; }
-    next[input.dataset.stack] = Math.min(JITTER_MAX, Math.max(0, n));
-  }
-  setJitters(next);
-});
-$('jitter-reset').addEventListener('click', (e) => { e.currentTarget.blur(); setJitters({}); });
-document.addEventListener('pointerdown', (e) => {
-  if (!$('settings').hidden && !e.target.closest('#settings, #gear')) toggleSettings(false);
-});
-showJitters();
-
 // Buttons drop focus so Space keeps meaning "next image".
 $('nope').addEventListener('click', (e) => { e.currentTarget.blur(); swipe('left'); });
 $('like').addEventListener('click', (e) => { e.currentTarget.blur(); swipe('right'); });
@@ -1828,8 +1755,6 @@ $('skip').addEventListener('click', (e) => { e.currentTarget.blur(); skip(); });
 $('distinct').addEventListener('click', (e) => { e.currentTarget.blur(); swipe('up'); });
 document.addEventListener('keydown', (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
-  if (e.key === 'Escape' && !$('settings').hidden) { toggleSettings(false); return; }
-  // Typing in the ⚙ panel's fields: keys are theirs.
   if (e.target.closest && e.target.closest('input, select, textarea')) return;
   if (e.key === 'ArrowLeft') swipe('left');
   else if (e.key === 'ArrowRight') swipe('right');

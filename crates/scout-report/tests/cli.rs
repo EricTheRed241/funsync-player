@@ -233,8 +233,7 @@ fn swipes_through_the_deck() {
                "scenes": [{"name": null, "host": null, "url": null, "size": null, "runtimeMs": null, "axes": ["twist"]}],
                "moreScenes": 0})
     );
-    // A shuffle wider than MAX_JITTER is refused, and so is the old single-axis tab.
-    assert_eq!(get(port, "/api/deck?seed=1&jitter=31").0, 400);
+    // The old single-axis tab is refused.
     assert_eq!(get(port, "/api/deck?stack=single").0, 400);
 
     let (status, v) = post(port, "/api/swipe", r#"{"id":31,"dir":"right"}"#);
