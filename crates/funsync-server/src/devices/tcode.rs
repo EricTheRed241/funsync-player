@@ -68,26 +68,43 @@ pub fn frame(
     }
 }
 
-/// The Devices page's Test: the stroke axis (L0) to its min, then slowly min
-/// → max → min in 5 s. Each step is `(frame, how long the device takes)`: the
-/// move time rides on the command (`I<ms>`), so the device glides. Empty when
-/// the stroke axis is off.
-pub fn stroke_test(tcode: &Value) -> Vec<(String, u64)> {
-    let cfg = &tcode["axes"]["L0"];
-    if cfg["enabled"] == false {
-        return Vec::new();
-    }
+/// The Device tab's Test: the stroke axis (L0) to its min, then slowly min →
+/// max → min (6 s); then, with the twist axis (R0) switched on, the same sweep
+/// on R0 and back to the middle of its range (7 s). Each step is `(frame, how
+/// long the device takes)`: the move time rides on the command (`I<ms>`), so
+/// the device glides. An axis that is off is skipped (L0 when `enabled` is
+/// false, R0 unless `enabled` is true: a stroke-only device has no R0 entry);
+/// empty when both are.
+pub fn device_test(tcode: &Value) -> Vec<(String, u64)> {
     let precision = match tcode["precision"].as_u64() {
         Some(3) => 3,
         _ => 4,
     };
-    let (min, max) = (
-        cfg["min"].as_f64().unwrap_or(0.0),
-        cfg["max"].as_f64().unwrap_or(100.0),
-    );
-    [(min, 1000), (max, 2500), (min, 2500)]
+    let range = |cfg: &Value| {
+        (
+            cfg["min"].as_f64().unwrap_or(0.0),
+            cfg["max"].as_f64().unwrap_or(100.0),
+        )
+    };
+    let mut steps = Vec::new();
+    let stroke = &tcode["axes"]["L0"];
+    if stroke["enabled"] != false {
+        let (min, max) = range(stroke);
+        steps.extend([("L0", min, 1000), ("L0", max, 2500), ("L0", min, 2500)]);
+    }
+    let twist = &tcode["axes"]["R0"];
+    if twist["enabled"] == true {
+        let (min, max) = range(twist);
+        steps.extend([
+            ("R0", min, 1000),
+            ("R0", max, 2500),
+            ("R0", min, 2500),
+            ("R0", (min + max) / 2.0, 1000),
+        ]);
+    }
+    steps
         .into_iter()
-        .map(|(pos, ms)| (command("L0", pos, precision, ms) + "\n", u64::from(ms)))
+        .map(|(axis, pos, ms)| (command(axis, pos, precision, ms) + "\n", u64::from(ms)))
         .collect()
 }
 
@@ -263,18 +280,32 @@ mod tests {
     }
 
     #[test]
-    fn stroke_test_sweeps_the_axis_range_in_five_seconds() {
-        let tc = json!({"precision": 4, "axes": {"L0": {"min": 3, "max": 97}}});
+    fn device_test_sweeps_the_stroke_then_the_twist_range() {
+        let tc = json!({"precision": 4, "axes": {
+            "L0": {"min": 3, "max": 97},
+            "R0": {"enabled": true, "min": 20, "max": 80},
+        }});
         assert_eq!(
-            stroke_test(&tc),
+            device_test(&tc),
             [
                 ("L00300I1000\n".to_string(), 1000),
                 ("L09699I2500\n".to_string(), 2500),
                 ("L00300I2500\n".to_string(), 2500),
+                ("R02000I1000\n".to_string(), 1000),
+                ("R07999I2500\n".to_string(), 2500),
+                ("R02000I2500\n".to_string(), 2500),
+                ("R05000I1000\n".to_string(), 1000),
             ]
         );
-        // No range set: the whole axis. Stroke off: nothing moves.
-        assert_eq!(stroke_test(&json!({"precision": 3}))[1].0, "L0999I2500\n");
-        assert!(stroke_test(&json!({"axes": {"L0": {"enabled": false}}})).is_empty());
+        // No range set: the whole stroke; no R0 entry (stroke-only device): no twist.
+        let stroke_only = device_test(&json!({"precision": 3}));
+        assert_eq!(stroke_only.len(), 3);
+        assert_eq!(stroke_only[1].0, "L0999I2500\n");
+        // Stroke off: only the twist moves. Both off: nothing.
+        let twist_only =
+            device_test(&json!({"axes": {"L0": {"enabled": false}, "R0": {"enabled": true}}}));
+        assert_eq!(twist_only[0].0, "R00000I1000\n");
+        assert_eq!(twist_only.len(), 4);
+        assert!(device_test(&json!({"axes": {"L0": {"enabled": false}}})).is_empty());
     }
 }

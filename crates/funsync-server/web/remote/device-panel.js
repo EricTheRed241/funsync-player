@@ -1,5 +1,5 @@
 // The Device tab (#device): everything about the device the server drives.
-// On top, the TCode device's state with Test stroke, Connect and Disconnect.
+// On top, the TCode device's state with Test, Connect and Disconnect.
 // While it isn't connected, the setup card is open: how a FUNSR MINI is
 // connected, one of two links (user, 2026-12-02): USB-C direct to the
 // computer running FunSync, or the browser relay (USB-C to this browser's
@@ -262,7 +262,7 @@ export function mountDevicePanel({ container, template, sink, support, origin, u
   });
   el.relayDisconnect.addEventListener('click', () => sink?.disconnect());
 
-  // Test stroke: the server moves L0 to its Min, then Min → Max → Min in 5 s.
+  // Test: the server sweeps L0 Min → Max → Min, then (twist on) R0 the same and back to its middle.
   el.test.addEventListener('click', async () => {
     el.test.disabled = true;
     const r = await fetchImpl('/api/devices/test', { method: 'POST' });
