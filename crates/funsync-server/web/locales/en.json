@@ -180,6 +180,8 @@
       "qualityOriginal": "Original",
       "quality1080": "1080p (8 Mbps)",
       "quality720": "720p (4 Mbps)",
+      "prefetching": "Loading the whole video: {pct}%",
+      "prefetched": "Whole video loaded: no more buffering",
       "skipGap": "Skip gap",
       "offset": "Offset",
       "orgasmHold": "Orgasm Switch - hold",

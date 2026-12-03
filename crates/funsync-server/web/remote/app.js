@@ -39,6 +39,7 @@ import { SerialRelaySink } from './serial-relay.js';
 import { mountDevicePanel, POLL_MS as DEVICE_POLL_MS } from './device-panel.js';
 import { installLoginRedirect } from './login-redirect.js';
 import { QUALITIES, getQuality, setQuality, playTranscoded } from './stream-quality.js';
+import { prefetchWhole } from './prefetch.js';
 
 // Access PIN: a 401 from the backend means this device must log in again.
 installLoginRedirect();
@@ -3129,8 +3130,25 @@ async function renderPlayer(id) {
   // a live lower-bitrate copy; the browser's own controls get the file, whose
   // seek bar can't follow a transcode.
   const quality = nativeControls ? 'original' : getQuality();
+  // Whole-video prefetch (prefetch.js): the original file is also downloaded
+  // whole in the background, then played from memory, so it stops buffering.
+  const prefetchNote = document.createElement('div');
+  prefetchNote.className = 'player__prefetch';
+  prefetchNote.hidden = true;
   if (quality === 'original') {
     videoEl.src = video.streamUrl;
+    let shownPct = -1;
+    prefetchWhole(videoEl, video.streamUrl, {
+      onProgress: ({ loaded, total, done, skipped }) => {
+        if (skipped) { prefetchNote.hidden = true; return; }
+        prefetchNote.hidden = false;
+        if (done) { prefetchNote.textContent = t('webRemote.player.prefetched'); return; }
+        const pct = Math.floor((loaded / total) * 100);
+        if (pct === shownPct) return;
+        shownPct = pct;
+        prefetchNote.textContent = t('webRemote.player.prefetching', { pct });
+      },
+    });
   } else {
     const start = pendingResumeSec ?? 0;
     pendingResumeSec = null;
@@ -3321,6 +3339,7 @@ async function renderPlayer(id) {
     qualityRow.appendChild(select);
     wrap.appendChild(qualityRow);
   }
+  wrap.appendChild(prefetchNote);
 
   // Device-sync status pill above the video. Populated by server messages.
   const pill = document.createElement('div');
