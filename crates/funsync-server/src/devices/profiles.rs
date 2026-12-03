@@ -85,18 +85,18 @@ pub fn switch(tc: &mut Map<String, Value>, target: &str) -> bool {
     true
 }
 
-/// FUNSR MINI settings as `D` commands: stroke length `DAG`, speed `DKP`,
-/// start position `DSP`; only the values that are set.
-pub fn funsr_commands(f: &Value) -> String {
-    let mut out = String::new();
+/// FUNSR MINI settings as `D` commands, one line each: stroke length `DAG`,
+/// speed `DKP`, start position `DSP`; only the values that are set.
+pub fn funsr_commands(f: &Value) -> Vec<String> {
+    let mut out = Vec::new();
     if let Some(v) = f["dag"].as_f64() {
-        out += &format!("DAG{:.2}\n", v.clamp(1.0, 3.0));
+        out.push(format!("DAG{:.2}\n", v.clamp(1.0, 3.0)));
     }
     if let Some(v) = f["dkp"].as_f64() {
-        out += &format!("DKP{:.1}\n", v.clamp(0.5, 5.0));
+        out.push(format!("DKP{:.1}\n", v.clamp(0.5, 5.0)));
     }
     if let Some(v @ 1..=3) = f["dsp"].as_u64() {
-        out += &format!("DSP{v}\n");
+        out.push(format!("DSP{v}\n"));
     }
     out
 }
@@ -135,9 +135,9 @@ mod tests {
     fn funsr_d_commands() {
         assert_eq!(
             funsr_commands(&json!({"dag": 1.534, "dkp": 9, "dsp": 1})),
-            "DAG1.53\nDKP5.0\nDSP1\n"
+            ["DAG1.53\n", "DKP5.0\n", "DSP1\n"]
         );
-        assert_eq!(funsr_commands(&json!({"dsp": 4})), "");
-        assert_eq!(funsr_commands(&Value::Null), "");
+        assert!(funsr_commands(&json!({"dsp": 4})).is_empty());
+        assert!(funsr_commands(&Value::Null).is_empty());
     }
 }

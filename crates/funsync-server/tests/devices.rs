@@ -223,6 +223,28 @@ async fn phone_playback_drives_the_tcode_device() {
     assert_eq!(d["tcode"]["transport"], "remote-serial");
 }
 
+/// FUNSR MINI settings reach the device one command at a time: the Mini
+/// writes each to flash and drops bytes meanwhile, so a burst lost the last
+/// ones (2026-12-03: `DSP1` never stuck).
+#[tokio::test]
+async fn funsr_settings_go_to_the_device_one_command_at_a_time() {
+    let (_srv, port, _data) = serve(serde_json::json!({"settings": {
+        "tcode": {"transport": "remote-serial", "profiles": {"active": "funsr-mini"}},
+    }}));
+    let mut device = relay_device(port).await;
+    status_until(port, |s| s["devices"]["tcode"]["connected"] == true).await;
+
+    post(
+        port,
+        "/api/devices",
+        r#"{"kind":"tcode","settings":{"funsr":{"dag":1.2,"dkp":2,"dsp":1}}}"#,
+    )
+    .await;
+    assert_eq!(frame_starting(&mut device, "D").await, "DAG1.20\n");
+    assert_eq!(frame_starting(&mut device, "D").await, "DKP2.0\n");
+    assert_eq!(frame_starting(&mut device, "D").await, "DSP1\n");
+}
+
 /// The Device tab's Test: with nothing playing, the device gets the stroke
 /// axis' min, max and min again, then the twist axis' min, max, min and
 /// middle, each with its move time.
