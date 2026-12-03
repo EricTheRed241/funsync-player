@@ -1,50 +1,33 @@
-// Web-remote i18n.
+// Web-remote UI strings: English only (user, 2026-12-03).
 //
-//   - Variant policy: language base only (`zh`, not `zh-CN`).
-//   - Default locale: 'en'.
-//   - Active locale comes from the server (`/api/remote/locale`), which
-//     reads the saved language setting. The phone does NOT present its own
-//     picker.
-//   - Fallback chain: missing key → English bundle → raw key string.
-//   - Locale bundles are served by the server at `/locales/<lang>.json`
-//     (`web/locales/`).
-//   - ICU MessageFormat plurals via the vendored
-//     intl-messageformat.iife.js.
-//
-// No SUPPORTED_LOCALES check on input: if the backend reports a code we
-// don't recognise, the bundle fetch fails and we fall back to 'en'.
+//   - The strings live in `web/locales/en.json`, served at `/locales/en.json`.
+//   - `t(key, params)` looks a dotted key up (`webRemote.player.connecting`);
+//     a missing key returns the key itself.
+//   - Messages with params go through ICU MessageFormat (the vendored
+//     intl-messageformat.iife.js) for `{n, plural, …}` and `{kind, select, …}`.
+//   - `translatePage` fills `data-i18n*` attributes from the same strings.
 
 import { IntlMessageFormat } from './vendor/intl-messageformat.iife.js';
 
-const DEFAULT_LOCALE = 'en';
-
-// Module state.
-let _currentLocale = DEFAULT_LOCALE;
-let _dict = {};
-let _enDict = {};
+let _strings = {};
 const _compileCache = new Map();
-let _initialized = false;
 
 /**
- * Resolve a t-key against the active locale, falling back to English
- * then to the raw key string. Dotted notation walks nested objects:
- *   t('webRemote.player.connecting')
- *     → dict.webRemote.player.connecting
- *
+ * The string for a dotted key, formatted with `params` when given; the key
+ * itself when it isn't in en.json.
  * @param {string} key
- * @param {Object} [params] — interpolation values for ICU MessageFormat
+ * @param {Object} [params] — values for ICU MessageFormat
  * @returns {string}
  */
 export function t(key, params) {
-  const tpl = _lookup(_dict, key) ?? _lookup(_enDict, key);
+  const tpl = _lookup(_strings, key);
   if (tpl == null) return key;
   if (!params) return typeof tpl === 'string' ? tpl : key;
-  const cacheKey = `${_currentLocale}|${key}`;
-  let msg = _compileCache.get(cacheKey);
+  let msg = _compileCache.get(key);
   if (!msg) {
     try {
-      msg = new IntlMessageFormat(tpl, _currentLocale);
-      _compileCache.set(cacheKey, msg);
+      msg = new IntlMessageFormat(tpl, 'en');
+      _compileCache.set(key, msg);
     } catch (err) {
       console.warn(`[i18n] Failed to compile message "${key}":`, err.message);
       return typeof tpl === 'string' ? tpl : key;
@@ -61,9 +44,8 @@ export function t(key, params) {
 
 function _lookup(dict, key) {
   if (!dict || typeof key !== 'string') return undefined;
-  const parts = key.split('.');
   let cur = dict;
-  for (const p of parts) {
+  for (const p of key.split('.')) {
     if (cur == null || typeof cur !== 'object') return undefined;
     cur = cur[p];
   }
@@ -71,53 +53,25 @@ function _lookup(dict, key) {
 }
 
 /**
- * Activate a locale by code. Always preloads the English bundle so the
- * fallback chain works. Idempotent — second call with the same code is
- * a no-op after the first successful init.
- *
- * @param {string} locale
+ * Load en.json once, before rendering anything that uses t(). Until it
+ * returns, t() gives raw keys; the static markup carries English defaults.
  */
-export async function setLocale(locale) {
-  const wanted = (typeof locale === 'string' && locale) ? locale : DEFAULT_LOCALE;
-  if (_initialized && _currentLocale === wanted) return;
-  if (Object.keys(_enDict).length === 0) {
-    _enDict = await _loadBundle(DEFAULT_LOCALE);
-  }
-  _dict = wanted === DEFAULT_LOCALE ? _enDict : await _loadBundle(wanted);
-  if (Object.keys(_dict).length === 0 && wanted !== DEFAULT_LOCALE) {
-    // Unknown / failed bundle → silently fall back to English.
-    _dict = _enDict;
-    _currentLocale = DEFAULT_LOCALE;
-  } else {
-    _currentLocale = wanted;
+export async function loadStrings() {
+  try {
+    // No-cache so phones don't hold stale strings after an update.
+    const res = await fetch('/locales/en.json', { cache: 'no-cache' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    _strings = await res.json();
+  } catch (err) {
+    console.warn('[i18n] Failed to load en.json:', err.message);
+    _strings = {};
   }
   _compileCache.clear();
-  _initialized = true;
-  if (typeof document !== 'undefined' && document.documentElement) {
-    document.documentElement.lang = _currentLocale;
-  }
-}
-
-export function getCurrentLocale() { return _currentLocale; }
-
-async function _loadBundle(locale) {
-  try {
-    // No-cache so phones don't hold a stale bundle after an update.
-    const url = `/locales/${locale}.json`;
-    const res = await fetch(url, { cache: 'no-cache' });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return await res.json();
-  } catch (err) {
-    console.warn(`[i18n] Failed to load locale '${locale}':`, err.message);
-    return {};
-  }
 }
 
 /**
- * Walk the document tree and translate every element carrying a
- * data-i18n* attribute.
- *
- * Attributes recognised:
+ * Walk the document tree and fill every element carrying a data-i18n*
+ * attribute:
  *   data-i18n              → textContent
  *   data-i18n-title        → title attribute
  *   data-i18n-placeholder  → placeholder attribute
@@ -138,60 +92,13 @@ export function translatePage(root = document) {
   }
 }
 
-/**
- * One-shot bootstrap: ask the backend which locale the desktop is
- * using, then activate it. Caller should `await` this before rendering
- * any UI that uses t() so the first paint is correct.
- */
-export async function initWebRemoteI18n() {
-  let locale = DEFAULT_LOCALE;
+/** Set <html data-theme> + the PWA theme-color meta from the phone's own light / dark preference. */
+export function applyRemoteTheme() {
+  let effective = 'dark';
   try {
-    const r = await fetch('/api/remote/locale', { cache: 'no-cache' });
-    if (r.ok) {
-      const body = await r.json();
-      if (body && typeof body.locale === 'string') locale = body.locale;
-      // Theme mirroring (F5, 2026-08-04): same endpoint carries the
-      // desktop's theme. 'system' resolves via prefers-color-scheme.
-      // Applied here (the one guaranteed pre-render await) so the first
-      // paint is already themed — same rule as the locale itself.
-      applyRemoteTheme(body && body.theme);
-    }
-  } catch {
-    // Network glitch / endpoint missing → stay on default. Web-remote
-    // remains usable; just in English + dark.
-  }
-  await setLocale(locale);
-}
-
-/** Set <html data-theme> + the PWA theme-color meta from the desktop's theme. */
-export function applyRemoteTheme(theme) {
-  let effective = theme === 'light' || theme === 'dark' ? theme : null;
-  if (!effective) {
-    // 'system' / unknown → follow the PHONE's own preference.
-    try {
-      effective = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches
-        ? 'light' : 'dark';
-    } catch { effective = 'dark'; }
-  }
+    if (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) effective = 'light';
+  } catch { /* keep dark */ }
   document.documentElement.dataset.theme = effective;
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.content = effective === 'light' ? '#f5f5f7' : '#1a1a2e';
-}
-
-// Test-only — reset module state between cases (mirror of the
-// renderer's _resetForTests so the parallel test file can clean up).
-export function _resetForTests() {
-  _currentLocale = DEFAULT_LOCALE;
-  _dict = {};
-  _enDict = {};
-  _compileCache.clear();
-  _initialized = false;
-}
-
-export function _setBundlesForTests(locale, bundle, enBundle) {
-  _currentLocale = locale;
-  _dict = bundle || {};
-  _enDict = enBundle || {};
-  _compileCache.clear();
-  _initialized = true;
 }
