@@ -223,28 +223,34 @@ async fn phone_playback_drives_the_tcode_device() {
     assert_eq!(d["tcode"]["transport"], "remote-serial");
 }
 
-/// The Devices page's Test stroke: with nothing playing, the device gets the
-/// stroke axis' min, then its max and its min again, each with its move time.
+/// The Device tab's Test: with nothing playing, the device gets the stroke
+/// axis' min, max and min again, then the twist axis' min, max, min and
+/// middle, each with its move time.
 #[tokio::test]
-async fn test_stroke_sweeps_the_axis_range_on_the_device() {
+async fn device_test_sweeps_the_stroke_then_the_twist_on_the_device() {
     let (_srv, port, _data) = serve(serde_json::json!({"settings": {
-        "tcode": {"transport": "remote-serial", "axes": {"L0": {"min": 3, "max": 97}}},
+        "tcode": {"transport": "remote-serial", "axes": {
+            "L0": {"min": 3, "max": 97},
+            "R0": {"enabled": true, "min": 20, "max": 80},
+        }},
     }}));
     let mut device = relay_device(port).await;
     status_until(port, |s| s["devices"]["tcode"]["connected"] == true).await;
 
     let started = post(port, "/api/devices/test", "").await;
-    assert_eq!(started, serde_json::json!({"ok": true, "ms": 6000}));
+    assert_eq!(started, serde_json::json!({"ok": true, "ms": 13000}));
     let t0 = tokio::time::Instant::now();
     assert_eq!(frame_starting(&mut device, "L0").await, "L00300I1000\n");
     assert_eq!(frame_starting(&mut device, "L0").await, "L09699I2500\n");
     assert_eq!(frame_starting(&mut device, "L0").await, "L00300I2500\n");
-    // The last move starts once the first two had their time.
+    // The twist starts once the stroke sweep had its time.
+    assert_eq!(frame_starting(&mut device, "R0").await, "R02000I1000\n");
     assert!(
-        t0.elapsed() >= Duration::from_millis(3000),
+        t0.elapsed() >= Duration::from_millis(5500),
         "{:?}",
         t0.elapsed()
     );
+    assert_eq!(frame_starting(&mut device, "R0").await, "R07999I2500\n");
 }
 
 /// Import `cfg` and serve it with TCode auto-connect on again (an import

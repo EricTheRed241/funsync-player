@@ -228,7 +228,7 @@
 
     <!-- Device tab (#device, device-panel.js): the TCode device's state,
          how to connect a FUNSR MINI while it isn't connected, and its
-         settings and Test stroke once it is; the browser relay ("Device on
+         settings and Test once it is; the browser relay ("Device on
          this computer", serial-relay.js) lives in the browser-USB steps.
          Cloned into #mainContent; `data-ref` elements are wired by JS. -->
     <template id="tmpl-device-panel">
@@ -241,7 +241,7 @@
             <div class="device-status__error" data-ref="error" hidden></div>
           </div>
           <div class="device-actions">
-            <button type="button" class="device-btn device-btn--primary" data-ref="test" data-i18n="webRemote.device.test" data-i18n-title="webRemote.device.testHint" title="Moves the stroke to its Min, then slowly to its Max and back, to check the device and its range">Test stroke (5 s)</button>
+            <button type="button" class="device-btn device-btn--primary" data-ref="test" data-i18n="webRemote.device.test" data-i18n-title="webRemote.device.testHint" title="Moves the stroke to its Min, then slowly to its Max and back; then the same on the twist (when it is on), ending in the middle: to check the device, its twist and their ranges">Test stroke + twist</button>
             <button type="button" class="device-btn" data-ref="connect" data-i18n="webRemote.device.connect">Connect</button>
             <button type="button" class="device-btn" data-ref="disconnect" data-i18n="webRemote.device.disconnect">Disconnect</button>
           </div>

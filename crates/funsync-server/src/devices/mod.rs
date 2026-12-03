@@ -191,7 +191,7 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/api/remote/sync", get(sync))
         .route("/api/devices", get(get_devices).post(post_devices))
         .route("/api/devices/routing", get(get_routing).post(post_routing))
-        .route("/api/devices/test", axum::routing::post(test_stroke))
+        .route("/api/devices/test", axum::routing::post(device_test))
         .route("/api/remote/edge", axum::routing::post(edge))
         .route("/api/remote/tcode-relay", get(relay::endpoint))
         .merge(dashboard::routes())
@@ -252,12 +252,13 @@ fn send_tcode(d: &Devices, frame: String) {
     d.tcode.tx.send_replace(frame);
 }
 
-/// The Devices page's **Test stroke**: the stroke axis to its min, then min →
-/// max → min in 5 s (`tcode::stroke_test`), to see that the device moves and
-/// how far. Refused (409) while a video drives the devices, with no TCode
-/// device connected, with the stroke axis off or while a test runs; it stops
+/// The Device tab's **Test**: the stroke axis to its min, then min → max →
+/// min, then (twist on) the same on the twist axis and back to its middle
+/// (`tcode::device_test`, 6 s + 7 s), to see that the device and its twist
+/// move and how far. Refused (409) while a video drives the devices, with no
+/// TCode device connected, with both axes off or while a test runs; it stops
 /// when playback starts or the device drops.
-async fn test_stroke(State(st): State<Arc<AppState>>) -> Response {
+async fn device_test(State(st): State<Arc<AppState>>) -> Response {
     let d = &st.devices;
     let playing = |d: &Devices| {
         d.play
@@ -266,13 +267,13 @@ async fn test_stroke(State(st): State<Arc<AppState>>) -> Response {
             .as_ref()
             .is_some_and(|p| p.now().is_some())
     };
-    let steps = tcode::stroke_test(&settings(&st, "tcode").await);
+    let steps = tcode::device_test(&settings(&st, "tcode").await);
     let refuse = if !d.connected("tcode") {
         Some("No TCode device connected.")
     } else if playing(d) {
         Some("A video is playing: pause it first.")
     } else if steps.is_empty() {
-        Some("The stroke axis (L0) is off.")
+        Some("The stroke (L0) and twist (R0) axes are off.")
     } else if d.testing.swap(true, Ordering::SeqCst) {
         Some("A test is already running.")
     } else {
@@ -282,7 +283,9 @@ async fn test_stroke(State(st): State<Arc<AppState>>) -> Response {
         return (StatusCode::CONFLICT, why).into_response();
     }
     let ms: u64 = steps.iter().map(|s| s.1).sum();
-    d.event("link", "info", "stroke test: min, max, min".into());
+    let twist = steps.iter().any(|s| s.0.starts_with("R0"));
+    let what = if twist { "stroke and twist" } else { "stroke" };
+    d.event("link", "info", format!("device test: {what} min, max, min"));
     let st2 = st.clone();
     tokio::spawn(async move {
         let d = &st2.devices;
