@@ -48,6 +48,8 @@ const TICK: f64 = 1000.0 / 60.0;
 const KICK_REPLACED: &str = "Another device took over this session.";
 /// FUNSR MINI settings are sent again this long after each connect.
 const FUNSR_RESEND: Duration = Duration::from_millis(2500);
+/// Gap between FUNSR MINI settings commands (each one is a flash write).
+const FUNSR_GAP: Duration = Duration::from_millis(800);
 /// Sessions kept in `settings.sessions.history`.
 const HISTORY_MAX: usize = 50;
 
@@ -233,12 +235,26 @@ fn disconnect(st: &AppState, kind: &str) {
     *st.devices.status(kind).lock().unwrap() = Status::default();
 }
 
-/// Send the FUNSR MINI's `D` settings now, when it is the active profile.
-fn send_funsr(st: &AppState, tc: &Value) {
+/// Send the FUNSR MINI's `D` settings, when it is the active profile: one
+/// command at a time, `FUNSR_GAP` apart. The Mini saves each setting to
+/// flash ("saved, please reboot!") and drops what arrives meanwhile, so a
+/// burst kept only the first ones (seen 2026-12-03: `DSP1` after `DAG` /
+/// `DKP` never stuck).
+fn send_funsr(st: &Arc<AppState>, tc: &Value) {
     let cmds = profiles::funsr_commands(&tc["funsr"]);
-    if profiles::active(tc) == "funsr-mini" && !cmds.is_empty() && st.devices.connected("tcode") {
-        st.devices.tcode.tx.send_replace(cmds);
+    if profiles::active(tc) != "funsr-mini" || cmds.is_empty() || !st.devices.connected("tcode") {
+        return;
     }
+    let st = st.clone();
+    tokio::spawn(async move {
+        for cmd in cmds {
+            if !st.devices.connected("tcode") {
+                break;
+            }
+            st.devices.tcode.tx.send_replace(cmd);
+            tokio::time::sleep(FUNSR_GAP).await;
+        }
+    });
 }
 
 /// One TCode frame outside playback (the stroke test), counted like the engine's.
