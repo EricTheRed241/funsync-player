@@ -223,7 +223,6 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/api/remote/playlists", get(playlists))
         .route("/api/remote/collections", get(collections))
         .route("/api/remote/categories", get(categories))
-        .route("/api/remote/locale", get(locale))
         .route("/api/remote/request-rescan", post(request_rescan))
 }
 
@@ -231,15 +230,6 @@ async fn request_rescan(State(st): State<Arc<AppState>>) -> Json<Value> {
     let s = st.clone();
     tokio::spawn(async move { s.rescan().await });
     Json(json!({"seq": crate::data::now_ms()}))
-}
-
-async fn locale(State(st): State<Arc<AppState>>) -> Json<Value> {
-    let lib = st.library.read().await;
-    let lang = lib.config["settings"]["player"]["language"]
-        .as_str()
-        .unwrap_or("en")
-        .to_string();
-    Json(json!({"locale": lang}))
 }
 
 async fn videos(State(st): State<Arc<AppState>>) -> Json<Value> {

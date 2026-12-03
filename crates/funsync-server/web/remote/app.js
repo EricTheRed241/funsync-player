@@ -12,7 +12,7 @@ import { videoIsVR, filterByTag, tagGroupings } from './video-tags.js';
 import { groupingDetailHash, parseGroupingDetailHash } from './grouping-routes.js';
 import { svgIcon } from './icons.js';
 import { buildFolderIndex, descendantsOf, breadcrumbOf, canonicalPath, commonAncestorOfFiles } from './folder-index.js';
-import { t, initWebRemoteI18n, translatePage } from './i18n.js';
+import { t, loadStrings, translatePage, applyRemoteTheme } from './i18n.js';
 import { shuffle as shuffleList, balancedShuffle } from './shuffle.js';
 import { DEFAULT_SORT, SORT_DEFAULT_VERSION, migrateSortState } from './sort-default.js';
 import {
@@ -300,7 +300,7 @@ function sortParts() {
 /**
  * Fill the sort rows: wording and arrow both follow that field's current
  * direction, so every row describes itself. Called on render and after any
- * change, including a locale switch.
+ * change.
  */
 function syncSortSheet() {
   const [curField] = sortParts();
@@ -362,14 +362,14 @@ async function navigateAndRestoreScroll(event) {
 }
 
 window.addEventListener('hashchange', navigateAndRestoreScroll);
-// Async-load bootstrap: ask the backend which locale the desktop is on,
-// activate that bundle, translate the static index.html, THEN kick off
-// the first router pass. Until i18n init returns, t() returns raw key
-// strings — fail-loud — but the initial markup carries English defaults
+// Async-load bootstrap: load the English strings, translate the static
+// index.html, THEN kick off the first router pass. Until they load, t()
+// returns raw key strings, but the initial markup carries English defaults
 // so users see English in the worst case, never raw keys.
 window.addEventListener('load', async () => {
   try {
-    await initWebRemoteI18n();
+    applyRemoteTheme();
+    await loadStrings();
     translatePage(document);
     // Sort row labels are built from `t()` rather than `data-i18n`, because
     // their wording changes with direction — `translatePage` can't reach
@@ -2873,9 +2873,8 @@ function updateFiltersBadge() {
 // ============================================================
 // Search placeholder — mode-aware (Norman signifier 3.3.2).
 // ============================================================
-// Resolved at call time so a locale switch / future picker reflects
-// immediately. Falls back to the generic 'Search' label if the current
-// mode isn't one of the four known modes.
+// Resolved at call time. Falls back to the generic 'Search' label if the
+// current mode isn't one of the four known modes.
 function updateSearchPlaceholder() {
   const key = `webRemote.search.${currentMode}`;
   const value = t(key);
@@ -2888,8 +2887,7 @@ function updateSearchPlaceholder() {
 // Empty / single-segment paths hide the breadcrumb so a top-level
 // view doesn't carry visual noise.
 // ============================================================
-// Resolved at call time — same pattern as updateSearchPlaceholder so
-// breadcrumb labels track the active locale.
+// Resolved at call time, same pattern as updateSearchPlaceholder.
 function getModeTitle(kind) {
   const key = `webRemote.nav.${kind}`;
   const value = t(key);

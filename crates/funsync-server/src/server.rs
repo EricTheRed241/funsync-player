@@ -23,8 +23,8 @@ use crate::data::{self, Library, SCAN_FILE, now_ms};
 use crate::media::Media;
 use crate::scan::{self, Source, Video};
 
-/// The UI: the web remote and this app's pages (`web/remote/`), its locale
-/// bundles (`web/locales/`) and the nav bar script (`web/site-nav.js`).
+/// The UI: the web remote and this app's pages (`web/remote/`), its English
+/// strings (`web/locales/en.json`) and the nav bar script (`web/site-nav.js`).
 const WEB: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/web/remote");
 const LOCALES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/web/locales");
 const NAV_JS: &str = include_str!("../web/site-nav.js");
