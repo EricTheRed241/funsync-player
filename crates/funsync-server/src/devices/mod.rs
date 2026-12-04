@@ -486,8 +486,10 @@ fn ensure_ticker(st: &Arc<AppState>) {
             };
             let (tc, player) = (&s["tcode"], &s["player"]);
             if d.connected("tcode") {
+                // Negative = commands earlier (the old app's convention): the
+                // device plays the script that much ahead of the media time.
                 let off = tc["defaultOffset"].as_f64().unwrap_or(0.0);
-                let f = tcode::frame(axes, t + off, tc, player, TICK, &mut last);
+                let f = tcode::frame(axes, t - off, tc, player, TICK, &mut last);
                 let sent = d.tcode.tx.send_if_modified(|v| {
                     !f.is_empty() && *v != f && {
                         v.clone_from(&f);

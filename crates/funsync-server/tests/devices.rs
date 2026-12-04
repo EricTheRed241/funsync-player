@@ -426,6 +426,56 @@ async fn headset_bridge_then_phone_take_over_and_orgasm_switch() {
     while frame_starting(&mut device, "L0").await != "L02000I17\n" {}
 }
 
+/// Offsets are "negative = the device earlier": with −6 s on the VR bridge and
+/// −6 s on the TCode device, the device plays the script 12 s ahead of the
+/// headset's time.
+#[tokio::test]
+async fn negative_offsets_send_the_script_early() {
+    let hs = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let hs_port = hs.local_addr().unwrap().port();
+    let lib = tempfile::tempdir().unwrap();
+    std::fs::write(lib.path().join("Scene.mp4"), b"0").unwrap();
+    std::fs::write(
+        lib.path().join("Scene.funscript"),
+        br#"{"actions":[{"at":0,"pos":0},{"at":60000,"pos":100}]}"#,
+    )
+    .unwrap();
+    let (_srv, port, _data) = serve(serde_json::json!({"settings": {
+        "library": {"sources": [{"id": "1", "name": "Lib", "path": lib.path(), "enabled": true}]},
+        "tcode": {"transport": "remote-serial", "defaultOffset": -6000,
+                  "axes": {"L0": {"min": 0, "max": 100}}},
+        "vr": {"lastHost": "127.0.0.1", "lastPort": hs_port, "offset": -6000},
+    }}));
+    let mut device = relay_device(port).await;
+    while get(port, "/api/videos").await[0]["id"].is_null() {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    // The headset plays Scene.mp4 at 10 s: 0→100 over 60 s is at 16.7 % there
+    // and at 36.7 % 12 s on (late instead of early it would be before 0 s: 0 %).
+    post(port, "/api/devices", r#"{"kind":"vr","action":"connect"}"#).await;
+    let (mut headset, _) = tokio::time::timeout(Duration::from_secs(30), hs.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    tokio::spawn(async move {
+        for i in 0.. {
+            let p = serde_json::json!({"path": "C:\\VR\\Scene.mp4",
+                "currentTime": 10.0 + i as f64 * 0.1, "playbackSpeed": 1, "playerState": 0})
+            .to_string();
+            let mut buf = (p.len() as u32).to_le_bytes().to_vec();
+            buf.extend(p.as_bytes());
+            if headset.write_all(&buf).await.is_err() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    });
+    let f = frame_starting(&mut device, "L0").await;
+    let pos: u32 = f[2..6].parse().unwrap();
+    assert!((3600..4700).contains(&pos), "{f}");
+}
+
 #[tokio::test]
 async fn routing_editor_sends_tcode_another_script_and_edge_holds_it() {
     let lib = tempfile::tempdir().unwrap();

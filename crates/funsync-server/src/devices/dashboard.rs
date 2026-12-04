@@ -137,7 +137,7 @@ pub fn sample(st: &AppState, play: Option<&Play>, s: &Value) -> Value {
     let offset = tc["defaultOffset"].as_f64().unwrap_or(0.0);
     let main = play.map(|p| &p.axes[0].1);
     let next = main.and_then(|a| {
-        let t = t? + offset;
+        let t = t? - offset;
         a.iter().find(|x| x.at > t).map(|x| (x.at - t).round())
     });
     let axes: Vec<Value> = play.map_or(vec![], |p| {
