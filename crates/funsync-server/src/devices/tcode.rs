@@ -4,6 +4,7 @@
 //! devices until further notice").
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use serde_json::Value;
 use tokio::io::AsyncWriteExt;
@@ -108,7 +109,12 @@ pub fn device_test(tcode: &Value) -> Vec<(String, u64)> {
         .collect()
 }
 
-/// Connect per `settings.tcode` and write every frame until a write fails.
+/// How often an idle serial link checks that its port is still there.
+const PORT_CHECK: Duration = Duration::from_secs(2);
+
+/// Connect per `settings.tcode` and write every frame until a write fails or
+/// the serial port goes away (unplugged: its `/dev` node goes with it, which an
+/// idle link would otherwise only notice at its next frame).
 pub async fn session(
     cfg: &Value,
     rx: &mut watch::Receiver<String>,
@@ -139,8 +145,17 @@ pub async fn session(
             }
             let mut f = tokio::fs::File::from_std(file);
             connected();
+            let unplugged = async {
+                while std::path::Path::new(&port).exists() {
+                    tokio::time::sleep(PORT_CHECK).await;
+                }
+            };
+            tokio::pin!(unplugged);
             loop {
-                rx.changed().await.map_err(|e| e.to_string())?;
+                tokio::select! {
+                    r = rx.changed() => r.map_err(|e| e.to_string())?,
+                    _ = &mut unplugged => return Err(format!("{port} unplugged")),
+                }
                 let fr = rx.borrow_and_update().clone();
                 f.write_all(fr.as_bytes()).await.map_err(e)?;
             }
@@ -190,6 +205,36 @@ pub fn local_serial_ports() -> Vec<String> {
         })
         .unwrap_or_default();
     usb_serial_ports(names.iter().map(String::as_str))
+}
+
+/// Where the device of a saved USB serial port is now, when that port isn't
+/// among `ports` (usb_serial_ports): the one port of the same adapter, i.e. with
+/// the same name up to its trailing digits. macOS names a port after the USB
+/// socket (`cu.wchusbserial2110` is `cu.wchusbserial2120` one socket over),
+/// Linux counts them (`ttyUSB0`, `ttyUSB1`). None with no such port or several
+/// (never a guess), so another kind of adapter (a 3D printer's `cu.usbmodem…`)
+/// is never taken for the device.
+pub fn moved_port<'a>(saved: &str, ports: &'a [String]) -> Option<&'a str> {
+    fn stem(p: &str) -> &str {
+        p.trim_end_matches(|c: char| c.is_ascii_digit())
+    }
+    let saved = callout_path(saved);
+    if ports.contains(&saved) {
+        return None;
+    }
+    let mut same = ports.iter().filter(|p| stem(p) == stem(&saved));
+    match (same.next(), same.next()) {
+        (Some(p), None) => Some(p),
+        _ => None,
+    }
+}
+
+/// [`moved_port`] on this computer, for a saved port that is gone.
+pub fn moved_local_port(saved: &str) -> Option<String> {
+    if std::path::Path::new(&callout_path(saved)).exists() {
+        return None;
+    }
+    moved_port(saved, &local_serial_ports()).map(str::to_string)
 }
 
 #[cfg(test)]
@@ -248,6 +293,42 @@ mod tests {
         assert_eq!(
             callout_path("/dev/cu.wchusbserial2110"),
             "/dev/cu.wchusbserial2110"
+        );
+    }
+
+    #[test]
+    fn a_replugged_device_is_found_on_its_new_port() {
+        let ports = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        let saved = "/dev/cu.wchusbserial2110";
+        // Another USB socket: same adapter, new location digits.
+        let moved = ports(&["/dev/cu.usbmodem1101", "/dev/cu.wchusbserial2120"]);
+        assert_eq!(moved_port(saved, &moved), Some("/dev/cu.wchusbserial2120"));
+        assert_eq!(
+            moved_port("/dev/ttyUSB0", &ports(&["/dev/ttyACM0", "/dev/ttyUSB1"])),
+            Some("/dev/ttyUSB1")
+        );
+        // Still where it was saved: nothing to follow.
+        let both = ports(&["/dev/cu.wchusbserial2110", "/dev/cu.wchusbserial2120"]);
+        assert_eq!(moved_port(saved, &both), None);
+        // Unplugged, and only another kind of adapter is there: not the device.
+        assert_eq!(moved_port(saved, &ports(&["/dev/cu.usbmodem1101"])), None);
+        assert_eq!(moved_port(saved, &[]), None);
+        // Two of the same adapter and neither is the saved port: no guess.
+        let two = ports(&["/dev/cu.wchusbserial10", "/dev/cu.wchusbserial2120"]);
+        assert_eq!(moved_port(saved, &two), None);
+        // No port saved yet: connecting is the Device tab's step.
+        assert_eq!(moved_port("", &moved), None);
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn a_saved_tty_port_is_followed_as_its_callout_twin() {
+        let ports = vec!["/dev/cu.wchusbserial2110".to_string()];
+        assert_eq!(moved_port("/dev/tty.wchusbserial2110", &ports), None);
+        let ports = vec!["/dev/cu.wchusbserial2120".to_string()];
+        assert_eq!(
+            moved_port("/dev/tty.wchusbserial2110", &ports),
+            Some("/dev/cu.wchusbserial2120")
         );
     }
 
