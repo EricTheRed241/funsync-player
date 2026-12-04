@@ -1,5 +1,5 @@
 {
-  "_comment": "FunSync's jobs, run on this Mac by job-runner (crates/job-runner), whose scheduler `funsync-server --supervise` starts. schedule: cron's five fields (minute hour day-of-month month day-of-week, local time); the scheduler starts the job then itself, and once more after a run that was still going when the time came. Jobs without one are started by Orca automations: each runs `npm run jobs -- start <job>`. timeout: the run is stopped after this. steps run one after the other from the repo root; the job's exit code is the first that isn't 0 or 2, else 2 when a step left work, else 0.",
+  "_comment": "FunSync's jobs, run on this Mac by job-runner (crates/job-runner), whose scheduler `funsync-server --supervise` starts. schedule: cron's five fields (minute hour day-of-month month day-of-week, local time); the scheduler starts the job then itself, and once more after a run that was still going when the time came. Jobs without one are started by the Orca automation \"FunSync scheduled tasks\", which runs `npm run jobs -- start <job>`. timeout: the run is stopped after this. steps run one after the other from the repo root; the job's exit code is the first that isn't 0 or 2, else 2 when a step left work, else 0.",
   "jobs": [
     {
       "name": "downloads-eroscripts",
