@@ -56,6 +56,7 @@ export function mountDevicePanel({ container, template, sink, support, origin, u
   let stopped = false;
   let setupTouched = false;
   let lastPorts = null;
+  let savedPort = null;
 
   const all = (sel) => [...container.querySelectorAll(sel)];
 
@@ -141,6 +142,13 @@ export function mountDevicePanel({ container, template, sink, support, origin, u
 
   function renderPorts(d) {
     const ports = Array.isArray(d.serialPorts) ? d.serialPorts : [];
+    // The server follows a replugged device to its new port and saves it.
+    const saved = d.tcode?.port ?? '';
+    if (savedPort !== null && saved !== savedPort) {
+      portInput.value = saved;
+      lastPorts = null;
+    }
+    savedPort = saved;
     const key = ports.join('\n');
     if (key === lastPorts) return;
     lastPorts = key;

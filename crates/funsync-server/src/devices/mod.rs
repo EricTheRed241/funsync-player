@@ -317,8 +317,31 @@ async fn device_test(State(st): State<Arc<AppState>>) -> Response {
     Json(json!({"ok": true, "ms": ms})).into_response()
 }
 
+/// A USB serial device that was replugged into another socket has another
+/// port name: when the saved port is gone and its adapter is on one other port
+/// (`tcode::moved_port`), save that port and connect there.
+async fn follow_port(st: &AppState, cfg: &mut Value) {
+    let old = cfg["port"].as_str().unwrap_or("").to_string();
+    let Some(port) = tcode::moved_local_port(&old) else {
+        return;
+    };
+    st.library
+        .write()
+        .await
+        .section_mut("tcode")
+        .insert("port".into(), json!(port));
+    let _ = st.save().await;
+    st.devices.event(
+        "link",
+        "info",
+        format!("tcode device moved from {old} to {port}"),
+    );
+    cfg["port"] = json!(port);
+}
+
 /// (Re)connect `kind`, retrying every 5 s for a minute, then every minute;
-/// a USB serial port that isn't there is looked for every 5 s (hot-plug).
+/// a USB serial port that isn't there is looked for every 5 s (hot-plug), on
+/// whatever port its adapter shows up (`follow_port`).
 fn connect(st: &Arc<AppState>, kind: &'static str) {
     disconnect(st, kind);
     ensure_ticker(st);
@@ -327,7 +350,10 @@ fn connect(st: &Arc<AppState>, kind: &'static str) {
     let h = tokio::spawn(async move {
         let d = &st2.devices;
         loop {
-            let cfg = settings(&st2, kind).await;
+            let mut cfg = settings(&st2, kind).await;
+            if kind == "tcode" && cfg["transport"] == "serial" {
+                follow_port(&st2, &mut cfg).await;
+            }
             let on = || {
                 *d.status(kind).lock().unwrap() = Status {
                     running: true,
