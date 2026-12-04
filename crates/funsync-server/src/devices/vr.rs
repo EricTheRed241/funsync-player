@@ -172,7 +172,6 @@ pub async fn session(
     connected();
     let d = &st.devices;
     let n = d.sessions.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-    let offset = cfg["offset"].as_f64().unwrap_or(0.0);
     let (mut begun, mut path) = (false, String::new());
     let res = loop {
         let v = match tokio::time::timeout(LIVENESS, packet(&mut r)).await {
@@ -204,8 +203,13 @@ pub async fn session(
                 Some(video.as_ref().map_or(raw.to_string(), |v| v.name.clone()));
             super::load_play(st, n, "vr", video.as_ref(), None).await;
         }
+        // The offset as saved now (a change applies at the next packet); as in the
+        // old app negative = the device earlier, so it comes off the media time.
+        let offset = super::settings(st, "vr").await["offset"]
+            .as_f64()
+            .unwrap_or(0.0);
         if let Some(p) = d.play.lock().unwrap().as_mut().filter(|p| p.session == n) {
-            p.at = v["currentTime"].as_f64().unwrap_or(0.0) * 1000.0 + offset;
+            p.at = v["currentTime"].as_f64().unwrap_or(0.0) * 1000.0 - offset;
             p.paused = v["playerState"].as_i64().unwrap_or(1) == 1;
             p.rate = v["playbackSpeed"].as_f64().unwrap_or(1.0);
             p.stamp = Instant::now();
