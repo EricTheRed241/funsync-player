@@ -10,6 +10,8 @@ import {
   AXIS_MODELS,
   generateGuided,
   guidedTrack,
+  axisFeatures,
+  predictTrees,
   strokeSeries,
   strokeTemplates,
 } from '../../shared/guided-axis.js';
@@ -117,5 +119,45 @@ describe('guided steering', () => {
   it('with no trust the direction is a coin flip per stretch', () => {
     const r = corr(Array.from(guidedTrack(L, T, pred(1), { ...settings, trust: 0 }, 5)), Array.from(T.copy));
     expect(Math.abs(r)).toBeLessThan(0.6);
+  });
+});
+
+describe.each(['vr', 'flat'])('twist while the stroke is high (%s)', (group) => {
+  const g = TWIST_MODEL.groups[group];
+  const { L } = strokeSeries(stroke(180));
+  const T = strokeTemplates(L);
+  const pred = predictTrees(g.model, axisFeatures(L, T));
+  const calm = guidedTrack(L, T, pred, g, 11);
+  const plain = guidedTrack(L, T, pred, { ...g, calm: null }, 11);
+  /** Mean step of a track over the samples where the stroke is on one side of 60. */
+  const pace = (y, high) => {
+    let sum = 0; let count = 0;
+    for (let i = 1; i < y.length; i++) {
+      if ((L[i] > 60) !== high) continue;
+      sum += Math.abs(y[i] - y[i - 1]); count++;
+    }
+    return sum / count;
+  };
+
+  it('moves 30% slower above 60% of the stroke, and as before below it', () => {
+    expect(g.calm).toEqual({ above: 60, speed: 0.7 });
+    const high = pace(calm, true) / pace(plain, true);
+    expect(high).toBeGreaterThan(0.64);
+    expect(high).toBeLessThan(0.76);
+    const low = pace(calm, false) / pace(plain, false);
+    expect(low).toBeGreaterThan(0.95);
+    expect(low).toBeLessThan(1.08);
+  });
+
+  it('keeps its place: no drift away from the uncalmed track', () => {
+    // Averaged over 8 s the two tracks stay within 2 of each other, start to end.
+    const span = 8 * HZ;
+    let worst = 0;
+    for (let from = 0; from + span <= calm.length; from += span) {
+      let sum = 0;
+      for (let i = from; i < from + span; i++) sum += calm[i] - plain[i];
+      worst = Math.max(worst, Math.abs(sum / span));
+    }
+    expect(worst).toBeLessThan(2);
   });
 });

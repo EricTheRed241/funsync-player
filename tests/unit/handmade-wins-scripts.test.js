@@ -85,7 +85,7 @@ describe('upgrade:axes skips the hand-made axes of a scene', () => {
     put('lib/A/A.roll.funscript', { actions: two });
     const r = run('upgrade-multi-axis.mjs', [p('lib')]);
     expect(r.code).toBe(0);
-    expect(generatedIn('lib/A')).toEqual(['A.generated-v2.twist.funscript']);
+    expect(generatedIn('lib/A')).toEqual(['A.generated-v4.twist.funscript']);
     expect(exists('lib/A/A.roll.funscript')).toBe(true);
   });
 
@@ -107,8 +107,8 @@ describe('upgrade:axes skips the hand-made axes of a scene', () => {
     const r = run('upgrade-multi-axis.mjs', ['--pitch', p('lib')]);
     expect(r.code).toBe(0);
     expect(r.out).toContain(`skip   ${p('lib/C/C_hard.generated.pitch.funscript')}  (hand-made pitch in its scene)`);
-    expect(generatedIn('lib/C')).toEqual(['C.generated-v2.twist.funscript', 'C_hard.generated-v2.twist.funscript']);
-    expect(generatedIn('lib/D')).toEqual(['D.generated-v2.twist.funscript', 'D.generated.pitch.funscript']);
+    expect(generatedIn('lib/C')).toEqual(['C.generated-v4.twist.funscript', 'C_hard.generated-v4.twist.funscript']);
+    expect(generatedIn('lib/D')).toEqual(['D.generated-v4.twist.funscript', 'D.generated.pitch.funscript']);
   });
 
   it('--replace writes the versioned name and moves every older generated file of the axis aside', () => {
@@ -118,8 +118,8 @@ describe('upgrade:axes skips the hand-made axes of a scene', () => {
     expect(run('upgrade-multi-axis.mjs', [p('lib')]).out).toContain('already exists');
     const r = run('upgrade-multi-axis.mjs', ['--only=twist', '--replace', p('lib')]);
     expect(r.code).toBe(0);
-    expect(generatedIn('lib/E')).toEqual(['E.generated-v2.twist.funscript', 'E.generated.twist.funscript.v0-random']);
-    expect(JSON.parse(read('lib/E/E.generated-v2.twist.funscript')).metadata.generator).toBe('twist-guided-habits-stroke-v2');
+    expect(generatedIn('lib/E')).toEqual(['E.generated-v4.twist.funscript', 'E.generated.twist.funscript.v0-random']);
+    expect(JSON.parse(read('lib/E/E.generated-v4.twist.funscript')).metadata.generator).toBe('twist-guided-habits-stroke-v4');
   });
 });
 

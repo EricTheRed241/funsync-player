@@ -349,7 +349,27 @@ export function guidedTrack(L, T, pred, g, seed) {
   const pm = mean(ps); const psd = std(ps) + 1e-9;
   const lean = Float64Array.from(d, (v, i) => g.follow * (ps[i] - pm) / psd + (1 - g.follow) * v);
   const leanSd = std(lean) + 1e-9;
-  return Float64Array.from(ys, (v, i) => Math.min(100, Math.max(0, 50 + kn.centre + v + lean[i] / leanSd * kn.drift)));
+  const track = Float64Array.from(ys, (v, i) => Math.min(100, Math.max(0, 50 + kn.centre + v + lean[i] / leanSd * kn.drift)));
+  return g.calm ? calmTrack(track, L, g.calm) : track;
+}
+
+/**
+ * The track moving at `speed` of its pace while the stroke is above `above`
+ * (user, 2026-12-05: too much twist near the top of the stroke). Each step
+ * taken there is scaled and the steps summed again; the offset that builds up
+ * is taken back slowly (4 s mean), so the track keeps its place and its slow lean.
+ * @param {Float64Array} y  track at HZ, 0–100
+ * @param {Float64Array} L  stroke samples
+ * @param {{above:number, speed:number}} calm
+ */
+export function calmTrack(y, L, { above, speed }) {
+  const n = y.length;
+  const off = new Float64Array(n);
+  for (let i = 1; i < n; i++) {
+    off[i] = off[i - 1] + (L[i] > above ? (speed - 1) * (y[i] - y[i - 1]) : 0);
+  }
+  const slow = uniformFilter(off, 4 * HZ, 'nearest');
+  return Float64Array.from(y, (v, i) => Math.min(100, Math.max(0, v + off[i] - slow[i])));
 }
 
 /** HZ track → funscript points at its turns (a swing of ≥ 2) and at least every 2 s. */
