@@ -70,7 +70,8 @@ const MODE_LABEL = {
 const args = process.argv.slice(2);
 const dryRun = args.includes('--dry-run');
 const flags = new Set(args.filter((a) => a.startsWith('--')));
-const paths = args.filter((a) => !a.startsWith('--'));
+// Absolute, so the server's VR check (cached by full path) is found for a relative folder too.
+const paths = args.filter((a) => !a.startsWith('--')).map((p) => path.resolve(p));
 const seedArg = args.find((a) => a.startsWith('--seed='));
 const seed = seedArg ? Number(seedArg.slice('--seed='.length)) : 1337;
 const onlyArg = args.find((a) => a.startsWith('--only='));
