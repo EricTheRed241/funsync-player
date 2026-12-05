@@ -166,7 +166,7 @@ describe('scanner round-trip', () => {
     ];
     const detected = detectCompanionFiles('clip.funscript', dirListing);
     expect(detected.map((d) => d.axis.suffix).sort()).toEqual(['pitch', 'roll', 'twist']);
-    expect(dirListing).toContain('clip.generated-v2.twist.funscript');
+    expect(dirListing).toContain('clip.generated-v4.twist.funscript');
     expect(parseAxisFromListing(dirListing, 'clip.funscript')).toBeNull();
 
     // Original stroke is still stroke-only — no embedded extra axes.
