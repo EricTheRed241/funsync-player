@@ -372,11 +372,15 @@ export function calmTrack(y, L, { above, speed }) {
   return Float64Array.from(y, (v, i) => Math.min(100, Math.max(0, v + off[i] - slow[i])));
 }
 
-/** HZ track → funscript points at its turns (a swing of ≥ 2) and at least every 2 s. */
-export function trackToActions(t, y) {
+/**
+ * HZ track → funscript points at its turns (a swing of ≥ 2) and at least every 2 s.
+ * `marks`: samples to keep as points too (where the pace changes inside a swing),
+ * ascending; one on a still stretch is left out.
+ */
+export function trackToActions(t, y, marks = null) {
   const n = y.length;
   if (n < 2) return [];
-  const keep = [0];
+  let keep = [0];
   let ext = 0; let dir = 0;
   for (let i = 1; i < n; i++) {
     if ((dir >= 0 && y[i] >= y[ext]) || (dir <= 0 && y[i] <= y[ext])) {
@@ -387,6 +391,10 @@ export function trackToActions(t, y) {
     }
   }
   keep.push(n - 1);
+  if (marks) {
+    const moving = marks.filter((i) => i > 0 && i < n - 1 && Math.abs(y[i + 1] - y[i - 1]) > 0.05);
+    keep = [...new Set([...keep, ...moving])].sort((a, b) => a - b);
+  }
   const out = [];
   let last = null;
   for (const i of keep) {
@@ -418,5 +426,14 @@ export function generateGuided(strokeActions, { axis = 'twist', vr = false, seed
   if (L.length < 2) return { actions: [], generator: g.generator };
   const T = strokeTemplates(L);
   const pred = predictTrees(g.model, axisFeatures(L, T));
-  return { actions: trackToActions(t, guidedTrack(L, T, pred, g, seed)), generator: g.generator };
+  const y = guidedTrack(L, T, pred, g, seed);
+  // A point where the stroke crosses the calm line, so the script changes pace there too.
+  let marks = null;
+  if (g.calm) {
+    marks = [];
+    for (let i = 1; i < L.length; i++) {
+      if ((L[i] > g.calm.above) !== (L[i - 1] > g.calm.above)) marks.push(i);
+    }
+  }
+  return { actions: trackToActions(t, y, marks), generator: g.generator };
 }

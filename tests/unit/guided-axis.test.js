@@ -149,6 +149,28 @@ describe.each(['vr', 'flat'])('twist while the stroke is high (%s)', (group) => 
     expect(low).toBeLessThan(1.08);
   });
 
+  it('the written script keeps that pace change (a point where the stroke crosses 60)', () => {
+    /** A script's positions at the stroke samples. */
+    const sampled = (actions) => {
+      let j = 0;
+      return Float64Array.from(L, (_, i) => {
+        const ms = actions[0].at + (i * 1000) / HZ;
+        while (j < actions.length - 2 && actions[j + 1].at <= ms) j++;
+        const a = actions[j]; const b = actions[j + 1];
+        return a.pos + (b.pos - a.pos) * Math.min(1, Math.max(0, (ms - a.at) / (b.at - a.at)));
+      });
+    };
+    // generateGuided's own track with seed 11 is `calm`; `plain` is the same one uncalmed.
+    const written = sampled(generateGuided(stroke(180), { vr: group === 'vr', seed: 11 }).actions);
+    const high = pace(written, true) / pace(plain, true);
+    const low = pace(written, false) / pace(plain, false);
+    expect(high).toBeGreaterThan(0.62);
+    expect(high).toBeLessThan(0.8);
+    // Below 60 a script loses a little to its points (swings under 2 are not written).
+    expect(low).toBeGreaterThan(0.8);
+    expect(low).toBeLessThan(1.1);
+  });
+
   it('keeps its place: no drift away from the uncalmed track', () => {
     // Averaged over 8 s the two tracks stay within 2 of each other, start to end.
     const span = 8 * HZ;
