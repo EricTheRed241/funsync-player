@@ -40,7 +40,8 @@
       "artists": "Artists",
       "folders": "Folders",
       "queue": "Queue",
-      "device": "Device"
+      "device": "Device",
+      "launcher": "Launch"
     },
     "filterSheet": {
       "title": "Filters",
@@ -275,6 +276,17 @@
       "disconnect": "Disconnect",
       "kicked": "Another browser took over the device. Connect again to use it here.",
       "error": "Error: {message}"
+    },
+    "launcher": {
+      "loadFailed": "Couldn't load the launcher. Check that FunSync is running, then try again.",
+      "launch": "Launch",
+      "running": "Running on the FunSync computer",
+      "notRunning": "Not running",
+      "takesDevice": "Takes the device: FunSync lets go of it while this runs and connects again when it closes.",
+      "failed": "Couldn't start: {message}",
+      "empty": "No apps to launch yet",
+      "emptyHint": "List them in launchers.json in FunSync's data folder (README: Launcher).",
+      "listError": "launchers.json can't be read"
     },
     "device": {
       "loadFailed": "Couldn't load the device settings. Check that FunSync is running, then try again.",
