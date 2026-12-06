@@ -344,6 +344,12 @@ A local video player with device synchronization for funscript playback: one Rus
 - **Log file:** `server.log` (`~/Library/Logs/funsync-rust/`, or `$FUNSYNC_RUST_LOG`) holds the server's lines (every line also goes to stderr), and rotates to `server.old.log` at **1 GB**, so up to 2 GB of history is kept on disk.
 - **Quiet polling:** a successful `GET /health` from this computer (loopback) is not written to the log; the same request from a phone/headset, and any failure, still is.
 
+### Launcher (web remote)
+- **Launch tab (since 2026-12-06)** — the web remote's **Launch** tab (`/remote/#launcher`, before Device) starts other apps on the computer running FunSync from any screen, e.g. the Fap Hero: JOURNEY game. Each app shows whether it is running there and a **Launch** button.
+- **The list is a file you write:** `launchers.json` in the server's data folder (`~/Library/Application Support/funsync-rust/`), read on every request, so a change shows at once: `{"launchers": [{"id": "journey", "name": "Fap Hero: JOURNEY", "command": ["/usr/bin/open", "-W", "-n", "-a", "/path/to/Godot_mono.app", "--args", "--path", "/path/to/Fap-Hero-Journey"], "takesDevice": true}]}`. `command` is the program and its arguments (no shell). The app counts as running until that command exits, so a macOS app is started with `open -W`. No API writes the file: a browser can start the listed apps and nothing else.
+- **`takesDevice`** — a USB serial port has one owner, so an app that drives the TCode device itself gets it: the server closes its device link when the app starts and connects again when it exits (only when the link was on). Don't press Connect in the Device tab while it runs.
+- API: `GET /api/launchers` (`{launchers: [{id, name, takesDevice, running}]}`, plus `error` when the file can't be read), `POST /api/launchers/start {id}` (404 not listed, 409 still running).
+
 ### Multi-Axis Support
 - **Target setup: a FUNSR MINI with its twist module** — stroke (L0) and twist (R0) over USB serial at 115200 baud; its profile plays those two axes and leaves the rest off. Every script in the library should drive both. The other axes (roll, pitch, …) play on a device that has them (OSR2 / SR6, *Custom* profile).
 - TCode convention detection (10 standard axes)

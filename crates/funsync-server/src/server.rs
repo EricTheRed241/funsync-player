@@ -64,6 +64,7 @@ pub struct AppState {
     pub scanning: AtomicBool,
     pub started_at: u64,
     pub devices: crate::devices::Devices,
+    pub launchers: crate::launcher::Launchers,
 }
 
 impl AppState {
@@ -89,6 +90,7 @@ impl AppState {
             scanning: AtomicBool::new(false),
             started_at: now_ms(),
             devices: Default::default(),
+            launchers: Default::default(),
         }))
     }
 
@@ -394,6 +396,7 @@ pub fn router_with_pin(state: Arc<AppState>, pin_dir: PathBuf) -> Router {
         .merge(crate::settings::routes())
         .merge(crate::heresphere::routes())
         .merge(crate::devices::routes())
+        .merge(crate::launcher::routes())
         .merge(crate::edits::routes())
         .merge(crate::queue::routes())
         .merge(crate::eroscripts::routes())

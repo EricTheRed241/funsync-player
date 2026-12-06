@@ -37,6 +37,7 @@ import {
 } from './artists.js';
 import { SerialRelaySink } from './serial-relay.js';
 import { mountDevicePanel, POLL_MS as DEVICE_POLL_MS } from './device-panel.js';
+import { mountLauncherPanel, POLL_MS as LAUNCHER_POLL_MS } from './launcher-panel.js';
 import { installLoginRedirect } from './login-redirect.js';
 import { QUALITIES, getQuality, setQuality, playTranscoded } from './stream-quality.js';
 import { prefetchWhole } from './prefetch.js';
@@ -217,6 +218,7 @@ document.getElementById('navTagsIcon').appendChild(svgIcon('hash', 22));
 document.getElementById('navArtistsIcon').appendChild(svgIcon('user', 22));
 document.getElementById('navQueueIcon').appendChild(svgIcon('listVideo', 22));
 document.getElementById('navDeviceIcon').appendChild(svgIcon('usb', 22));
+document.getElementById('navLauncherIcon').appendChild(svgIcon('appWindow', 22));
 
 let library = null;       // cached list of video objects
 // Whether the library views put watched (rated) videos last: the desktop's
@@ -235,8 +237,8 @@ let categories = null;    // cached list from /api/remote/categories
 // Null when not yet built; rebuilt on refresh.
 let searchContextMap = null;
 let _searchContextLoading = false;
-let currentView = 'list'; // 'list' | 'player' | 'groupings' | 'grouping-detail' | 'folders' | 'folder-detail' | 'queue' | 'device'
-let currentMode = 'library'; // 'library' | 'queue' | 'collections' | 'playlists' | 'categories' | 'tags' | 'artists' | 'device'
+let currentView = 'list'; // 'list' | 'player' | 'groupings' | 'grouping-detail' | 'folders' | 'folder-detail' | 'queue' | 'device' | 'launcher'
+let currentMode = 'library'; // 'library' | 'queue' | 'collections' | 'playlists' | 'categories' | 'tags' | 'artists' | 'launcher' | 'device'
 let activeSyncClient = null;  // torn down on view change / unload
 
 // Persisted filter/sort state, with the one-time switch to the score sort
@@ -579,6 +581,7 @@ async function render() {
     activeSyncClient = null;
   }
   stopDevicePanel();
+  stopLauncherPanel();
 
   const hash = location.hash.slice(1); // strip '#'
   // Queue buttons on every view follow the shared queue; the ones already
@@ -608,6 +611,15 @@ async function render() {
     backBtn.hidden = true;
     setBrandTitle();
     renderDeviceView();
+    return;
+  }
+
+  if (hash === 'launcher') {
+    currentMode = 'launcher';
+    currentView = 'launcher';
+    backBtn.hidden = true;
+    setBrandTitle();
+    renderLauncherView();
     return;
   }
 
@@ -2792,6 +2804,38 @@ function renderDeviceView() {
     stopDevicePanel();
   });
   devicePoll = setInterval(() => { devicePanel?.refresh(false).catch(() => {}); }, DEVICE_POLL_MS);
+}
+
+// ============================================================
+// Launcher tab (#launcher, launcher-panel.js): apps the computer running
+// FunSync starts, reread while the tab is shown.
+// ============================================================
+let launcherPanel = null;
+let launcherPoll = null;
+
+function stopLauncherPanel() {
+  clearInterval(launcherPoll);
+  launcherPoll = null;
+  launcherPanel?.stop();
+  launcherPanel = null;
+}
+
+function renderLauncherView() {
+  toolbarEl.classList.add('toolbar--hidden');
+  syncControlsUI();
+  renderBreadcrumb([{ label: getModeTitle('launcher') }]);
+  countEl.textContent = '';
+  launcherPanel = mountLauncherPanel({ container: mainEl });
+  const panel = launcherPanel;
+  panel.refresh().catch(() => {
+    if (launcherPanel !== panel) return;
+    mainEl.innerHTML = `
+      <div class="empty">
+        <div class="empty__title">${escapeHtml(t('webRemote.launcher.loadFailed'))}</div>
+      </div>`;
+    stopLauncherPanel();
+  });
+  launcherPoll = setInterval(() => { launcherPanel?.refresh().catch(() => {}); }, LAUNCHER_POLL_MS);
 }
 
 // ============================================================

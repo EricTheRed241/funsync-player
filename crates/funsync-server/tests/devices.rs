@@ -694,3 +694,52 @@ async fn browser_serial_relay_carries_tcode_to_the_tab() {
     assert_eq!(s["tcodeRelay"]["sink"]["attached"], true);
     assert!(s["tcodeRelay"]["forwarded"].as_u64().unwrap() > 0);
 }
+
+/// The Launcher tab: an app of `launchers.json` that takes the device has the
+/// TCode link closed while it runs, and connected again once it exits.
+#[tokio::test]
+async fn launched_app_takes_the_tcode_device_and_gives_it_back() {
+    let (_srv, port, data) = serve(serde_json::json!({"settings": {
+        "tcode": {"transport": "remote-serial", "axes": {"L0": {"min": 0, "max": 100}}},
+    }}));
+    // The "app" runs until the test makes its stop file.
+    let stop = data.path().join("stop");
+    let wait = format!("while [ ! -e '{}' ]; do sleep 0.05; done", stop.display());
+    std::fs::write(
+        data.path().join("launchers.json"),
+        serde_json::json!({"launchers": [
+            {"id": "game", "name": "Game", "command": ["/bin/sh", "-c", wait], "takesDevice": true},
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let _device = relay_device(port).await;
+    let tcode_link = |s: &serde_json::Value| s["devices"]["tcode"]["link"]["state"].clone();
+    let start = |id: &str| {
+        let body = serde_json::json!({"id": id});
+        common::call(port, "POST", "/api/launchers/start", Some(body))
+    };
+
+    // The list names the app, never its command.
+    assert_eq!(
+        get(port, "/api/launchers").await,
+        serde_json::json!({"launchers": [
+            {"id": "game", "name": "Game", "takesDevice": true, "running": false},
+        ]})
+    );
+
+    let (status, started) = start("game");
+    assert_eq!(status, 200);
+    assert_eq!(started["launchers"][0]["running"], true);
+    status_until(port, |s| tcode_link(s) == "stopped").await;
+    // Not started twice, and nothing that isn't listed.
+    assert_eq!(start("game").0, 409);
+    assert_eq!(start("other").0, 404);
+
+    std::fs::write(&stop, b"").unwrap();
+    status_until(port, |s| tcode_link(s) == "connected").await;
+    assert_eq!(
+        get(port, "/api/launchers").await["launchers"][0]["running"],
+        false
+    );
+}

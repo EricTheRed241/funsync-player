@@ -235,6 +235,19 @@ fn disconnect(st: &AppState, kind: &str) {
     *st.devices.status(kind).lock().unwrap() = Status::default();
 }
 
+/// Close the TCode link so another program can open the device (an app of
+/// the Launcher tab); true when it was open or being connected.
+pub fn release_tcode(st: &AppState) -> bool {
+    let was = st.devices.status("tcode").lock().unwrap().running;
+    disconnect(st, "tcode");
+    was
+}
+
+/// Connect the TCode link again after `release_tcode`.
+pub fn reclaim_tcode(st: &Arc<AppState>) {
+    connect(st, "tcode");
+}
+
 /// Send the FUNSR MINI's `D` settings, when it is the active profile: one
 /// command at a time, `FUNSR_GAP` apart. The Mini saves each setting to
 /// flash ("saved, please reboot!") and drops what arrives meanwhile, so a
