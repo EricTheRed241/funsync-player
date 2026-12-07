@@ -370,7 +370,11 @@ pub fn router(state: Arc<AppState>) -> Router {
 pub fn router_with_pin(state: Arc<AppState>, pin_dir: PathBuf) -> Router {
     let remote_files = Router::new()
         .fallback_service(ServeDir::new(WEB))
-        .layer(axum::middleware::map_response(with_extras));
+        .layer(axum::middleware::map_response(with_extras))
+        .layer(axum::middleware::map_response(revalidate));
+    let locales = Router::new()
+        .fallback_service(ServeDir::new(LOCALES))
+        .layer(axum::middleware::map_response(revalidate));
     Router::new()
         .route(
             "/",
@@ -402,13 +406,24 @@ pub fn router_with_pin(state: Arc<AppState>, pin_dir: PathBuf) -> Router {
         .merge(crate::eroscripts::routes())
         .merge(crate::prefs::routes())
         .nest_service("/remote/", remote_files)
-        .nest_service("/locales", ServeDir::new(LOCALES))
+        .nest_service("/locales", locales)
         .with_state(state)
         .layer(axum::middleware::from_fn_with_state(
             crate::access::Access::new(pin_dir),
             crate::access::layer,
         ))
         .layer(axum::middleware::from_fn(crate::log::requests))
+}
+
+/// The UI's files change whenever the checkout they are served from is
+/// updated: `no-cache` has the browser ask each time (a 304 when unchanged)
+/// instead of running a copy it guessed to be fresh. Without it Chrome kept an
+/// old script module for hours after an update.
+async fn revalidate(mut resp: Response) -> Response {
+    resp.headers_mut()
+        .entry(header::CACHE_CONTROL)
+        .or_insert(HeaderValue::from_static("no-cache"));
+    resp
 }
 
 /// The web remote's pages get `extras.js` (web/remote/extras.js: the desktop
