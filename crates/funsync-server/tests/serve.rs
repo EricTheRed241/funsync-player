@@ -86,6 +86,15 @@ fn import_then_serve() {
     let (head, body) = http(port, "GET", "/remote/", "");
     assert!(head.starts_with("HTTP/1.1 200"), "{head}");
     assert!(String::from_utf8_lossy(&body).contains("/remote/extras.js"));
+    // The UI's files are asked for again on every load, so an updated script runs at once.
+    for path in ["/remote/", "/remote/app.js", "/locales/en.json"] {
+        let (head, _) = http(port, "GET", path, "");
+        assert!(
+            head.to_ascii_lowercase()
+                .contains("cache-control: no-cache"),
+            "{path}: {head}"
+        );
+    }
     // The library rules ran after the scan; the old backend's flag endpoints.
     let (_, body) = http(port, "GET", "/api/media/axis-flags", "");
     let flags: serde_json::Value = serde_json::from_slice(&body).unwrap();
