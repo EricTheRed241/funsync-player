@@ -992,6 +992,30 @@ mod tests {
                 .iter()
                 .any(|p| is_needs_review(p) && holds(p, "/a"))
         );
+        // Played to 90 %: watched without a rating.
+        assert!(is_watched(&lib, "/a"));
+        let mut other = Library::default();
+        *other.lib_mut("durationCache") = json!({"/a": 100.0});
+        apply_event(
+            &mut other,
+            "/a",
+            &json!({"event": 2, "time": 50_000}),
+            &mut None,
+        );
+        assert!(!is_watched(&other, "/a"), "half of it isn't watched");
+
+        // A low rating waits while the headset has the video open.
+        let mut open = None;
+        assert!(!note_open(&mut open, "/a", Some(1), 5));
+        assert!(!note_open(&mut open, "/a", Some(2), 6), "still on /a");
+        assert!(
+            !note_open(&mut open, "/b", Some(3), 7),
+            "another video's close"
+        );
+        assert_eq!(open.as_ref().map(|o| o.0.as_str()), Some("/a"));
+        assert!(note_open(&mut open, "/b", Some(1), 8), "left /a for /b");
+        assert!(note_open(&mut open, "/b", Some(3), 9), "closed /b");
+        assert_eq!(open, None);
         assert!(!apply_event(
             &mut lib,
             "/a",

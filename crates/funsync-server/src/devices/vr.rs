@@ -204,6 +204,14 @@ pub async fn session(
             d.vr_link.lock().unwrap().video =
                 Some(video.as_ref().map_or(raw.to_string(), |v| v.name.clone()));
             super::load_play(st, n, "vr", video.as_ref(), None).await;
+            let lib = st.library.read().await;
+            watch = video
+                .map(|v| {
+                    let at =
+                        crate::remote::PLAYED_AT_FRACTION * crate::remote::duration(&lib, &v.path);
+                    (v.path, at)
+                })
+                .filter(|(p, at)| *at > 0.0 && !crate::remote::is_watched(&lib, p));
         }
         let at_s = v["currentTime"].as_f64().unwrap_or(0.0);
         let paused = v["playerState"].as_i64().unwrap_or(1) == 1;
@@ -270,5 +278,27 @@ mod tests {
             "my scene 4k"
         );
         assert_eq!(normalize("/a/b/Scene.funscript"), "scene funscript");
+    }
+
+    #[test]
+    fn late_timestamps_are_eased_in_and_seeks_taken_at_once() {
+        // 400 ms off: a quarter of it now.
+        assert_eq!(eased(10_000.0, 10_400.0), 10_100.0);
+        assert_eq!(eased(10_000.0, 9_600.0), 9_900.0);
+        // Packets alternately 200 ms early and late leave the clock within 50 ms.
+        let mut clock = 0.0;
+        for i in 0..20 {
+            let truth = i as f64 * 1000.0;
+            clock = eased(
+                clock + if i == 0 { 0.0 } else { 1000.0 },
+                truth + if i % 2 == 0 { 200.0 } else { -200.0 },
+            );
+            if i > 4 {
+                assert!((clock - truth).abs() <= 60.0, "{i}: {clock} vs {truth}");
+            }
+        }
+        // A second or more is a seek.
+        assert_eq!(eased(10_000.0, 11_000.0), 11_000.0);
+        assert_eq!(eased(10_000.0, 3_000.0), 3_000.0);
     }
 }
