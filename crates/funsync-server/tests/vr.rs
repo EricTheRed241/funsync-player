@@ -128,6 +128,7 @@ fn heresphere_listing_and_scene() {
             "Tag:a",
             "Tag:b",
             "Score:23.0",
+            "Status:Unwatched",
             "5 min",
             "10 min"
         ]

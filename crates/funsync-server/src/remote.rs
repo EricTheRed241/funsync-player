@@ -114,8 +114,33 @@ pub fn rating_entry(lib: &Library, path: &str) -> (f64, bool) {
     (r.min(5.0), e["favorite"] == true)
 }
 
+/// A video played to this share of its length is watched, rated or not
+/// (user, 2026-12-09: "played most of it counts as watched").
+pub const PLAYED_AT_FRACTION: f64 = 0.9;
+
+/// When `path` was played through (`library.playedThrough`, ms).
+fn played_at(lib: &Library, path: &str) -> Option<f64> {
+    lib.lib()["playedThrough"][path].as_f64()
+}
+
+/// Watched: rated, or played through.
 pub fn is_watched(lib: &Library, path: &str) -> bool {
-    rating_entry(lib, path).0 > 0.0
+    rating_entry(lib, path).0 > 0.0 || played_at(lib, path).is_some()
+}
+
+/// `path` is playing at `at_s` seconds: remember it as played through once
+/// that is `PLAYED_AT_FRACTION` of its length. True when that was news.
+pub fn mark_played(lib: &mut Library, path: &str, at_s: f64) -> bool {
+    let dur = duration(lib, path);
+    if dur <= 0.0 || at_s < PLAYED_AT_FRACTION * dur || played_at(lib, path).is_some() {
+        return false;
+    }
+    let played = lib.lib_mut("playedThrough");
+    if !played.is_object() {
+        *played = json!({});
+    }
+    played[path] = json!(crate::data::now_ms());
+    true
 }
 
 /// The library setting "watched videos last" (on unless turned off).
@@ -127,17 +152,22 @@ pub fn duration(lib: &Library, path: &str) -> f64 {
     lib.lib()["durationCache"][path].as_f64().unwrap_or(0.0)
 }
 
-/// Every path that is watched, newest rating first.
+/// Every path that is watched, the newest rating or play-through first.
 pub fn watched_paths(lib: &Library) -> Vec<String> {
-    let mut v: Vec<(f64, String)> = lib.lib()["ratings"]
-        .as_object()
-        .into_iter()
-        .flatten()
-        .filter(|(p, _)| is_watched(lib, p))
-        .map(|(p, e)| (e["updatedAt"].as_f64().unwrap_or(0.0), p.clone()))
-        .collect();
-    v.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
-    v.into_iter().map(|x| x.1).collect()
+    let l = lib.lib();
+    let mut at: HashMap<&str, f64> = HashMap::new();
+    for (p, e) in l["ratings"].as_object().into_iter().flatten() {
+        if rating_entry(lib, p).0 > 0.0 {
+            at.insert(p, e["updatedAt"].as_f64().unwrap_or(0.0));
+        }
+    }
+    for (p, t) in l["playedThrough"].as_object().into_iter().flatten() {
+        let t = t.as_f64().unwrap_or(0.0);
+        at.entry(p).and_modify(|x| *x = x.max(t)).or_insert(t);
+    }
+    let mut v: Vec<(f64, &str)> = at.into_iter().map(|(p, t)| (t, p)).collect();
+    v.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(b.1)));
+    v.into_iter().map(|x| x.1.to_string()).collect()
 }
 
 pub fn video_json(lib: &Library, v: &Video, categories: &HashMap<String, Vec<String>>) -> Value {
@@ -175,7 +205,7 @@ pub fn video_json(lib: &Library, v: &Video, categories: &HashMap<String, Vec<Str
         "categories": categories.get(&v.path).cloned().unwrap_or_default(),
         "rating": rating,
         "favorite": favorite,
-        "watched": rating > 0.0,
+        "watched": is_watched(lib, &v.path),
         "score": l["preferenceScores"].get(&v.path),
     })
 }
@@ -308,9 +338,11 @@ async fn playlists(State(st): State<Arc<AppState>>) -> Json<Value> {
     let lib = st.library.read().await;
     let snap = st.snapshot.read().await.clone();
     let ids = snap.ids_by_path();
+    // Playlists put watched videos last like the other lists (user, 2026-12-09).
+    let sink = watched_last(&lib);
     let list = lib.config["playlists"].as_array().into_iter().flatten();
     let out = list
-        .map(|p| grouping(&lib, &ids, p, &paths_of(&p["videoPaths"]), false))
+        .map(|p| grouping(&lib, &ids, p, &paths_of(&p["videoPaths"]), sink))
         .collect();
     Json(json!({"playlists": by_name(out)}))
 }
@@ -392,5 +424,23 @@ mod tests {
         };
         assert_eq!(watched_paths(&lib), ["/b", "/a"]);
         assert_eq!(rating_entry(&lib, "/c"), (0.0, true));
+    }
+
+    #[test]
+    fn played_through_is_watched_too() {
+        let mut lib = Library {
+            config: json!({"settings": {"library": {
+                "ratings": {"/a": {"rating": 3, "updatedAt": 1}},
+                "durationCache": {"/a": 100.0, "/b": 100.0}}}}),
+            ..Default::default()
+        };
+        assert!(!mark_played(&mut lib, "/b", 89.0), "short of 90 %");
+        assert!(!mark_played(&mut lib, "/c", 500.0), "length unknown");
+        assert!(!is_watched(&lib, "/b"));
+        assert!(mark_played(&mut lib, "/b", 90.0));
+        assert!(!mark_played(&mut lib, "/b", 95.0), "already");
+        assert!(is_watched(&lib, "/b") && is_watched(&lib, "/a"));
+        // Played just now, rated long ago.
+        assert_eq!(watched_paths(&lib), ["/b", "/a"]);
     }
 }

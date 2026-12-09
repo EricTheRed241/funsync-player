@@ -173,6 +173,8 @@ pub async fn session(
     let d = &st.devices;
     let n = d.sessions.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
     let (mut begun, mut path) = (false, String::new());
+    // The loaded video's path and the time (s) at which it counts as played through.
+    let mut watch: Option<(String, f64)> = None;
     let res = loop {
         let v = match tokio::time::timeout(LIVENESS, packet(&mut r)).await {
             Err(_) => break Err("no packets for 8 s".to_string()),
@@ -203,20 +205,57 @@ pub async fn session(
                 Some(video.as_ref().map_or(raw.to_string(), |v| v.name.clone()));
             super::load_play(st, n, "vr", video.as_ref(), None).await;
         }
+        let at_s = v["currentTime"].as_f64().unwrap_or(0.0);
+        let paused = v["playerState"].as_i64().unwrap_or(1) == 1;
+        if !paused && watch.as_ref().is_some_and(|w| at_s >= w.1) {
+            let (p, _) = watch.take().unwrap();
+            if crate::remote::mark_played(&mut *st.library.write().await, &p, at_s) {
+                let st = st.clone();
+                tokio::spawn(async move {
+                    let _ = st.library_changed().await;
+                });
+            }
+        }
         // The offset as saved now (a change applies at the next packet); as in the
         // old app negative = the device earlier, so it comes off the media time.
         let offset = super::settings(st, "vr").await["offset"]
             .as_f64()
             .unwrap_or(0.0);
         if let Some(p) = d.play.lock().unwrap().as_mut().filter(|p| p.session == n) {
-            p.at = v["currentTime"].as_f64().unwrap_or(0.0) * 1000.0 - offset;
-            p.paused = v["playerState"].as_i64().unwrap_or(1) == 1;
-            p.rate = v["playbackSpeed"].as_f64().unwrap_or(1.0);
+            let rate = v["playbackSpeed"].as_f64().unwrap_or(1.0);
+            let reported = at_s * 1000.0 - offset;
+            p.at = if paused || p.paused || rate != p.rate {
+                reported
+            } else {
+                eased(p.time(), reported)
+            };
+            p.paused = paused;
+            p.rate = rate;
             p.stamp = Instant::now();
         }
     };
     super::session_end(st, n).await;
     res
+}
+
+/// A reported time further than this from where the script clock is: a seek.
+const SEEK_MS: f64 = 1000.0;
+/// The share of a smaller difference taken up per packet.
+const EASE: f64 = 0.25;
+
+/// The script clock after a timestamp packet while playing: HereSphere sends
+/// about one a second, each arriving up to a few hundred ms late, so taking
+/// every `reported` time as it is made the device jump back and forth
+/// (70 corrections of 0.5–2 s in a 44 min session, 2026-12-09). A small
+/// difference from `clock` (where the clock stands) is eased in, a quarter per
+/// packet, as the old app's slew did; a seek is taken at once.
+fn eased(clock: f64, reported: f64) -> f64 {
+    let off = reported - clock;
+    if off.abs() >= SEEK_MS {
+        reported
+    } else {
+        clock + off * EASE
+    }
 }
 
 #[cfg(test)]
