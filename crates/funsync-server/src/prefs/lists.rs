@@ -583,12 +583,12 @@ pub(super) fn smart_playlists(lib: &mut Library, cx: &Ctx) {
             .videos
             .iter()
             .filter(|v| {
-                let (rating, favorite) = rating_entry(lib, &v.path);
+                let (_, favorite) = rating_entry(lib, &v.path);
                 let duration = lib.lib()["durationCache"][&v.path].as_f64().unwrap_or(0.0);
                 (if d["favorite"] == true {
                     favorite
                 } else {
-                    rating <= 0.0
+                    !crate::remote::is_watched(lib, &v.path)
                 }) && (d["vr"] != true || cx.vr[v.path.as_str()])
                     && d["minScore"]
                         .as_f64()

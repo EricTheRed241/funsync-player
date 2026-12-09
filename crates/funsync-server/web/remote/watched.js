@@ -1,12 +1,12 @@
 // Watched videos on the phone (user, 2026-11-10). A video is watched once
-// it has a rating (`watched` from /api/remote/videos); a favourite alone
-// doesn't count. So they aren't played again by accident, the lists the
-// desktop sinks put them last, dimmed and badged: the library and folder
-// views while the desktop setting is on (`watchedLast`), and every grouping
-// whose `sinkWatched` is true (categories, collections; playlists keep
-// their order). The rating views keep their order: the favourites / top rating
-// filters and the rating sort. The virtual Watched collection (`:watched`)
-// lists the rated videos newest rating first.
+// it has a rating or was played through to 90 % (`watched` from
+// /api/remote/videos); a favourite alone doesn't count. So they aren't
+// played again by accident, the lists the desktop sinks put them last, dimmed
+// and badged: the library and folder views while the desktop setting is on
+// (`watchedLast`), and every grouping whose `sinkWatched` is true (categories,
+// collections and, since 2026-12-09, playlists). The rating views keep their
+// order: the favourites / top rating filters and the rating sort. The virtual
+// Watched collection (`:watched`) lists the watched videos newest first.
 
 import { t } from './i18n.js';
 
@@ -58,7 +58,9 @@ export function createWatchedBadge(video, className) {
   const b = document.createElement('span');
   b.className = className;
   b.textContent = t('webRemote.triage.watched');
-  const title = t('webRemote.triage.watchedTitle', { n: video.rating || 0 });
+  const title = video.rating > 0
+    ? t('webRemote.triage.watchedTitle', { n: video.rating })
+    : t('webRemote.triage.watched');
   b.title = title;
   b.setAttribute('aria-label', title);
   return b;

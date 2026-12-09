@@ -218,6 +218,8 @@ impl AppState {
                 .flatten()
                 .map(|(p, _)| p.clone())
                 .filter(|p| crate::delete::rejected(&lib, p))
+                // Not from under the headset: it would be left on a dead stream.
+                .filter(|p| !crate::heresphere::in_headset(p))
                 .collect();
             (targets, lib.sources().into_iter().map(|s| s.path).collect())
         };

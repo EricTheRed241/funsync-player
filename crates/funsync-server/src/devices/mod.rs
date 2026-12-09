@@ -405,6 +405,12 @@ fn connect(st: &Arc<AppState>, kind: &'static str) {
                 s.retry_ms = if cfg["transport"] == "remote-serial" && kind == "tcode" {
                     // A tab attaching should start the device at once.
                     1000
+                } else if kind == "vr" {
+                    // A headset drops off Wi-Fi for seconds at a time and HereSphere is
+                    // opened long after the server (4 drops of 11–18 s in a 44 min
+                    // session, 2026-12-09): every second for half a minute, then every
+                    // 5 s for as long as the bridge is on.
+                    if s.attempts <= 30 { 1000 } else { 5000 }
                 } else if s.attempts <= 12 || unplugged {
                     5000
                 } else {
@@ -778,6 +784,15 @@ async fn sync_session(st: Arc<AppState>, id: String, ip: String, mut sock: WebSo
     session_begin(&st, n, "web-remote", ip.clone()).await;
     *d.phone.lock().unwrap() = Some((ip, id.clone()));
     let video = st.video(&id).await;
+    // The time (ms) at which this video counts as played through, while it isn't watched yet.
+    let mut watch_at = match &video {
+        Some(v) => {
+            let lib = st.library.read().await;
+            let at = crate::remote::PLAYED_AT_FRACTION * crate::remote::duration(&lib, &v.path);
+            (at > 0.0 && !crate::remote::is_watched(&lib, &v.path)).then_some(at * 1000.0)
+        }
+        None => None,
+    };
     let ready = load_play(&st, n, "web-remote", video.as_ref(), None).await;
     send_script(&mut sock, ready).await;
     send(&mut sock, device_status(&st).await).await;
@@ -842,8 +857,25 @@ async fn sync_session(st: Arc<AppState>, id: String, ip: String, mut sock: WebSo
                 send(&mut sock, orgasm_state(&st, n).await).await;
             }
             _ => {
-                if let Some(p) = d.play.lock().unwrap().as_mut().filter(|p| p.session == n) {
-                    p.apply(&m);
+                let playing_at = {
+                    let mut play = d.play.lock().unwrap();
+                    play.as_mut().filter(|p| p.session == n).and_then(|p| {
+                        p.apply(&m);
+                        (!p.paused).then_some(p.at)
+                    })
+                };
+                if let (Some(at), Some(v)) = (playing_at, &video)
+                    && watch_at.is_some_and(|w| at >= w)
+                {
+                    watch_at = None;
+                    let marked = crate::remote::mark_played(
+                        &mut *st.library.write().await,
+                        &v.path,
+                        at / 1000.0,
+                    );
+                    if marked {
+                        let _ = st.library_changed().await;
+                    }
                 }
             }
         }

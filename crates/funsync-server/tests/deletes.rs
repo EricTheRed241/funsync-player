@@ -122,3 +122,42 @@ fn deletes_only_when_owning_the_library() {
         serde_json::from_slice(&std::fs::read(data.path().join("library.json")).unwrap()).unwrap();
     assert_eq!(saved["config"]["settings"]["library"]["ratings"], json!({}));
 }
+
+/// A low rating given in the headset deletes the video once the headset has
+/// left it: until then it keeps answering, so the headset isn't left on a dead
+/// stream.
+#[test]
+fn a_video_open_in_the_headset_is_deleted_when_the_headset_leaves_it() {
+    let (lib, data, ud) = (
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+    );
+    let (_srv, port, ids) = serve(lib.path(), data.path(), ud.path(), true);
+    let (a, b) = (id(&ids, "A"), id(&ids, "B"));
+    let file = lib.path().join("Artist/A/A.mp4");
+    let event = |id: &str, event: u8| {
+        let path = format!("/heresphere/events/{id}");
+        call(
+            port,
+            "POST",
+            &path,
+            Some(json!({"event": event, "time": 1000})),
+        )
+    };
+    event(a, 1);
+    let (code, _) = call(
+        port,
+        "POST",
+        &format!("/heresphere/{a}"),
+        Some(json!({"rating": 1})),
+    );
+    assert_eq!(code, 200);
+    assert!(file.exists(), "still open in the headset");
+    let (code, _) = call(port, "GET", &format!("/api/videos/{a}"), None);
+    assert_eq!(code, 200);
+    // The headset plays another video.
+    event(b, 1);
+    assert!(!file.exists(), "deleted once the headset left it");
+    assert!(lib.path().join("Artist/B/B.mp4").exists());
+}

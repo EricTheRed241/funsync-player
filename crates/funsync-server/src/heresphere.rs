@@ -229,7 +229,9 @@ pub fn build_sections<T: Clone>(
             "" => "(unnamed)",
             n => n,
         };
-        (!list.is_empty()).then(|| (format!("Playlist: {name}"), finish(list, false)))
+        // Watched last, as in the other sections; Needs review keeps its order.
+        let sinks = sink && !is_needs_review(p);
+        (!list.is_empty()).then(|| (format!("Playlist: {name}"), finish(list, sinks)))
     };
     let pls = playlists(lib);
     let mut out: Vec<(String, Vec<T>)> = pls
@@ -296,9 +298,14 @@ pub fn scene_tags(lib: &Library, v: &Video, f: &Facts, queued: &[String]) -> Vec
     if let Some(s) = f.score {
         t.push(format!("Score:{:.1}", (s * 2.0 + 0.5).floor() / 2.0));
     }
-    if is_watched(lib, &v.path) {
-        t.push("Status:Watched".into());
-    }
+    t.push(
+        if is_watched(lib, &v.path) {
+            "Status:Watched"
+        } else {
+            "Status:Unwatched"
+        }
+        .into(),
+    );
     if playlists(lib)
         .iter()
         .any(|p| is_needs_review(p) && holds(p, &v.path))
@@ -667,7 +674,6 @@ static SERVED: LazyLock<Mutex<HashMap<String, Served>>> = LazyLock::new(Default:
 /// another queue `played`.
 static LAST_PLAYED: Mutex<Option<String>> = Mutex::new(None);
 const QUEUE_TAG: &str = "queue:up next";
-const REVIEW_AT_FRACTION: f64 = 0.9;
 
 fn fold(s: &str) -> String {
     s.trim().to_lowercase()
@@ -739,8 +745,9 @@ pub fn apply_scene_update(
 
 /// A HereSphere playback event (`{event, time}`: 0 open, 1 play, 2 pause,
 /// 3 close; time in ms): a play takes the video out of the queue once; a
-/// pause / close at ≥ 90 % of an unrated video puts it in Needs review.
-/// True when something changed.
+/// play / pause / close at ≥ 90 % makes the video watched, and a pause /
+/// close there puts an unrated one in Needs review. True when something
+/// changed.
 pub fn apply_event(lib: &mut Library, path: &str, b: &Value, last: &mut Option<String>) -> bool {
     let event = b["event"].as_i64();
     let mut changed = false;
@@ -751,9 +758,12 @@ pub fn apply_event(lib: &mut Library, path: &str, b: &Value, last: &mut Option<S
     }
     let dur = duration(lib, path);
     let at = b["time"].as_f64().unwrap_or(-1.0) / 1000.0;
+    if matches!(event, Some(1..=3)) {
+        changed |= crate::remote::mark_played(lib, path, at);
+    }
     if matches!(event, Some(2 | 3))
         && dur > 0.0
-        && at >= REVIEW_AT_FRACTION * dur
+        && at >= crate::remote::PLAYED_AT_FRACTION * dur
         && rating_entry(lib, path).0 == 0.0
         && !playlists(lib)
             .iter()
@@ -770,21 +780,56 @@ pub fn apply_event(lib: &mut Library, path: &str, b: &Value, last: &mut Option<S
     changed
 }
 
+/// The video the headset has open, by its last playback event, and when
+/// that came.
+static IN_HEADSET: Mutex<Option<(String, u64)>> = Mutex::new(None);
+/// A video with no event for this long is no longer taken to be open.
+const HEADSET_HOLD_MS: u64 = 30 * 60_000;
+
+/// Whether the headset has `path` open: a low rating given there deletes the
+/// video once the headset has left it (user, 2026-12-09: the headset kept
+/// asking for the deleted file), see `AppState::sweep_rejected`.
+pub fn in_headset(path: &str) -> bool {
+    IN_HEADSET
+        .lock()
+        .unwrap()
+        .as_ref()
+        .is_some_and(|(p, at)| p == path && now_ms().saturating_sub(*at) < HEADSET_HOLD_MS)
+}
+
+/// Take a playback event for `path` into `open` (`IN_HEADSET`): open, play
+/// and pause make it the open video, close leaves none. True when a video
+/// the headset had open no longer is.
+fn note_open(open: &mut Option<(String, u64)>, path: &str, event: Option<i64>, now: u64) -> bool {
+    let before = open.take().map(|o| o.0);
+    let closes = event == Some(3);
+    *open = match (&before, closes) {
+        (_, false) => Some((path.to_string(), now)),
+        // A close of another video than the open one changes nothing.
+        (Some(b), true) if b != path => Some((b.clone(), now)),
+        _ => None,
+    };
+    before.is_some_and(|b| open.as_ref().is_none_or(|o| o.0 != b))
+}
+
 async fn hs_event(
     State(st): State<Arc<AppState>>,
     UrlPath(id): UrlPath<String>,
     body: Bytes,
 ) -> Response {
     if let Some(v) = st.video(&id).await {
+        let b = crate::edits::body(&body);
         let mut last = LAST_PLAYED.lock().unwrap().clone();
-        let changed = apply_event(
-            &mut *st.library.write().await,
-            &v.path,
-            &crate::edits::body(&body),
-            &mut last,
-        );
+        let changed = apply_event(&mut *st.library.write().await, &v.path, &b, &mut last);
         *LAST_PLAYED.lock().unwrap() = last;
-        if changed {
+        let left = note_open(
+            &mut IN_HEADSET.lock().unwrap(),
+            &v.path,
+            b["event"].as_i64(),
+            now_ms(),
+        );
+        // Leaving a video also lets a delete held back for it go ahead.
+        if changed || left {
             let _ = st.library_changed().await;
         }
     }
@@ -870,7 +915,8 @@ mod tests {
                 ("Top Rated", vec!["b"]),
                 ("Unrated", vec!["a", "d"]),
                 ("Watched", vec!["c", "b"]),
-                ("Playlist: Mine", vec!["c", "a"]),
+                // unwatched first: c is rated
+                ("Playlist: Mine", vec!["a", "c"]),
             ]
         );
         assert_eq!(chapters(301), vec![300]);
@@ -946,6 +992,30 @@ mod tests {
                 .iter()
                 .any(|p| is_needs_review(p) && holds(p, "/a"))
         );
+        // Played to 90 %: watched without a rating.
+        assert!(is_watched(&lib, "/a"));
+        let mut other = Library::default();
+        *other.lib_mut("durationCache") = json!({"/a": 100.0});
+        apply_event(
+            &mut other,
+            "/a",
+            &json!({"event": 2, "time": 50_000}),
+            &mut None,
+        );
+        assert!(!is_watched(&other, "/a"), "half of it isn't watched");
+
+        // A low rating waits while the headset has the video open.
+        let mut open = None;
+        assert!(!note_open(&mut open, "/a", Some(1), 5));
+        assert!(!note_open(&mut open, "/a", Some(2), 6), "still on /a");
+        assert!(
+            !note_open(&mut open, "/b", Some(3), 7),
+            "another video's close"
+        );
+        assert_eq!(open.as_ref().map(|o| o.0.as_str()), Some("/a"));
+        assert!(note_open(&mut open, "/b", Some(1), 8), "left /a for /b");
+        assert!(note_open(&mut open, "/b", Some(3), 9), "closed /b");
+        assert_eq!(open, None);
         assert!(!apply_event(
             &mut lib,
             "/a",
