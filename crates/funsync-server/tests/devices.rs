@@ -275,21 +275,15 @@ async fn device_test_sweeps_the_stroke_then_the_twist_on_the_device() {
     assert_eq!(frame_starting(&mut device, "R0").await, "R07999I2500\n");
 }
 
-/// Import `cfg` with TCode auto-connect on again (an import never carries it
-/// over; the Devices page's Connect sets it).
-fn data_dir(cfg: serde_json::Value) -> tempfile::TempDir {
+/// Import `cfg` and serve it with TCode auto-connect on again (an import
+/// never carries it over; the Devices page's Connect sets it).
+fn serve(cfg: serde_json::Value) -> (Kill, u16, tempfile::TempDir) {
     let data = common::import(&cfg);
     let lib_file = data.path().join("library.json");
     let mut saved: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&lib_file).unwrap()).unwrap();
     saved["config"]["settings"]["tcode"]["autoConnect"] = true.into();
     std::fs::write(&lib_file, saved.to_string()).unwrap();
-    data
-}
-
-/// `data_dir(cfg)`, served.
-fn serve(cfg: serde_json::Value) -> (Kill, u16, tempfile::TempDir) {
-    let data = data_dir(cfg);
     let (srv, port) = common::start(data.path(), &[]);
     (srv, port, data)
 }
@@ -699,98 +693,4 @@ async fn browser_serial_relay_carries_tcode_to_the_tab() {
     let s = status_until(port, |s| s["tcodeRelay"]["sink"]["portOpen"] == false).await;
     assert_eq!(s["tcodeRelay"]["sink"]["attached"], true);
     assert!(s["tcodeRelay"]["forwarded"].as_u64().unwrap() > 0);
-}
-
-/// The Launcher tab: an app of `launchers.json` that takes the device has the
-/// TCode link closed while it runs, and connected again once it exits.
-#[tokio::test]
-async fn launched_app_takes_the_tcode_device_and_gives_it_back() {
-    let (_srv, port, data) = serve(serde_json::json!({"settings": {
-        "tcode": {"transport": "remote-serial", "axes": {"L0": {"min": 0, "max": 100}}},
-    }}));
-    // The "app" runs until the test makes its stop file.
-    let stop = data.path().join("stop");
-    let wait = format!("while [ ! -e '{}' ]; do sleep 0.05; done", stop.display());
-    std::fs::write(
-        data.path().join("launchers.json"),
-        serde_json::json!({"launchers": [
-            {"id": "game", "name": "Game", "command": ["/bin/sh", "-c", wait], "takesDevice": true},
-        ]})
-        .to_string(),
-    )
-    .unwrap();
-    let _device = relay_device(port).await;
-    let tcode_link = |s: &serde_json::Value| s["devices"]["tcode"]["link"]["state"].clone();
-    let start = |id: &str| {
-        let body = serde_json::json!({"id": id});
-        common::call(port, "POST", "/api/launchers/start", Some(body))
-    };
-
-    // The list names the app, never its command.
-    assert_eq!(
-        get(port, "/api/launchers").await,
-        serde_json::json!({"launchers": [
-            {"id": "game", "name": "Game", "takesDevice": true, "running": false},
-        ]})
-    );
-
-    let (status, started) = start("game");
-    assert_eq!(status, 200);
-    assert_eq!(started["launchers"][0]["running"], true);
-    status_until(port, |s| tcode_link(s) == "stopped").await;
-    // Not started twice, and nothing that isn't listed.
-    assert_eq!(start("game").0, 409);
-    assert_eq!(start("other").0, 404);
-
-    std::fs::write(&stop, b"").unwrap();
-    status_until(port, |s| tcode_link(s) == "connected").await;
-    assert_eq!(
-        get(port, "/api/launchers").await["launchers"][0]["running"],
-        false
-    );
-}
-
-/// A server that starts while a Launcher app has the device (the server was
-/// restarted under the running app) leaves the device to it, shows it as
-/// running, and connects once the app is gone. The app is known by its
-/// `process` text only: this server never started it.
-#[tokio::test]
-async fn server_started_while_a_launched_app_runs_leaves_it_the_device() {
-    let data = data_dir(serde_json::json!({"settings": {
-        "tcode": {"transport": "remote-serial", "axes": {"L0": {"min": 0, "max": 100}}},
-    }}));
-    let stop = data.path().join("stop");
-    let wait = format!("while [ ! -e '{}' ]; do sleep 0.05; done", stop.display());
-    let _app = Kill(
-        std::process::Command::new("/bin/sh")
-            .args(["-c", &wait])
-            .spawn()
-            .unwrap(),
-    );
-    std::fs::write(
-        data.path().join("launchers.json"),
-        serde_json::json!({"launchers": [
-            {"id": "game", "name": "Game", "command": ["/bin/sh", "-c", wait],
-             "takesDevice": true, "process": stop.display().to_string()},
-        ]})
-        .to_string(),
-    )
-    .unwrap();
-    let (_srv, port) = common::start(data.path(), &[]);
-    let tcode_link = |s: &serde_json::Value| s["devices"]["tcode"]["link"]["state"].clone();
-    let running =
-        || async move { get(port, "/api/launchers").await["launchers"][0]["running"].clone() };
-
-    assert_eq!(running().await, true);
-    let body = serde_json::json!({"id": "game"});
-    assert_eq!(
-        common::call(port, "POST", "/api/launchers/start", Some(body)).0,
-        409
-    );
-    assert_eq!(tcode_link(&get(port, "/api/status").await), "stopped");
-
-    std::fs::write(&stop, b"").unwrap();
-    status_until(port, |s| tcode_link(s) != "stopped").await;
-    let _device = relay_device(port).await;
-    assert_eq!(running().await, false);
 }

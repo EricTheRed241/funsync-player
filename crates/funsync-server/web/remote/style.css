@@ -522,7 +522,7 @@ body::-webkit-scrollbar {
      nav whenever chrome retracted. In-flow placement ties the nav to
      #app's height — which is dynamic via `--app-vh` — so the nav
      always sits flush against the visible viewport bottom. */
-  /* Grid (not flex) so the nine tabs are always exactly 1/9 of the
+  /* Grid (not flex) so the eight tabs are always exactly 1/8 of the
      container width. Flex with `flex: 1` was the prior choice but
      flex items default to `min-width: auto`, which prevents them
      from shrinking below their intrinsic content width — at narrow
@@ -532,7 +532,7 @@ body::-webkit-scrollbar {
      right edge. `minmax(0, 1fr)` is the grid equivalent of `flex: 1
      + min-width: 0` and just works. */
   display: grid;
-  grid-template-columns: repeat(9, minmax(0, 1fr));
+  grid-template-columns: repeat(8, minmax(0, 1fr));
   background: var(--bg-secondary);
   border-top: 1px solid var(--border);
   padding-bottom: var(--safe-bottom);
