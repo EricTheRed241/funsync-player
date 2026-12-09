@@ -199,37 +199,13 @@ pub fn routes() -> Router<Arc<AppState>> {
         .merge(dashboard::routes())
 }
 
-/// Start the engine and reconnect the links that were connected. The TCode
-/// link waits while a Launcher app has the device (the server was restarted
-/// while it ran) and connects once that app is gone.
+/// Start the engine and reconnect the links that were connected.
 pub async fn start(st: &Arc<AppState>) {
     ensure_ticker(st);
     for kind in KINDS {
-        if settings(st, kind).await["autoConnect"] != true {
-            continue;
-        }
-        let holder = match kind {
-            "tcode" => crate::launcher::device_holder(st).await,
-            _ => None,
-        };
-        let Some(app) = holder else {
+        if settings(st, kind).await["autoConnect"] == true {
             connect(st, kind);
-            continue;
-        };
-        st.devices.event(
-            "link",
-            "info",
-            format!("{kind} left to {app} while it runs"),
-        );
-        let st = st.clone();
-        tokio::spawn(async move {
-            crate::launcher::until_device_free(&st).await;
-            // Not when Connect or Disconnect was pressed meanwhile.
-            let idle = !st.devices.status(kind).lock().unwrap().running;
-            if idle && settings(&st, kind).await["autoConnect"] == true {
-                connect(&st, kind);
-            }
-        });
+        }
     }
 }
 

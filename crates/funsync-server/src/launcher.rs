@@ -1,25 +1,17 @@
 //! The Launcher tab (`web/remote/launcher-panel.js`): apps on this computer
 //! that the web remote starts (user, 2026-12-06: the Fap Hero: JOURNEY game).
 //! The list is `<data dir>/launchers.json`,
-//! `{"launchers": [{"id", "name", "command": [program, args…], "takesDevice", "process"}]}`,
+//! `{"launchers": [{"id", "name", "command": [program, args…], "takesDevice"}]}`,
 //! read on every request and written by hand: no API changes it, so a browser
 //! can start the listed apps and nothing else. An app that `takesDevice`
 //! gets the TCode device to itself (a serial port has one owner): the
-//! server's link is closed while the app runs and connected again when it
-//! has exited.
-//!
-//! `process` is text of the app's own command line (as `ps` shows it). The
-//! server keeps nothing about a started app but its child command, which a
-//! server restart loses (seen 2026-12-06: the restarted server took the
-//! device back from the running game). With `process` the app is looked for
-//! among the running processes instead: it counts as running, and keeps
-//! the device, across a restart, and whoever started it.
+//! server's link is closed while the app runs and connected again when its
+//! command exits.
 
 use std::collections::HashSet;
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -45,60 +37,6 @@ struct App {
     command: Vec<String>,
     #[serde(default)]
     takes_device: bool,
-    process: Option<String>,
-}
-
-/// How often a running app is looked for again.
-const POLL: Duration = Duration::from_secs(2);
-
-/// The command line of every process on this computer; none when `ps` fails.
-async fn command_lines() -> Vec<String> {
-    let out = tokio::process::Command::new("ps")
-        .args(["-axww", "-o", "command="])
-        .stdin(Stdio::null())
-        .output()
-        .await;
-    match out {
-        Ok(o) => String::from_utf8_lossy(&o.stdout)
-            .lines()
-            .map(str::to_owned)
-            .collect(),
-        Err(_) => Vec::new(),
-    }
-}
-
-/// The apps whose `process` text is in a running process's command line
-/// (`ps` is run only when an app names one).
-async fn found(apps: &[App]) -> HashSet<String> {
-    if apps.iter().all(|a| a.process.is_none()) {
-        return HashSet::new();
-    }
-    let lines = command_lines().await;
-    apps.iter()
-        .filter(|a| {
-            a.process
-                .as_deref()
-                .is_some_and(|p| !p.is_empty() && lines.iter().any(|l| l.contains(p)))
-        })
-        .map(|a| a.id.clone())
-        .collect()
-}
-
-/// The name of a running app that has the TCode device (`takesDevice` and
-/// its `process` found), for a server that starts while it runs.
-pub async fn device_holder(st: &AppState) -> Option<String> {
-    let apps = read(&st.data_dir).ok()?;
-    let found = found(&apps).await;
-    apps.into_iter()
-        .find(|a| a.takes_device && found.contains(&a.id))
-        .map(|a| a.name)
-}
-
-/// Returns once no running app has the TCode device.
-pub async fn until_device_free(st: &AppState) {
-    while device_holder(st).await.is_some() {
-        tokio::time::sleep(POLL).await;
-    }
 }
 
 #[derive(Deserialize)]
@@ -126,25 +64,24 @@ fn read(data_dir: &Path) -> Result<Vec<App>, String> {
 
 /// `{launchers: [{id, name, takesDevice, running}]}`, never the commands;
 /// `error` when the file can't be read.
-async fn list_json(st: &AppState) -> Value {
+fn list_json(st: &AppState) -> Value {
     let apps = match read(&st.data_dir) {
         Ok(apps) => apps,
         Err(e) => return json!({"launchers": [], "error": e}),
     };
-    let found = found(&apps).await;
-    let started = st.launchers.0.lock().unwrap();
+    let running = st.launchers.0.lock().unwrap();
     let apps: Vec<Value> = apps
         .iter()
         .map(|a| {
             json!({"id": a.id, "name": a.name, "takesDevice": a.takes_device,
-                   "running": started.contains(&a.id) || found.contains(&a.id)})
+                   "running": running.contains(&a.id)})
         })
         .collect();
     json!({"launchers": apps})
 }
 
 async fn list(State(st): State<Arc<AppState>>) -> Json<Value> {
-    Json(list_json(&st).await)
+    Json(list_json(&st))
 }
 
 #[derive(Deserialize)]
@@ -169,8 +106,7 @@ async fn start(State(st): State<Arc<AppState>>, Json(b): Json<StartBody>) -> Res
         let msg = format!("{FILE}: \"{}\" has no command", app.id);
         return (StatusCode::INTERNAL_SERVER_ERROR, msg).into_response();
     };
-    let running = !found(std::slice::from_ref(&app)).await.is_empty();
-    if running || !st.launchers.0.lock().unwrap().insert(app.id.clone()) {
+    if !st.launchers.0.lock().unwrap().insert(app.id.clone()) {
         let msg = format!("{} is already running", app.name);
         return (StatusCode::CONFLICT, msg).into_response();
     }
@@ -195,16 +131,11 @@ async fn start(State(st): State<Arc<AppState>>, Json(b): Json<StartBody>) -> Res
         .spawn();
     match child {
         Ok(mut child) => {
-            let watched = st.clone();
             tokio::spawn(async move {
                 let _ = child.wait().await;
-                // A command that returns before its app does (`open` without -W).
-                while !found(std::slice::from_ref(&app)).await.is_empty() {
-                    tokio::time::sleep(POLL).await;
-                }
                 exited();
             });
-            Json(list_json(&watched).await).into_response()
+            Json(list_json(&st)).into_response()
         }
         Err(e) => {
             exited();
