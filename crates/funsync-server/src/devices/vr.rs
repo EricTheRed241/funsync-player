@@ -28,10 +28,25 @@ pub struct Link {
     pub host: String,
     pub video: Option<String>,
     pub last_packet: Option<u64>,
+    /// How far the last packet's time was from the script clock while
+    /// playing (ms; the clock takes a share of it, `eased`).
+    pub correction_ms: Option<f64>,
     deltas: VecDeque<u64>,
 }
 
 impl Link {
+    /// Take a packet's arrival time (HereSphere sends about one a second).
+    fn arrived(&mut self, now: u64) {
+        if let Some(prev) = self.last_packet.replace(now)
+            && (1..3000).contains(&(now - prev))
+        {
+            self.deltas.push_back(now - prev);
+            if self.deltas.len() > 20 {
+                self.deltas.pop_front();
+            }
+        }
+    }
+
     /// Spread of the packet arrival intervals (≈ network jitter), ms.
     fn jitter(&self) -> Option<u64> {
         if self.deltas.len() < 4 {
@@ -72,6 +87,7 @@ pub fn json(st: &AppState) -> Value {
         "host": l.host,
         "lastPacketAgeMs": age,
         "jitterMs": l.jitter(),
+        "correctionMs": l.correction_ms.map(f64::round),
         "video": l.video,
         "lastError": error,
     })
@@ -181,18 +197,10 @@ pub async fn session(
             Ok(Err(e)) => break Err(e),
             Ok(Ok(v)) => v,
         };
-        let now = now_ms();
-        {
-            let mut l = d.vr_link.lock().unwrap();
-            if let Some(prev) = l.last_packet.replace(now)
-                && (1..500).contains(&(now - prev))
-            {
-                l.deltas.push_back(now - prev);
-                if l.deltas.len() > 20 {
-                    l.deltas.pop_front();
-                }
-            }
-        }
+        // The packet's time is the headset's as it arrived, whatever a new
+        // video's script takes to load below.
+        let arrived = Instant::now();
+        d.vr_link.lock().unwrap().arrived(now_ms());
         if !begun {
             begun = true;
             super::session_begin(st, n, "vr", host.clone()).await;
@@ -229,18 +237,25 @@ pub async fn session(
         let offset = super::settings(st, "vr").await["offset"]
             .as_f64()
             .unwrap_or(0.0);
-        if let Some(p) = d.play.lock().unwrap().as_mut().filter(|p| p.session == n) {
-            let rate = v["playbackSpeed"].as_f64().unwrap_or(1.0);
-            let reported = at_s * 1000.0 - offset;
-            p.at = if paused || p.paused || rate != p.rate {
-                reported
-            } else {
-                eased(p.time(), reported)
-            };
-            p.paused = paused;
-            p.rate = rate;
-            p.stamp = Instant::now();
-        }
+        let correction = {
+            let mut play = d.play.lock().unwrap();
+            play.as_mut().filter(|p| p.session == n).and_then(|p| {
+                let rate = v["playbackSpeed"].as_f64().unwrap_or(1.0);
+                let reported = at_s * 1000.0 - offset;
+                let clock = p.time_at(arrived);
+                let playing = !(paused || p.paused || rate != p.rate);
+                p.at = if playing {
+                    eased(clock, reported)
+                } else {
+                    reported
+                };
+                p.paused = paused;
+                p.rate = rate;
+                p.stamp = arrived;
+                playing.then_some(reported - clock)
+            })
+        };
+        d.vr_link.lock().unwrap().correction_ms = correction;
     };
     super::session_end(st, n).await;
     res
@@ -300,5 +315,21 @@ mod tests {
         // A second or more is a seek.
         assert_eq!(eased(10_000.0, 11_000.0), 11_000.0);
         assert_eq!(eased(10_000.0, 3_000.0), 3_000.0);
+    }
+
+    #[test]
+    fn jitter_is_the_spread_of_packets_a_second_apart() {
+        let mut l = Link::default();
+        for at in [10_000, 11_000, 12_050, 13_000, 14_100, 15_000] {
+            l.arrived(at);
+        }
+        // Intervals 1000, 1050, 950, 1100, 900.
+        assert_eq!(l.jitter(), Some(71));
+        // A gap of several seconds (paused, the link down) isn't an interval.
+        let mut l = Link::default();
+        for at in [0, 5000, 10_000, 15_000, 20_000] {
+            l.arrived(at);
+        }
+        assert_eq!(l.jitter(), None);
     }
 }

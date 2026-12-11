@@ -78,10 +78,16 @@ struct Play {
 impl Play {
     /// Media time now, extrapolated from the last state.
     fn time(&self) -> f64 {
+        self.time_at(Instant::now())
+    }
+
+    /// Media time at `when` (not before the last state).
+    fn time_at(&self, when: Instant) -> f64 {
         if self.paused {
             self.at
         } else {
-            self.at + self.stamp.elapsed().as_secs_f64() * 1000.0 * self.rate
+            let since = when.saturating_duration_since(self.stamp);
+            self.at + since.as_secs_f64() * 1000.0 * self.rate
         }
     }
 
@@ -128,6 +134,10 @@ struct Status {
     commands: u64,
     bytes: u64,
     last_send: Option<u64>,
+    /// Frames the link wrote to the device (the relay: handed to the tab),
+    /// and those it couldn't.
+    written: u64,
+    failed: u64,
 }
 
 struct Out<T> {
@@ -165,6 +175,8 @@ pub struct Devices {
     vr_link: Mutex<vr::Link>,
     telem: Mutex<dashboard::Telem>,
     relay: Mutex<relay::Relay>,
+    /// The scene a headset last asked for: when, and `{player, video, ip}`.
+    headset: Mutex<Option<(u64, Value)>>,
 }
 
 impl Devices {
@@ -183,8 +195,24 @@ impl Devices {
         self.status(kind).lock().unwrap().connected
     }
 
-    fn event(&self, kind: &str, level: &str, text: String) {
+    pub(crate) fn event(&self, kind: &str, level: &str, text: String) {
         self.telem.lock().unwrap().event(kind, level, text);
+    }
+
+    /// A headset asked for a scene (`headset` of `/api/status`).
+    pub(crate) fn headset_asked(&self, player: &str, video: &str, ip: String) {
+        let what = json!({"player": player, "video": video, "ip": ip});
+        *self.headset.lock().unwrap() = Some((now_ms(), what));
+    }
+
+    /// The TCode link wrote a frame to the device, or failed to.
+    fn wrote(&self, ok: bool) {
+        let mut s = self.tcode.status.lock().unwrap();
+        if ok {
+            s.written += 1;
+        } else {
+            s.failed += 1;
+        }
     }
 }
 
@@ -214,8 +242,7 @@ async fn settings(st: &AppState, kind: &str) -> Value {
 }
 
 /// `{tcode, vr, player: {…}}`, without cloning the rest of `settings`.
-async fn device_settings(st: &AppState) -> Value {
-    let lib = st.library.read().await;
+fn settings_of(lib: &crate::data::Library) -> Value {
     let s = &lib.config["settings"];
     let p = &s["player"];
     json!({
@@ -224,6 +251,10 @@ async fn device_settings(st: &AppState) -> Value {
         "player": {"smoothing": p["smoothing"], "speedLimit": p["speedLimit"],
                    "orgasmConfig": p["orgasmConfig"], "orgasmSwitchMode": p["orgasmSwitchMode"]},
     })
+}
+
+async fn device_settings(st: &AppState) -> Value {
+    settings_of(&*st.library.read().await)
 }
 
 fn disconnect(st: &AppState, kind: &str) {
@@ -382,7 +413,10 @@ fn connect(st: &Arc<AppState>, kind: &'static str) {
                 "tcode" if cfg["transport"] == "remote-serial" => {
                     relay::session(&st2, &mut d.tcode.tx.subscribe(), on).await
                 }
-                "tcode" => tcode::session(&cfg, &mut d.tcode.tx.subscribe(), on).await,
+                "tcode" => {
+                    let rx = &mut d.tcode.tx.subscribe();
+                    tcode::session(&cfg, rx, on, |ok| d.wrote(ok)).await
+                }
                 _ => vr::session(&st2, &cfg, on).await,
             };
             let err = r.err().unwrap_or_default();
@@ -467,6 +501,11 @@ async fn heal_route(st: &AppState, path: &str, slot: usize, script: String) {
     let _ = st.save().await;
 }
 
+/// The engine takes the device settings this often, in ticks (10 times a second).
+const SETTINGS_TICKS: u64 = 6;
+/// A tick this late (ms) is named in the dashboard's timeline.
+const TICK_STALL_MS: u64 = 100;
+
 /// The 60 Hz engine: one task, started with the server. Also takes the
 /// dashboard's sample once a second.
 fn ensure_ticker(st: &Arc<AppState>) {
@@ -479,12 +518,33 @@ fn ensure_ticker(st: &Arc<AppState>) {
         let mut iv = tokio::time::interval(Duration::from_secs_f64(TICK / 1000.0));
         iv.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut last = HashMap::new();
+        let (mut s, mut stale) = (Value::Null, true);
+        // The longest time between two ticks since the last sample.
+        let (mut prev, mut gap) = (Instant::now(), 0u64);
         for n in 0u64.. {
             iv.tick().await;
+            gap = gap.max(prev.elapsed().as_millis() as u64);
+            prev = Instant::now();
+            // Never wait for the library: a write to it (a rating, the refresh
+            // after a headset's play event, a scan) would hold every tick, and
+            // the device with it. The settings are taken when it is free.
+            stale |= n % SETTINGS_TICKS == 0;
+            if stale && let Ok(lib) = st.library.try_read() {
+                s = settings_of(&lib);
+                stale = false;
+            }
             let play = d.play.lock().unwrap().clone();
-            let s = device_settings(&st).await;
             if n % 60 == 0 {
-                let sample = dashboard::sample(&st, play.as_ref(), &s);
+                let mut sample = dashboard::sample(&st, play.as_ref(), &s);
+                sample["sync"]["tickGapMs"] = json!(gap);
+                if gap >= TICK_STALL_MS {
+                    d.event(
+                        "engine",
+                        "warn",
+                        format!("the sync engine stood still for {gap} ms"),
+                    );
+                }
+                gap = 0;
                 d.telem.lock().unwrap().sample(sample);
             }
             let Some((axes, t)) = play.as_ref().and_then(Play::now) else {
@@ -793,6 +853,7 @@ async fn sync_session(st: Arc<AppState>, id: String, ip: String, mut sock: WebSo
         }
         None => None,
     };
+    let mut stall = Stall::default();
     let ready = load_play(&st, n, "web-remote", video.as_ref(), None).await;
     send_script(&mut sock, ready).await;
     send(&mut sock, device_status(&st).await).await;
@@ -857,13 +918,32 @@ async fn sync_session(st: Arc<AppState>, id: String, ip: String, mut sock: WebSo
                 send(&mut sock, orgasm_state(&st, n).await).await;
             }
             _ => {
-                let playing_at = {
+                let (playing_at, stalled) = {
                     let mut play = d.play.lock().unwrap();
-                    play.as_mut().filter(|p| p.session == n).and_then(|p| {
-                        p.apply(&m);
-                        (!p.paused).then_some(p.at)
-                    })
+                    match play.as_mut().filter(|p| p.session == n) {
+                        Some(p) => {
+                            let was_playing = !p.paused;
+                            p.apply(&m);
+                            // A `seek` message says nothing about playing or not.
+                            let known = matches!(
+                                m["type"].as_str(),
+                                Some("state" | "play" | "pause" | "ended")
+                            );
+                            let ended = known
+                                .then(|| {
+                                    let why = m["why"].as_str();
+                                    stall.note(was_playing, p.paused, why, Instant::now())
+                                })
+                                .flatten();
+                            ((!p.paused).then_some(p.at), ended.map(|e| (e, p.at)))
+                        }
+                        None => (None, None),
+                    }
                 };
+                if let Some(((why, ms), at)) = stalled {
+                    let (level, text) = stall_event(&why, ms, at);
+                    d.event("phone", level, text);
+                }
                 if let (Some(at), Some(v)) = (playing_at, &video)
                     && watch_at.is_some_and(|w| at >= w)
                 {
@@ -1107,4 +1187,135 @@ async fn post_routing(State(st): State<Arc<AppState>>, Json(b): Json<RoutingBody
         load_play(&st, p.session, p.source, Some(&v), None).await;
     }
     get_routing(State(st), Query(RoutingQuery { video_id: v.id })).await
+}
+
+/// `m:ss` of a media time in ms.
+pub(crate) fn mmss(ms: f64) -> String {
+    let s = (ms / 1000.0).max(0.0) as u64;
+    format!("{}:{:02}", s / 60, s % 60)
+}
+
+/// A stall of the phone's player: it was playing, then reports itself not
+/// advancing with a `why` (`seek`, `buffer`) instead of a pause.
+#[derive(Default)]
+struct Stall(Option<(String, Instant)>);
+
+impl Stall {
+    /// Take a playback report (`paused` and `why` after it, `was_playing`
+    /// before it). The stall that ended with it: its `why` and length in ms.
+    /// A stall the user pauses in isn't one.
+    fn note(
+        &mut self,
+        was_playing: bool,
+        paused: bool,
+        why: Option<&str>,
+        now: Instant,
+    ) -> Option<(String, u64)> {
+        if !paused {
+            let (why, since) = self.0.take()?;
+            return Some((why, now.duration_since(since).as_millis() as u64));
+        }
+        match why {
+            Some(w) if self.0.is_none() && was_playing => self.0 = Some((w.to_string(), now)),
+            Some(_) => {}
+            None => self.0 = None,
+        }
+        None
+    }
+}
+
+/// The timeline line for a stall that ended: its level and text. Buffering
+/// for a second or more is a warning.
+fn stall_event(why: &str, ms: u64, at: f64) -> (&'static str, String) {
+    let what = if why == "seek" { "seek" } else { "buffering" };
+    let level = if why != "seek" && ms >= 1000 {
+        "warn"
+    } else {
+        "info"
+    };
+    (
+        level,
+        format!("web remote: {what} took {ms} ms at {}", mmss(at)),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stalls_are_timed_from_playing_until_playing_again() {
+        let t0 = Instant::now();
+        let at = |ms| t0 + Duration::from_millis(ms);
+        let mut s = Stall::default();
+        assert_eq!(s.note(true, true, Some("buffer"), at(0)), None);
+        assert_eq!(s.note(false, true, Some("buffer"), at(500)), None);
+        let ended = s.note(false, false, None, at(1400));
+        assert_eq!(ended, Some(("buffer".to_string(), 1400)));
+        assert_eq!(
+            stall_event("buffer", 1400, 125_000.0),
+            ("warn", "web remote: buffering took 1400 ms at 2:05".into())
+        );
+        assert_eq!(stall_event("seek", 1400, 0.0).0, "info");
+        // The user's own pause isn't a stall, nor is a stall they pause in.
+        assert_eq!(s.note(true, true, None, at(0)), None);
+        assert_eq!(s.note(false, false, None, at(900)), None);
+        s.note(true, true, Some("seek"), at(0));
+        s.note(false, true, None, at(100));
+        assert_eq!(s.note(false, false, None, at(200)), None);
+        // A seek while paused isn't timed.
+        assert_eq!(s.note(false, true, Some("seek"), at(0)), None);
+        assert_eq!(s.note(false, false, None, at(300)), None);
+    }
+
+    /// A library write (a rating, the refresh after a play event) used to
+    /// hold every tick up, and the device stood still for as long.
+    #[tokio::test]
+    async fn the_engine_keeps_sending_while_the_library_is_being_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = Arc::new(AppState {
+            data_dir: dir.path().into(),
+            library: Default::default(),
+            snapshot: Default::default(),
+            media: crate::media::Media::new(dir.path().join("thumbs")),
+            scanning: Default::default(),
+            started_at: now_ms(),
+            devices: Default::default(),
+        });
+        let d = &st.devices;
+        d.tcode.status.lock().unwrap().connected = true;
+        let stroke = vec![
+            Action { at: 0.0, pos: 0.0 },
+            Action {
+                at: 2000.0,
+                pos: 100.0,
+            },
+        ];
+        *d.play.lock().unwrap() = Some(Play {
+            session: 1,
+            source: "web-remote",
+            video_id: "v".into(),
+            name: "v".into(),
+            axes: Arc::new(vec![("L0".to_string(), stroke)]),
+            at: 0.0,
+            paused: false,
+            rate: 1.0,
+            stamp: Instant::now(),
+            orgasm: None,
+            halted: false,
+            edge: false,
+        });
+        let mut rx = d.tcode.tx.subscribe();
+        ensure_ticker(&st);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let writing = st.library.write().await;
+        rx.borrow_and_update();
+        let mut frames = 0;
+        let until = tokio::time::Instant::now() + Duration::from_millis(400);
+        while let Ok(Ok(())) = tokio::time::timeout_at(until, rx.changed()).await {
+            frames += 1;
+        }
+        drop(writing);
+        assert!(frames >= 10, "{frames} frames in 400 ms of a library write");
+    }
 }

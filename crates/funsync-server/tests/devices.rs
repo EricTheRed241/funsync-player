@@ -178,12 +178,37 @@ async fn phone_playback_drives_the_tcode_device() {
     assert_eq!(status["phone"]["connected"], true);
     assert_eq!(status["issues"], serde_json::json!([]));
     assert_eq!(status["videos"], 1, "the server's own status stays");
-    let tele = get(port, "/api/device/telemetry").await;
+    // Buffering the phone reports is timed in the dashboard's timeline, and
+    // the frames the link wrote are counted.
+    for m in [
+        r#"{"type":"state","at":900,"paused":true,"why":"buffer"}"#,
+        r#"{"type":"state","at":900,"paused":false,"rate":1}"#,
+    ] {
+        phone.send(Message::text(m)).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(120)).await;
+    }
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let tele = loop {
+        let t = get(port, "/api/device/telemetry").await;
+        if t["latest"]["tcode"]["output"]["commands"].as_u64() > Some(0) {
+            break t;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "no written frames");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    };
+    assert_eq!(tele["latest"]["tcode"]["output"]["failed"], 0);
     assert!(
         tele["commands"][0]["cmd"]
             .as_str()
             .unwrap()
             .starts_with("L0")
+    );
+    let events = tele["events"].as_array().unwrap();
+    let stall = events.iter().find(|e| e["kind"] == "phone");
+    let text = stall.and_then(|e| e["text"].as_str()).unwrap_or("");
+    assert!(
+        text.starts_with("web remote: buffering took 1"),
+        "{events:?}"
     );
     let page = raw(port, "/device/").await;
     assert!(page.starts_with("HTTP/1.1 200"));

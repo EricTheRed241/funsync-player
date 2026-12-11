@@ -3272,10 +3272,17 @@ async function renderPlayer(id) {
   }
   queueBar.appendChild(createSwitch(t('webRemote.player.autoplay'), getAutoplay(), (on) => setAutoplay(on)));
   wrap.appendChild(queueBar);
+  // The server reads the start and end of the next video off the drive ahead
+  // of time (`/api/media/warm`), so it starts without waiting for the disk.
+  let warmedId = null;
   const showNextHint = () => {
     const next = nextUp({ currentId: video.id, shared: sharedQueue, phoneQueue, skipAuto });
     const nextVideo = next && videos.find((v) => v.id === next.id);
     nextHint.textContent = nextVideo ? t('webRemote.player.nextName', { name: nextVideo.name }) : '';
+    if (nextVideo && nextVideo.id !== warmedId) {
+      warmedId = nextVideo.id;
+      fetch(`/api/media/warm/${encodeURIComponent(nextVideo.id)}`).catch(() => {});
+    }
   };
   showNextHint();
   queueChangeHook = showNextHint;

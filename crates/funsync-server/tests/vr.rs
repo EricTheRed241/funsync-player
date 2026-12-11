@@ -138,6 +138,18 @@ fn heresphere_listing_and_scene() {
         scene["eventServer"],
         format!("http://hs.local:9/heresphere/events/{id}")
     );
+    // The status names the scene the headset asked for, and that nothing
+    // drives the devices from it (no bridge).
+    let (_, status) = common::call(port, "GET", "/api/status", None);
+    assert_eq!(status["headset"]["player"], "HereSphere");
+    assert_eq!(status["headset"]["ip"], "127.0.0.1");
+    let issues = status["issues"].as_array().unwrap();
+    assert!(
+        issues
+            .iter()
+            .any(|i| i.as_str().unwrap().starts_with("The headset asked")),
+        "{issues:?}"
+    );
 
     // Headset edits: rating, heart, a new playlist tag; Picks kept.
     let edit = json!({"rating": 3, "isFavorite": true, "tags": [

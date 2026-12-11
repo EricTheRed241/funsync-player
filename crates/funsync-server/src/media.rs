@@ -494,10 +494,43 @@ fn find_binary(name: &str) -> String {
     name.to_string()
 }
 
+/// How much of each end of a file `warm` reads.
+const WARM_BYTES: u64 = 4 * 1024 * 1024;
+
+/// Read the first and last `WARM_BYTES` of `path` (an MP4's index is at one
+/// of them) so they are in the system's file cache and the drive is awake.
+/// The bytes read.
+pub fn warm(path: &Path) -> std::io::Result<u64> {
+    use std::io::{Read, Seek, SeekFrom, copy, sink};
+    let mut f = std::fs::File::open(path)?;
+    let len = f.metadata()?.len();
+    let head = copy(&mut (&f).take(WARM_BYTES), &mut sink())?;
+    if len <= head {
+        return Ok(head);
+    }
+    f.seek(SeekFrom::Start(head.max(len.saturating_sub(WARM_BYTES))))?;
+    Ok(head + copy(&mut f, &mut sink())?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn warm_reads_both_ends_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("v.mp4");
+        let mb = 1024 * 1024;
+        std::fs::write(&file, vec![0u8; 1024]).unwrap();
+        assert_eq!(warm(&file).unwrap(), 1024);
+        // Ends that overlap are read once.
+        std::fs::write(&file, vec![0u8; 6 * mb]).unwrap();
+        assert_eq!(warm(&file).unwrap(), 6 * mb as u64);
+        std::fs::write(&file, vec![0u8; 20 * mb]).unwrap();
+        assert_eq!(warm(&file).unwrap(), 8 * mb as u64);
+        assert!(warm(&dir.path().join("gone.mp4")).is_err());
+    }
 
     #[test]
     fn frame_checks() {

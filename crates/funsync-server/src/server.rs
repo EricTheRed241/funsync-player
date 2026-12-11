@@ -391,6 +391,7 @@ pub fn router_with_pin(state: Arc<AppState>, pin_dir: PathBuf) -> Router {
         .route("/api/videos/{id}", get(video))
         .route("/api/scan", post(scan_now))
         .route("/api/media/stream/{id}", get(stream))
+        .route("/api/media/warm/{id}", get(warm))
         .route("/api/media/thumb/{id}", get(thumb))
         .route("/api/media/pin-thumb/{id}", post(pin_thumb))
         .route("/api/media/script/{id}", get(script))
@@ -590,11 +591,23 @@ async fn scan_now(State(st): State<Arc<AppState>>) -> Response {
     }
 }
 
-async fn send_file(path: &str, req: Request, content_type: Option<&'static str>) -> Response {
+/// What a response reads from its file at a time: tower-http's default.
+const CHUNK: usize = 64 * 1024;
+/// The same for a video stream: fewer, larger reads while a player fills its
+/// buffer at the link's speed.
+const STREAM_CHUNK: usize = 1024 * 1024;
+
+async fn send_file(
+    path: &str,
+    req: Request,
+    content_type: Option<&'static str>,
+    chunk: usize,
+) -> Response {
     if !Path::new(path).is_file() {
         return err(StatusCode::NOT_FOUND, "file missing");
     }
-    match ServeFile::new(path).oneshot(req).await {
+    let file = ServeFile::new(path).with_buf_chunk_size(chunk);
+    match file.oneshot(req).await {
         Ok(r) => {
             let mut r = r.map(Body::new);
             if let Some(ct) = content_type {
@@ -615,7 +628,18 @@ async fn stream(
     let Some(v) = st.video(&id).await else {
         return err(StatusCode::NOT_FOUND, "no such video");
     };
-    send_file(&v.path, req, None).await
+    send_file(&v.path, req, None, STREAM_CHUNK).await
+}
+
+/// Read the start and end of a video the player is about to open (the web
+/// remote's next-up video) into the system's file cache, so its first
+/// requests don't wait for the external drive.
+async fn warm(State(st): State<Arc<AppState>>, UrlPath(id): UrlPath<String>) -> StatusCode {
+    let Some(v) = st.video(&id).await else {
+        return StatusCode::NOT_FOUND;
+    };
+    tokio::task::spawn_blocking(move || crate::media::warm(Path::new(&v.path)));
+    StatusCode::NO_CONTENT
 }
 
 #[derive(Deserialize)]
@@ -708,7 +732,7 @@ async fn thumb(
     } else {
         cache
     };
-    let mut r = send_file(&file.to_string_lossy(), req, Some(ct)).await;
+    let mut r = send_file(&file.to_string_lossy(), req, Some(ct), CHUNK).await;
     r.headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
     r
@@ -746,7 +770,7 @@ async fn script(
         v.funscript_path.clone()
     };
     match path {
-        Some(p) => send_file(&p, req, Some("application/json")).await,
+        Some(p) => send_file(&p, req, Some("application/json"), CHUNK).await,
         None => err(StatusCode::NOT_FOUND, "no such script"),
     }
 }
@@ -787,7 +811,7 @@ async fn subtitle(
             Err(e) => err(StatusCode::NOT_FOUND, e.to_string()),
         };
     }
-    send_file(&p, req, Some("text/vtt; charset=utf-8")).await
+    send_file(&p, req, Some("text/vtt; charset=utf-8"), CHUNK).await
 }
 
 #[cfg(test)]
