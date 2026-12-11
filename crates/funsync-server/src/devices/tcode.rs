@@ -112,11 +112,13 @@ const PORT_CHECK: Duration = Duration::from_secs(2);
 
 /// Connect per `settings.tcode` and write every frame until a write fails or
 /// the serial port goes away (unplugged: its `/dev` node goes with it, which an
-/// idle link would otherwise only notice at its next frame).
+/// idle link would otherwise only notice at its next frame). `wrote` hears of
+/// every write: done, or failed.
 pub async fn session(
     cfg: &Value,
     rx: &mut watch::Receiver<String>,
     connected: impl FnOnce(),
+    wrote: impl Fn(bool),
 ) -> Result<(), String> {
     let s = |k: &str| cfg[k].as_str().unwrap_or("").to_string();
     let e = |e: std::io::Error| e.to_string();
@@ -155,7 +157,9 @@ pub async fn session(
                     _ = &mut unplugged => return Err(format!("{port} unplugged")),
                 }
                 let fr = rx.borrow_and_update().clone();
-                f.write_all(fr.as_bytes()).await.map_err(e)?;
+                let done = f.write_all(fr.as_bytes()).await;
+                wrote(done.is_ok());
+                done.map_err(e)?;
             }
         }
         t => Err(format!("unsupported transport {t:?}")),

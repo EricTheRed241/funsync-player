@@ -220,6 +220,9 @@ export class RemoteSyncClient {
       // instead of extrapolating through the stall. readyState < 3 is
       // HAVE_CURRENT_DATA or worse — nothing to advance into.
       paused: this._video.paused || this._video.seeking || this._video.readyState < 3,
+      // Why it isn't advancing though it isn't paused: the device
+      // dashboard's timeline times seeks and buffering from it.
+      why: this._video.paused ? null : this._video.seeking ? 'seek' : this._video.readyState < 3 ? 'buffer' : null,
       rate: this._video.playbackRate || 1,
       duration: isFinite(this._video.duration) ? this._video.duration : 0,
     });

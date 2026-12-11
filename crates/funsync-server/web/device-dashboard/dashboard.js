@@ -212,6 +212,7 @@ function checks() {
   if (!sync.active) add('Sync engine', 'bad', 'stopped: it starts when a device is connected and a video with a script plays');
   else if (!sync.running) add('Sync engine', 'idle', 'started, waiting for playback');
   else add('Sync engine', 'ok', `running at ${sync.tickHz} Hz, offset ${sync.offsetMs} ms`);
+  if (sync.tickGapMs >= 100) add('Engine timing', 'warn', `a tick came ${sync.tickGapMs} ms late in the last second: the device stood still that long`);
 
   if (sync.nextKeyframeInMs == null) add('Script motion now', L.script ? 'warn' : 'idle', L.script ? 'past the end of the script' : '—');
   else if (sync.nextKeyframeInMs > sync.maxGapMs) add('Script motion now', 'warn', `next keyframe in ${dur(sync.nextKeyframeInMs)}: the device holds still through gaps over ${dur(sync.maxGapMs)}`);
@@ -226,7 +227,7 @@ function checks() {
   const last = recent[recent.length - 1];
   const failed = first && last ? (last.failed ?? 0) - (first.failed ?? 0) : 0;
   const handed = first && last ? (last.handed ?? 0) - (first.handed ?? 0) : 0;
-  if (failed > 0) add('Device accepts', 'bad', `${failed} of ${handed} sends failed in the last 10 s: the socket isn't open`);
+  if (failed > 0) add('Device accepts', 'bad', `${failed} of ${handed} frames couldn't be written to the device in the last 10 s`);
   else if (link?.sent) add('Device accepts', link.sent.lastSendAgoMs == null ? 'idle' : 'ok', `${link.sent.commands} commands (${bytes(link.sent.bytes)}) this connection, last ${link.sent.lastSendAgoMs == null ? 'never' : `${dur(link.sent.lastSendAgoMs)} ago`}${link.sent.errors ? `, ${link.sent.errors} errors` : ''}`);
   else add('Device accepts', 'idle', '—');
   return out;
@@ -267,7 +268,7 @@ function renderLink() {
     link.sent && ['Sent', `${link.sent.commands} commands, ${bytes(link.sent.bytes)}${link.sent.errors ? `, ${link.sent.errors} errors` : ''}`],
     link.sent && ['Last send', link.sent.lastSendAgoMs == null ? 'never' : `${dur(link.sent.lastSendAgoMs)} ago`],
     L.tcode.precision && ['Precision', `${L.tcode.precision} digits`],
-    out && ['App run', `${out.commands} commands handed to the link, ${out.failed} failed`],
+    out && ['Written', `${out.commands} frames written to the device, ${out.failed} failed`],
   ]);
 }
 
@@ -282,6 +283,7 @@ function renderSync() {
     ['Media time', `${mmss(sync.mediaTimeMs)}${sync.paused ? ' (paused)' : ''}`],
     ['Next keyframe', sync.nextKeyframeInMs == null ? '—' : dur(sync.nextKeyframeInMs)],
     ['Update rate', `${sync.tickHz} Hz`],
+    sync.tickGapMs != null && ['Longest tick gap', `${sync.tickGapMs} ms (last second)`],
     ['Offset', `${sync.offsetMs} ms`],
     ['Script', L.script ? `${L.script.name} (${L.script.actions} actions)` : 'none'],
   ]);
@@ -301,8 +303,10 @@ function renderSource() {
     vr.connected && ['Headset video', vr.video || '—'],
     vr.lastPacketAgeMs != null && ['Last packet', `${dur(vr.lastPacketAgeMs)} ago`],
     vr.jitterMs != null && ['Jitter', `${Math.round(vr.jitterMs)} ms`],
+    vr.correctionMs != null && ['Clock correction', `${vr.correctionMs} ms (last packet)`],
     vr.lastError && ['Bridge error', vr.lastError],
     ['Phone', s.phone?.connected ? `${s.phone.ip}${s.phone.video ? `, ${s.phone.video}` : ''}` : 'not connected'],
+    s.headset && ['Headset asked for', `${s.headset.video} (${s.headset.player}, ${s.headset.ip}), ${dur(since(s.headset.at))} ago`],
   ]);
 }
 
@@ -417,10 +421,11 @@ function renderCharts() {
   });
 
   const vrPts = state.points.map((p) => [p.t, p.vrPacketAgeMs]);
-  const maxAge = Math.max(1000, ...vrPts.map((p) => p[1] ?? 0));
+  const fixPts = state.points.map((p) => [p.t, p.vrCorrectionMs == null ? null : Math.abs(p.vrCorrectionMs)]);
+  const maxAge = Math.max(1000, ...vrPts.map((p) => p[1] ?? 0), ...fixPts.map((p) => p[1] ?? 0));
   drawChart(document.getElementById('vr-chart'), {
     xMin: now - RATE_WINDOW_MS, xMax: now, yMax: Math.min(10000, Math.ceil(maxAge / 1000) * 1000),
-    series: [{ color: '#3ccf7a', pts: vrPts }],
+    series: [{ color: '#3ccf7a', pts: vrPts }, { color: '#ffb454', pts: fixPts }],
     xLabels: minuteLabels(now, RATE_WINDOW_MS),
     yFormat: (v) => `${(v / 1000).toFixed(1)}s`,
   });

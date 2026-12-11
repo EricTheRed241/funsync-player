@@ -8,12 +8,13 @@
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
+use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex};
 
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::{Extension, Path as UrlPath, Query, State};
+use axum::extract::{ConnectInfo, Extension, Path as UrlPath, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
@@ -22,7 +23,7 @@ use serde_json::{Value, json};
 
 use crate::access::HeadsetKeys;
 use crate::data::{Library, now_ms};
-use crate::remote::{category_names, chip_tags, duration, is_watched, rating_entry, watched_last};
+use crate::remote::{categories_of, chip_tags, duration, is_watched, rating_entry, watched_last};
 use crate::scan::Video;
 use crate::server::AppState;
 use crate::vr::{self, Format};
@@ -289,7 +290,7 @@ pub fn scene_tags(lib: &Library, v: &Video, f: &Facts, queued: &[String]) -> Vec
             t.push(format!("Playlist:{}", pl_name(p)));
         }
     }
-    for c in category_names(lib).remove(&v.path).unwrap_or_default() {
+    for c in categories_of(lib, &v.path) {
         t.push(format!("Category:{c}"));
     }
     for c in chip_tags(&l["scriptTags"][&v.path]["tags"]) {
@@ -507,20 +508,22 @@ fn chapters(duration: u64) -> Vec<u64> {
 async fn hs_scene(
     State(st): State<Arc<AppState>>,
     UrlPath(id): UrlPath<String>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     keys: Option<Extension<HeadsetKeys>>,
     body: Bytes,
 ) -> Response {
     let keys = keys.map(|e| e.0).unwrap_or_default();
-    // HereSphere POSTs the scene both to load it and to save edits.
-    if let Some(v) = st.video(&id).await {
+    // HereSphere POSTs the scene both to load it and to save edits. A plain
+    // load (no rating, heart or tags) never waits for the library's write lock.
+    let b = crate::edits::body(&body);
+    let edits = ["rating", "isFavorite", "tags"]
+        .iter()
+        .any(|k| !b[*k].is_null());
+    if edits && let Some(v) = st.video(&id).await {
         let served = SERVED.lock().unwrap().get(&v.path).cloned();
-        let changed = apply_scene_update(
-            &mut *st.library.write().await,
-            &v.path,
-            &crate::edits::body(&body),
-            served.as_ref(),
-        );
+        let changed =
+            apply_scene_update(&mut *st.library.write().await, &v.path, &b, served.as_ref());
         if changed {
             let _ = st.library_changed().await;
         }
@@ -528,6 +531,8 @@ async fn hs_scene(
     let Some(s) = scene(&st, &id).await else {
         return not_found();
     };
+    st.devices
+        .headset_asked("HereSphere", &s.v.name, addr.ip().to_string());
     let playlists_served = s
         .tags
         .iter()
@@ -615,6 +620,7 @@ async fn hs_scene(
 async fn deovr_scene(
     State(st): State<Arc<AppState>>,
     UrlPath(id): UrlPath<String>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     keys: Option<Extension<HeadsetKeys>>,
 ) -> Response {
@@ -622,6 +628,8 @@ async fn deovr_scene(
     let Some(s) = scene(&st, &id).await else {
         return not_found();
     };
+    st.devices
+        .headset_asked("DeoVR", &s.v.name, addr.ip().to_string());
     let base = base_url(&headers);
     let id = &s.v.id;
     let fleshlight: Vec<Value> =
@@ -819,6 +827,20 @@ async fn hs_event(
 ) -> Response {
     if let Some(v) = st.video(&id).await {
         let b = crate::edits::body(&body);
+        // The dashboard's timeline: what the headset did with the video, and where.
+        let what = match b["event"].as_i64() {
+            Some(0) => "opened",
+            Some(1) => "plays",
+            Some(2) => "paused",
+            Some(3) => "closed",
+            _ => "reports",
+        };
+        let at = crate::devices::mmss(b["time"].as_f64().unwrap_or(0.0));
+        st.devices.event(
+            "headset",
+            "info",
+            format!("HereSphere {what} {} at {at}", v.name),
+        );
         let mut last = LAST_PLAYED.lock().unwrap().clone();
         let changed = apply_event(&mut *st.library.write().await, &v.path, &b, &mut last);
         *LAST_PLAYED.lock().unwrap() = last;

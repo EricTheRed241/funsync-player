@@ -210,8 +210,9 @@ pub fn video_json(lib: &Library, v: &Video, categories: &HashMap<String, Vec<Str
     })
 }
 
-/// path → category names, in category order.
-pub fn category_names(lib: &Library) -> HashMap<String, Vec<String>> {
+/// A video's category ids (`videoCategories[path]`) → their names, in
+/// category order.
+fn category_lister(lib: &Library) -> impl Fn(&Value) -> Vec<String> + '_ {
     let names: HashMap<&str, &str> = lib.config["categories"]
         .as_array()
         .into_iter()
@@ -225,25 +226,35 @@ pub fn category_names(lib: &Library) -> HashMap<String, Vec<String>> {
         .flatten()
         .filter_map(|c| c["id"].as_str())
         .collect();
+    move |ids| {
+        let ids: Vec<&str> = ids
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        order
+            .iter()
+            .filter(|id| ids.contains(id))
+            .filter_map(|id| names.get(id).map(|n| n.to_string()))
+            .collect()
+    }
+}
+
+/// path → category names, in category order.
+pub fn category_names(lib: &Library) -> HashMap<String, Vec<String>> {
+    let list = category_lister(lib);
     lib.config["videoCategories"]
         .as_object()
         .into_iter()
         .flatten()
-        .map(|(path, ids)| {
-            let ids: Vec<&str> = ids
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .collect();
-            let list = order
-                .iter()
-                .filter(|id| ids.contains(id))
-                .filter_map(|id| names.get(id).map(|n| n.to_string()))
-                .collect();
-            (path.clone(), list)
-        })
+        .map(|(path, ids)| (path.clone(), list(ids)))
         .collect()
+}
+
+/// One video's category names, in category order.
+pub fn categories_of(lib: &Library, path: &str) -> Vec<String> {
+    category_lister(lib)(&lib.config["videoCategories"][path])
 }
 
 pub fn routes() -> Router<Arc<AppState>> {

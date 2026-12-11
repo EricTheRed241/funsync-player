@@ -24,6 +24,8 @@ const PAGE_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/web/device-dashboar
 const SAMPLES: usize = 900;
 const COMMANDS_MS: u64 = 100_000;
 const EVENTS: usize = 500;
+/// A scene a headset asked for this recently counts as the headset being in use.
+const HEADSET_RECENT_MS: u64 = 15 * 60_000;
 
 /// ISO 8601 UTC to the second, `+00:00` (the old backend's shape).
 pub fn iso(ms: u64) -> String {
@@ -124,7 +126,7 @@ pub fn link(s: &Status, tc: &Value) -> Value {
         "retryEveryMs": s.retry_ms,
         "nextRetryAt": s.next_retry.map(iso),
         "lastError": s.error.as_ref().map(|(t, at)| json!({"text": t, "at": iso(*at)})),
-        "sent": {"commands": s.commands, "bytes": s.bytes, "errors": 0,
+        "sent": {"commands": s.commands, "bytes": s.bytes, "errors": s.failed,
                  "lastSendAgoMs": s.last_send.map(|t| now_ms().saturating_sub(t))},
     })
 }
@@ -150,6 +152,12 @@ pub fn sample(st: &AppState, play: Option<&Play>, s: &Value) -> Value {
             .collect()
     });
     let active = d.connected("tcode");
+    let (link, output) = {
+        let s = d.status("tcode").lock().unwrap();
+        let output = json!({"commands": s.written, "failed": s.failed,
+                            "handed": s.written + s.failed});
+        (link(&s, tc), output)
+    };
     json!({
         "source": play.map(|p| if p.source == "vr" { "vr" } else { "phone" }),
         "vr": super::vr::json(st),
@@ -161,8 +169,8 @@ pub fn sample(st: &AppState, play: Option<&Play>, s: &Value) -> Value {
             "nextKeyframeInMs": next, "maxGapMs": 3_600_000, "tickHz": 60,
             "offsetMs": offset, "axes": axes,
         },
-        "tcode": {"precision": tc["precision"].as_u64().unwrap_or(4),
-                  "link": link(&d.status("tcode").lock().unwrap(), tc)},
+        "tcode": {"precision": tc["precision"].as_u64().unwrap_or(4), "link": link,
+                  "output": output},
     })
 }
 
@@ -202,11 +210,26 @@ pub async fn status(st: &AppState) -> Value {
                 .to_string(),
         );
     }
+    let headset = d.headset.lock().unwrap().clone();
+    if vr_bridge["connected"] != true
+        && headset
+            .as_ref()
+            .is_some_and(|h| now_ms().saturating_sub(h.0) < HEADSET_RECENT_MS)
+    {
+        issues.push(
+            "The headset asked for a scene in the last 15 minutes but the VR companion bridge isn't connected: the devices don't follow the headset."
+                .to_string(),
+        );
+    }
     let play = d.play.lock().unwrap().clone();
     let phone = d.phone.lock().unwrap().clone();
     let now = now_ms();
     json!({
         "issues": issues,
+        "headset": headset.map(|(at, mut h)| {
+            h["at"] = json!(iso(at));
+            h
+        }),
         "devices": {
             "tcode": {"connected": d.connected("tcode"), "profile": profiles::active(tc),
                       "label": label(tc), "link": link},
@@ -309,6 +332,8 @@ async fn telemetry(
                 "sent": s["tcode"]["link"]["sent"]["commands"],
                 "mediaMs": s["sync"]["mediaTimeMs"], "paused": s["sync"]["paused"],
                 "vrPacketAgeMs": s["vr"]["lastPacketAgeMs"], "vrJitterMs": s["vr"]["jitterMs"],
+                "vrCorrectionMs": s["vr"]["correctionMs"], "tickGapMs": s["sync"]["tickGapMs"],
+                "handed": s["tcode"]["output"]["handed"], "failed": s["tcode"]["output"]["failed"],
             })).collect::<Vec<_>>(),
             "commands": t.commands.iter().filter(|x| x.0 > cmd_since)
                 .map(|(t, cmd)| json!({"t": t, "cmd": cmd})).collect::<Vec<_>>(),

@@ -213,11 +213,14 @@ pub async fn session(
                 let Some(s) = r.sink.as_ref().filter(|s| s.id == id && s.port_open) else {
                     return Err("the browser serial relay went away".into());
                 };
-                if s.tx.try_send(Out::Text(frame)).is_ok() {
+                let ok = s.tx.try_send(Out::Text(frame)).is_ok();
+                if ok {
                     r.forwarded += 1;
                 } else {
                     r.dropped += 1;
                 }
+                drop(r);
+                st.devices.wrote(ok);
             }
             _ = check.tick() => {
                 let r = st.devices.relay.lock().unwrap();
