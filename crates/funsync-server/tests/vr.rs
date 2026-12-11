@@ -151,6 +151,26 @@ fn heresphere_listing_and_scene() {
         "{issues:?}"
     );
 
+    // The web remote's pages ask with `?flat=1` and get no VR video: not in
+    // the library, a playlist or the queue. Without it (the command-line
+    // tools, the swipe deck) every video is there.
+    let get = |path: &str| common::call(port, "GET", path, None).1;
+    let count = |v: &Value| v.as_array().unwrap().len();
+    assert_eq!(count(&get("/api/remote/videos")["videos"]), 2);
+    let flat_only = get("/api/remote/videos?flat=1");
+    assert_eq!(count(&flat_only["videos"]), 1);
+    assert_eq!(flat_only["videos"][0]["isVR"], false);
+    assert_eq!(
+        get("/api/remote/playlists")["playlists"][0]["videoCount"],
+        1
+    );
+    assert_eq!(
+        get("/api/remote/playlists?flat=1")["playlists"][0]["videoCount"],
+        0
+    );
+    assert_eq!(count(&get("/api/remote/queue")["items"]), 1);
+    assert_eq!(count(&get("/api/remote/queue?flat=1")["items"]), 0);
+
     // Headset edits: rating, heart, a new playlist tag; Picks kept.
     let edit = json!({"rating": 3, "isFavorite": true, "tags": [
         {"name": "Playlist:Picks"}, {"name": "Playlist:Headset"}, {"name": "Queue:Up next"}]});

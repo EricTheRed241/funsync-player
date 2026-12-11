@@ -102,7 +102,7 @@ export function artistsPending(state) {
 
 /** Current artists; throws on an HTTP or network error. */
 export async function fetchArtists(fetchImpl = globalThis.fetch) {
-  const resp = await fetchImpl('/api/remote/artists');
+  const resp = await fetchImpl('/api/remote/artists?flat=1');
   if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
   return parseArtists(await resp.json());
 }

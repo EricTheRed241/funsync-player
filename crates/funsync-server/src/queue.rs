@@ -17,7 +17,7 @@ use serde_json::{Map, Value, json};
 use crate::data::{Library, now_ms};
 use crate::edits::{HttpResult, NEEDS_REVIEW_PLAYLIST, applied, bad, body, video_path};
 use crate::prefs::content_preferences as prefs;
-use crate::remote::rating_entry;
+use crate::remote::{Flat, ids_of, rating_entry, shown};
 use crate::scan::Video;
 use crate::server::AppState;
 
@@ -70,7 +70,11 @@ pub fn queued_paths(lib: &Library, videos: &[Video], now: f64) -> Vec<String> {
 /// rated at or below the delete rating (hearts excepted); not played
 /// lately first (else the longest ago), unrated first, score high to low,
 /// newest, path.
-pub fn auto_fill(lib: &Library, videos: &[Video], now: f64) -> Vec<String> {
+pub fn auto_fill<'a>(
+    lib: &Library,
+    videos: impl IntoIterator<Item = &'a Video>,
+    now: f64,
+) -> Vec<String> {
     if !auto_fill_on(lib) {
         return Vec::new();
     }
@@ -182,10 +186,13 @@ pub fn apply(lib: &mut Library, change: Change, now: f64) {
         .insert("userQueue".into(), json!(m));
 }
 
-async fn queue_body(st: &AppState) -> Value {
+/// The queue as a page sees it: `flat` (the web remote) without VR videos,
+/// auto-fill topping it up from the flat ones.
+async fn queue_body(st: &AppState, flat: bool) -> Value {
     let lib = st.library.read().await;
     let snap = st.snapshot.read().await.clone();
-    let ids = snap.ids_by_path();
+    let videos = shown(st, &lib, &snap, flat);
+    let ids = ids_of(&videos);
     let item = |p: &String, auto: bool| {
         ids.get(p.as_str())
             .map(|id| json!({"videoId": id, "auto": auto}))
@@ -194,7 +201,7 @@ async fn queue_body(st: &AppState) -> Value {
         .iter()
         .filter_map(|p| item(p, false))
         .chain(
-            auto_fill(&lib, &snap.videos, now_ms() as f64)
+            auto_fill(&lib, videos.iter().copied(), now_ms() as f64)
                 .iter()
                 .filter_map(|p| item(p, true)),
         )
@@ -212,17 +219,17 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/api/remote/queue/auto-fill", post(set_auto_fill))
 }
 
-async fn get_queue(State(st): State<Arc<AppState>>) -> Json<Value> {
-    Json(queue_body(&st).await)
+async fn get_queue(State(st): State<Arc<AppState>>, Flat(flat): Flat) -> Json<Value> {
+    Json(queue_body(&st, flat).await)
 }
 
-async fn edit(st: &AppState, change: Change<'_>) -> HttpResult {
+async fn edit(st: &AppState, change: Change<'_>, flat: bool) -> HttpResult {
     apply(&mut *st.library.write().await, change, now_ms() as f64);
-    let q = queue_body(st).await;
+    let q = queue_body(st, flat).await;
     applied(st, json!({"queue": q})).await
 }
 
-async fn add(State(st): State<Arc<AppState>>, b: Bytes) -> HttpResult {
+async fn add(State(st): State<Arc<AppState>>, Flat(flat): Flat, b: Bytes) -> HttpResult {
     let b = body(&b);
     let path = video_path(&st, &b).await?;
     let next = match b["position"].as_str() {
@@ -236,31 +243,31 @@ async fn add(State(st): State<Arc<AppState>>, b: Bytes) -> HttpResult {
             ));
         }
     };
-    edit(&st, Change::Add(&path, next)).await
+    edit(&st, Change::Add(&path, next), flat).await
 }
 
-async fn remove(State(st): State<Arc<AppState>>, b: Bytes) -> HttpResult {
+async fn remove(State(st): State<Arc<AppState>>, Flat(flat): Flat, b: Bytes) -> HttpResult {
     let path = video_path(&st, &body(&b)).await?;
-    edit(&st, Change::Remove(&path)).await
+    edit(&st, Change::Remove(&path), flat).await
 }
 
-async fn played(State(st): State<Arc<AppState>>, b: Bytes) -> HttpResult {
+async fn played(State(st): State<Arc<AppState>>, Flat(flat): Flat, b: Bytes) -> HttpResult {
     let path = video_path(&st, &body(&b)).await?;
-    edit(&st, Change::Played(&path)).await
+    edit(&st, Change::Played(&path), flat).await
 }
 
-async fn clear(State(st): State<Arc<AppState>>) -> HttpResult {
-    edit(&st, Change::Clear).await
+async fn clear(State(st): State<Arc<AppState>>, Flat(flat): Flat) -> HttpResult {
+    edit(&st, Change::Clear, flat).await
 }
 
-async fn set_auto_fill(State(st): State<Arc<AppState>>, b: Bytes) -> HttpResult {
+async fn set_auto_fill(State(st): State<Arc<AppState>>, Flat(flat): Flat, b: Bytes) -> HttpResult {
     let Some(on) = body(&b)["enabled"].as_bool() else {
         return Err(bad(
             StatusCode::BAD_REQUEST,
             "enabled must be true or false",
         ));
     };
-    edit(&st, Change::AutoFill(on)).await
+    edit(&st, Change::AutoFill(on), flat).await
 }
 
 #[cfg(test)]

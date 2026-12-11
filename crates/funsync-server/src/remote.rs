@@ -5,7 +5,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::Router;
-use axum::extract::State;
+use axum::extract::{FromRequestParts, State};
+use axum::http::request::Parts;
 use axum::response::Json;
 use axum::routing::{get, post};
 use serde_json::{Value, json};
@@ -13,6 +14,7 @@ use serde_json::{Value, json};
 use crate::data::Library;
 use crate::scan::Video;
 use crate::server::AppState;
+use crate::server::Snapshot;
 use crate::vr;
 
 pub const WATCHED_COLLECTION_ID: &str = ":watched";
@@ -273,13 +275,46 @@ async fn request_rescan(State(st): State<Arc<AppState>>) -> Json<Value> {
     Json(json!({"seq": crate::data::now_ms()}))
 }
 
-async fn videos(State(st): State<Arc<AppState>>) -> Json<Value> {
+/// `?flat=1` on a library request: the web remote's own pages, which leave
+/// the VR videos to the headset (user, 2026-12-11: "don't need any vr titles
+/// in remote"). The command-line tools and the swipe deck ask without it and
+/// get every video.
+pub struct Flat(pub bool);
+
+impl<S: Sync> FromRequestParts<S> for Flat {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
+        let query = parts.uri.query().unwrap_or("");
+        Ok(Flat(query.split('&').any(|p| p == "flat=1")))
+    }
+}
+
+/// The videos a request sees: every one, or (`flat`) those the server
+/// doesn't take for VR (the headset's decision, `vr::detect` with the
+/// cached frame size).
+pub fn shown<'a>(st: &AppState, lib: &Library, snap: &'a Snapshot, flat: bool) -> Vec<&'a Video> {
+    let is_vr = |v: &Video| {
+        let dims = st.media.cached(&v.path).map(|m| (m.width, m.height));
+        vr::detect(lib, v, dims).is_3d
+    };
+    snap.videos.iter().filter(|v| !flat || !is_vr(v)).collect()
+}
+
+/// path → id of `videos`.
+pub fn ids_of<'a>(videos: &[&'a Video]) -> HashMap<&'a str, &'a str> {
+    videos
+        .iter()
+        .map(|v| (v.path.as_str(), v.id.as_str()))
+        .collect()
+}
+
+async fn videos(State(st): State<Arc<AppState>>, Flat(flat): Flat) -> Json<Value> {
     let lib = st.library.read().await;
     let snap = st.snapshot.read().await.clone();
     let cats = category_names(&lib);
-    let mut out: Vec<Value> = snap
-        .videos
-        .iter()
+    let mut out: Vec<Value> = shown(&st, &lib, &snap, flat)
+        .into_iter()
         .map(|v| video_json(&lib, v, &cats))
         .collect();
     out.sort_by_key(|v| v["name"].as_str().unwrap_or("").to_lowercase());
@@ -345,10 +380,10 @@ fn by_name(mut v: Vec<Value>) -> Vec<Value> {
     v
 }
 
-async fn playlists(State(st): State<Arc<AppState>>) -> Json<Value> {
+async fn playlists(State(st): State<Arc<AppState>>, Flat(flat): Flat) -> Json<Value> {
     let lib = st.library.read().await;
     let snap = st.snapshot.read().await.clone();
-    let ids = snap.ids_by_path();
+    let ids = ids_of(&shown(&st, &lib, &snap, flat));
     // Playlists put watched videos last like the other lists (user, 2026-12-09).
     let sink = watched_last(&lib);
     let list = lib.config["playlists"].as_array().into_iter().flatten();
@@ -358,10 +393,10 @@ async fn playlists(State(st): State<Arc<AppState>>) -> Json<Value> {
     Json(json!({"playlists": by_name(out)}))
 }
 
-async fn collections(State(st): State<Arc<AppState>>) -> Json<Value> {
+async fn collections(State(st): State<Arc<AppState>>, Flat(flat): Flat) -> Json<Value> {
     let lib = st.library.read().await;
     let snap = st.snapshot.read().await.clone();
-    let ids = snap.ids_by_path();
+    let ids = ids_of(&shown(&st, &lib, &snap, flat));
     let sink = watched_last(&lib);
     let list = lib.lib()["collections"].as_array().into_iter().flatten();
     let mut out = by_name(
@@ -376,10 +411,10 @@ async fn collections(State(st): State<Arc<AppState>>) -> Json<Value> {
     Json(json!({"collections": out}))
 }
 
-async fn categories(State(st): State<Arc<AppState>>) -> Json<Value> {
+async fn categories(State(st): State<Arc<AppState>>, Flat(flat): Flat) -> Json<Value> {
     let lib = st.library.read().await;
     let snap = st.snapshot.read().await.clone();
-    let ids = snap.ids_by_path();
+    let ids = ids_of(&shown(&st, &lib, &snap, flat));
     let sink = watched_last(&lib);
     let mut members: HashMap<&str, Vec<String>> = HashMap::new();
     for (path, cat_ids) in lib.config["videoCategories"]

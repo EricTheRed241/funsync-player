@@ -382,14 +382,17 @@ async fn recalculate(State(st): State<Arc<AppState>>) -> HttpResult {
     applied(&st, json!({})).await
 }
 
-async fn artists(State(st): State<Arc<AppState>>) -> Json<Value> {
+async fn artists(
+    State(st): State<Arc<AppState>>,
+    crate::remote::Flat(flat): crate::remote::Flat,
+) -> Json<Value> {
     let lib = st.library.read().await;
     let snap = st.snapshot.read().await.clone();
     let sources: Vec<String> = lib.sources().into_iter().map(|s| s.path).collect();
     // key → (spelling counts, video ids, total duration)
     type Group = (HashMap<String, usize>, Vec<String>, f64);
     let mut groups: HashMap<String, Group> = HashMap::new();
-    for v in &snap.videos {
+    for v in crate::remote::shown(&st, &lib, &snap, flat) {
         if let Some(a) = artist_of(&v.path, &sources) {
             let g = groups.entry(fold(&a)).or_default();
             *g.0.entry(a).or_default() += 1;
