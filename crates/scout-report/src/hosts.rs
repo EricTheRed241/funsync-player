@@ -43,7 +43,9 @@ pub enum State {
 pub struct Download {
     /// The scene's video name (the scout's `video.name`).
     pub video: String,
-    /// The scout's host name: `mega`, `pixeldrain`, `rule34video`, `forum`, `slr`, …
+    /// The scout's host name, which the card shows as where the video downloads from: `mega`,
+    /// `pixeldrain`, `gofile`, `rule34video`, `pmvhaven`, `pornhub`, `hanime1`, `iwara`,
+    /// `forum`, `slr`, `vrbangers`.
     pub host: Option<String>,
     pub state: State,
     /// MegaWait: when MEGA's bandwidth resets (ISO).

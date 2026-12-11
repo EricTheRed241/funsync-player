@@ -65,7 +65,7 @@ export function rule34videoPosterUrl(pageUrl) {
 // ── Page ────────────────────────────────────────────────────────────────
 
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
-const decodeEntities = (s) => String(s).replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (all, e) => {
+export const decodeEntities = (s) => String(s).replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (all, e) => {
   if (e[0] === '#') {
     const code = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : Number(e.slice(1));
     return Number.isFinite(code) ? String.fromCodePoint(code) : all;
