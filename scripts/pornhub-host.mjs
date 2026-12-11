@@ -76,10 +76,10 @@ export function ytDlpError(stderr, url) {
   return err;
 }
 
-/** yt-dlp isn't installed: the Pornhub host is skipped. */
+/** yt-dlp isn't installed: the hosts read through it (Pornhub, hanime1, iwara) are skipped. */
 export class YtDlpMissingError extends Error {
   constructor() {
-    super('pornhub: yt-dlp not found on PATH (brew install yt-dlp); Pornhub links skipped');
+    super('yt-dlp not found on PATH (brew install yt-dlp); Pornhub, hanime1 and iwara links skipped');
     this.name = 'YtDlpMissingError';
   }
 }
@@ -125,10 +125,15 @@ export function pornhubFits(durationSec, scriptMs) {
   return !(scriptMs > 0 && durationSec > 0) || downloadFits(durationSec, scriptMs);
 }
 
-/** Runs yt-dlp: `{code, stdout, stderr}`; YtDlpMissingError when it isn't installed. */
-export function runYtDlp(args, { bin = YT_DLP } = {}) {
+/** Runs yt-dlp (`input`: text for its stdin): `{code, stdout, stderr}`; YtDlpMissingError when it isn't installed. */
+export function runYtDlp(args, { bin = YT_DLP, input = null } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(bin, args, { stdio: [input == null ? 'ignore' : 'pipe', 'pipe', 'pipe'] });
+    if (input != null) {
+      // yt-dlp gone before it read everything: its exit says why.
+      child.stdin.on('error', () => {});
+      child.stdin.end(input);
+    }
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', (d) => { stdout += d; });
