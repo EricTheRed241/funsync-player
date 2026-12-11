@@ -30,8 +30,8 @@
     { "key": "score-low", "name": "Score below 10", "below": 10 }
   ],
   "smartPlaylists": [
-    { "key": "candidates-vr", "name": "Candidates (VR)", "vr": true, "unwatched": true, "formerNames": ["VR picks"] },
-    { "key": "candidates-flat", "name": "Candidates (Flat)", "vr": false, "unwatched": true, "formerNames": ["Quick ones"] },
+    { "key": "candidates-vr", "name": "Candidates (VR)", "vr": true, "unwatched": true, "minScore": 10, "formerNames": ["VR picks"] },
+    { "key": "candidates-flat", "name": "Candidates (Flat)", "vr": false, "unwatched": true, "minScore": 10, "formerNames": ["Quick ones"] },
     { "key": "music-vr", "name": "Music / beat (VR)", "vr": true, "collections": ["Music / beat", "Cock Hero / Fap Hero"] },
     { "key": "music-flat", "name": "Music / beat (Flat)", "vr": false, "collections": ["Music / beat", "Cock Hero / Fap Hero"] },
     { "key": "favorites-vr", "name": "Favorites (VR)", "vr": true, "favorite": true },
@@ -39,7 +39,9 @@
     { "key": "creampie-vr", "name": "Creampie (VR)", "vr": true, "category": "Creampie" },
     { "key": "creampie-flat", "name": "Creampie (Flat)", "vr": false, "category": "Creampie" },
     { "key": "handmade-vr", "name": "Hand-made twist (VR)", "vr": true, "axisKind": "handmade" },
-    { "key": "handmade-flat", "name": "Hand-made twist (Flat)", "vr": false, "axisKind": "handmade", "formerNames": ["Multi Twist"] }
+    { "key": "handmade-flat", "name": "Hand-made twist (Flat)", "vr": false, "axisKind": "handmade", "formerNames": ["Multi Twist"] },
+    { "key": "pov-vr", "name": "POV (VR)", "vr": true, "category": "POV" },
+    { "key": "pov-flat", "name": "POV (Flat)", "vr": false, "category": "POV", "formerNames": ["Flat POV"] }
   ],
   "autoCategories": [
     { "key": "creampie", "name": "Creampie", "color": "#e94560", "tags": ["creampie", "anal-creampie", "oral-creampie"] },

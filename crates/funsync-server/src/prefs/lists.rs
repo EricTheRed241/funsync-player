@@ -435,6 +435,12 @@ pub(super) fn smart_playlists(lib: &mut Library, cx: &Ctx) {
             .videos
             .iter()
             .filter(|v| {
+                let enough = d["minScore"]
+                    .as_f64()
+                    .is_none_or(|m| scores[&v.path].is_some_and(|x| x >= m));
+                if !enough {
+                    return false;
+                }
                 let path = v.path.as_str();
                 cx.vr[path] == (d["vr"] == true)
                     && (d["unwatched"] != true || !crate::remote::is_watched(lib, path))
@@ -549,9 +555,8 @@ mod tests {
         assert_eq!(
             got,
             [
-                // not rated, not played; best score first
-                ("Candidates (VR)", l(&["/L/c", "/L/d"])),
-                ("Candidates (Flat)", l(&["/L/a"])),
+                // not rated, not played, score 10 or more (d: 5, a: 1)
+                ("Candidates (VR)", l(&["/L/c"])),
                 ("Music / beat (VR)", l(&["/L/d"])),
                 ("Music / beat (Flat)", l(&["/L/b"])),
                 // no hearted VR video: Favorites (VR) isn't made while empty
