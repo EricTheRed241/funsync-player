@@ -289,8 +289,7 @@ const playState = (video) => ({ at: video.currentTime, rate: video.playbackRate,
 /**
  * Point `video` at `src`, keeping its time, rate and play state (`state`: as
  * they are now). Seen by the rest of the page as a pause, a seek to the same
- * time and a play: the same events a transcode seek gives (stream-quality.js),
- * which the device sync already handles.
+ * time and a play, which the device sync already handles.
  */
 export function swapSource(video, src, state = playState(video)) {
   video.src = src;

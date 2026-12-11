@@ -104,8 +104,6 @@ export function mountDevicePanel({ container, template, sink, support, origin, u
     const f = tc.funsr || {};
     for (const i of all('[data-funsr]')) i.value = f[i.dataset.funsr] ?? '';
     el.profile.value = d.profile || 'custom';
-    // Two wired links; a transport saved before Wi-Fi was dropped (WebSocket, UDP)
-    // shows as USB-C direct until saved.
     el.how.value = tc.transport === 'remote-serial' ? 'remote-serial' : 'serial';
     lastPorts = null;
     el.axes.replaceChildren(...AXES.map((axis) => axisRow(axis, (tc.axes || {})[axis] || {})));

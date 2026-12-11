@@ -38,7 +38,6 @@ import {
 import { SerialRelaySink } from './serial-relay.js';
 import { mountDevicePanel, POLL_MS as DEVICE_POLL_MS } from './device-panel.js';
 import { installLoginRedirect } from './login-redirect.js';
-import { QUALITIES, getQuality, setQuality, playTranscoded } from './stream-quality.js';
 import { prefetchWhole } from './prefetch.js';
 
 // Access PIN: a 401 from the backend means this device must log in again.
@@ -3126,34 +3125,24 @@ async function renderPlayer(id) {
   // for the browser's own player back (see useNativeControls).
   const nativeControls = useNativeControls();
   videoEl.controls = nativeControls;
-  // Quality (stream-quality.js): with FunSync's controls the player can play
-  // a live lower-bitrate copy; the browser's own controls get the file, whose
-  // seek bar can't follow a transcode.
-  const quality = nativeControls ? 'original' : getQuality();
-  // Whole-video prefetch (prefetch.js): the original file is also downloaded
-  // whole in the background, then played from memory, so it stops buffering.
+  // Whole-video prefetch (prefetch.js): the file is also downloaded whole in
+  // the background, then played from memory, so it stops buffering.
   const prefetchNote = document.createElement('div');
   prefetchNote.className = 'player__prefetch';
   prefetchNote.hidden = true;
-  if (quality === 'original') {
-    videoEl.src = video.streamUrl;
-    let shownPct = -1;
-    prefetchWhole(videoEl, video.streamUrl, {
-      onProgress: ({ loaded, total, done, skipped }) => {
-        if (skipped) { prefetchNote.hidden = true; return; }
-        prefetchNote.hidden = false;
-        if (done) { prefetchNote.textContent = t('webRemote.player.prefetched'); return; }
-        const pct = Math.floor((loaded / total) * 100);
-        if (pct === shownPct) return;
-        shownPct = pct;
-        prefetchNote.textContent = t('webRemote.player.prefetching', { pct });
-      },
-    });
-  } else {
-    const start = pendingResumeSec ?? 0;
-    pendingResumeSec = null;
-    playTranscoded(videoEl, { base: video.streamUrl, quality, duration: video.duration || 0, start });
-  }
+  videoEl.src = video.streamUrl;
+  let shownPct = -1;
+  prefetchWhole(videoEl, video.streamUrl, {
+    onProgress: ({ loaded, total, done, skipped }) => {
+      if (skipped) { prefetchNote.hidden = true; return; }
+      prefetchNote.hidden = false;
+      if (done) { prefetchNote.textContent = t('webRemote.player.prefetched'); return; }
+      const pct = Math.floor((loaded / total) * 100);
+      if (pct === shownPct) return;
+      shownPct = pct;
+      prefetchNote.textContent = t('webRemote.player.prefetching', { pct });
+    },
+  });
   videoEl.playsInline = true;
   videoEl.preload = 'metadata';
   if (video.subtitleUrl) {
@@ -3318,27 +3307,6 @@ async function renderPlayer(id) {
   });
   wrap.appendChild(controlsToggle);
 
-  // Quality: the original file, or a live 1080p / 720p copy for weak Wi-Fi.
-  if (!nativeControls) {
-    const qualityRow = document.createElement('label');
-    qualityRow.className = 'player__quality';
-    qualityRow.append(document.createTextNode(t('webRemote.player.quality')));
-    const select = document.createElement('select');
-    for (const q of QUALITIES) {
-      const opt = document.createElement('option');
-      opt.value = q;
-      opt.textContent = t(q === 'original' ? 'webRemote.player.qualityOriginal' : `webRemote.player.quality${q}`);
-      opt.selected = q === quality;
-      select.appendChild(opt);
-    }
-    select.addEventListener('change', () => {
-      pendingResumeSec = videoEl.currentTime || 0;
-      setQuality(select.value);
-      render();
-    });
-    qualityRow.appendChild(select);
-    wrap.appendChild(qualityRow);
-  }
   wrap.appendChild(prefetchNote);
 
   // Device-sync status pill above the video. Populated by server messages.
