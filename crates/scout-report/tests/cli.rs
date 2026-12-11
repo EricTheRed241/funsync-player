@@ -207,9 +207,15 @@ fn swipes_through_the_deck() {
             .collect()
     };
     assert_eq!(ids(&deck), [31]);
-    // Flat deals the last year by default: these posts have no date, so they wait behind the
+    // Flat deals the last year first: these posts have no date, and with nothing newer the
+    // deal goes on with them. Asked for the last year only (`years=1`), they wait behind the
     // older window (`years=0`: every card).
     let flat: Value = serde_json::from_slice(&get(port, "/api/deck?stack=flat").2).unwrap();
+    assert_eq!(
+        (ids(&flat), flat["remaining"].as_u64(), &flat["older"]),
+        (vec![33, 32], Some(2), &Value::Null)
+    );
+    let flat: Value = serde_json::from_slice(&get(port, "/api/deck?stack=flat&years=1").2).unwrap();
     assert_eq!(
         (ids(&flat), flat["remaining"].as_u64(), &flat["older"]),
         (vec![], Some(0), &json!({"years": 0, "count": 2}))
