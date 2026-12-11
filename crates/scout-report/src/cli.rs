@@ -42,8 +42,10 @@ as the post: its script is free. Cards go by score plus a bonus for being new
 (swipeDeck.recency in shared/content-preferences.json: up to 8 points for a post or scene
 dated today, halving every 120 days), so the best and the newest come first. Each deal
 shifts every card by up to 2 either way on every swipe tab (JITTER). Every swipe
-tab deals the last year only (DECK_YEARS); when it runs out the page offers the next year back
-(/api/deck?years=N, 0 = every card; the deck's `older` says what that adds).
+tab deals the last year first (DECK_YEARS) and, while that holds fewer than 100 cards
+(DECK_MIN), goes on with the best older ones, so a tab only runs out when it's empty. A
+request naming its window gets just that (/api/deck?years=N, 0 = every card; the deck's
+`older` says what the next window back adds).
 On a wide window (900 px and up) the card puts the image on the left and every
 detail beside it: all tags with their tag scores, likes, hosts, size, dates and the
 scene list (a scene: performers, studio, script, score parts). Right = wanted: the
