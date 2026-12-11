@@ -253,8 +253,9 @@ pub fn route(method: &str, target: &str, body: &[u8], user_data: &Path) -> Respo
 /// `seed=N` (shuffle a little, by deck::JITTER), `exclude=<source>:<id>,…` (the cards the page
 /// holds: `eroscripts:<topic id>`, a scene source's `<source>:<id>` or `library:<video id>`; at
 /// most MAX_EXCLUDE),
-/// `years=N` (only cards dated within N years; 0 = all; default deck::DECK_YEARS on the swipe
-/// tabs) and `stack=multi|vr|flat|slr|free|dupes` (default multi). Today is the server's date
+/// `years=N` (only cards dated within N years; 0 = all; default on the swipe tabs: the last
+/// deck::DECK_YEARS, then older cards while that holds fewer than deck::DECK_MIN) and
+/// `stack=multi|vr|flat|slr|free|dupes` (default multi). Today is the server's date
 /// (the recency bonus and the years window count from it).
 fn deal(query: &str) -> Result<deck::Deal, String> {
     let mut d = deck::Deal {

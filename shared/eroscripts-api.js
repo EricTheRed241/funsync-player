@@ -733,6 +733,43 @@ class EroScriptsAPI {
   }
 
   /**
+   * A topic's replies (every post after the first), oldest first, at most
+   * `max`: those its payload `data` (getTopicData) already carries, Discourse
+   * sending a topic's first 20 posts, then the newest of the rest (a long
+   * thread's latest replies are what bumped it, and hold the links that still
+   * work), fetched by id POST_BATCH at a time, `wait()` awaited before each
+   * request (the caller's pacer). A topic that fits in its payload costs no
+   * request.
+   *
+   * `{replies}`; with `rateLimited` / `authExpired` when the forum refused a
+   * page, `error` when one couldn't be loaded.
+   */
+  async getTopicReplies(topicId, data, { max = MAX_POSTS, wait = async () => {} } = {}) {
+    const stream = data?.post_stream;
+    const firstId = stream?.stream?.[0] ?? stream?.posts?.[0]?.id;
+    const replies = (stream?.posts || []).filter((p) => p.id !== firstId).slice(0, max);
+    const have = new Set(replies.map((p) => p.id));
+    const rest = (stream?.stream || []).filter((id) => id !== firstId && !have.has(id));
+    const ids = replies.length < max ? rest.slice(-(max - replies.length)) : [];
+    const done = (extra = {}) => ({ replies: replies.sort((a, b) => a.post_number - b.post_number), ...extra });
+    try {
+      for (let i = 0; i < ids.length; i += POST_BATCH) {
+        await wait();
+        const query = ids.slice(i, i + POST_BATCH).map((id) => `post_ids[]=${id}`).join('&');
+        const resp = await fetch(`${BASE_URL}/t/${topicId}/posts.json?${query}`, { headers: this._headers() });
+        if (resp.status === 429) return done({ error: 'Rate limited', rateLimited: true });
+        if (resp.status === 403 || resp.status === 401) return done({ error: 'Access denied — try logging in again', authExpired: true });
+        const page = resp.ok ? await this._safeJson(resp) : null;
+        if (!page?.post_stream?.posts) return done({ error: `Failed to load replies (${resp.status})` });
+        replies.push(...page.post_stream.posts);
+      }
+    } catch (err) {
+      return done({ error: err.message });
+    }
+    return done();
+  }
+
+  /**
    * Funscripts behind pixeldrain file (`/u/`) and list (`/l/`) links, via
    * pixeldrain's public listing API, as `{name, url}` where `url` is the
    * file's pixeldrain page. No forum cookie goes to pixeldrain.

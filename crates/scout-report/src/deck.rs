@@ -10,9 +10,11 @@
 //! posts and scenes up to `maxBonus` points, halving every `halfLifeDays` of age, by a post's
 //! creation date or a scene's release date), so the best and the newest come first; with a
 //! `seed`, each card on a swipe tab is shifted by up to JITTER either way, so the order wanders a
-//! little. Every swipe tab (Multi, VR, Flat, SLR) deals only the last DECK_YEARS year(s)
-//! unless the request asks for more (`years`); the deck says what an older window would add
-//! (`older`). Scores, tag scores and
+//! little. Every swipe tab (Multi, VR, Flat, SLR) deals the last DECK_YEARS year(s) first
+//! and, while that window holds fewer than DECK_MIN cards, goes on with the best of the older
+//! ones, so a tab has DECK_MIN cards to deal as long as it holds that many. A request that
+//! names its window (`years`) gets exactly that window; the deck says what an older window
+//! would add to what it deals (`older`). Scores, tag scores and
 //! creampie come from the scouts' files (`score`, `tagScores`, `creampie`); Rust only adds
 //! the yes-creator bonus (`swipeDeck.yesCreatorBonus`) to a yes creator's cards. Dealt cards
 //! name the creators in them (`people`, crate::creators::Creators::add_people), each with her
@@ -45,10 +47,14 @@ pub const MAX_EXCLUDE: usize = 1000;
 /// most, either way (user, 2026-12-02: "max jitter of 2 everywhere"; Free space and
 /// Duplicates aren't shuffled).
 pub const JITTER: f64 = 2.0;
-/// Years back the swipe tabs (Multi, VR, Flat, SLR) deal by default (`years`): older cards wait
-/// behind the page's Load-older button (user, 2026-11-26 for Flat; every tab since 2026-12-02:
-/// "most recent posts first" on VR and SLR too).
+/// Years back the swipe tabs (Multi, VR, Flat, SLR) deal first (`years`; user, 2026-11-26 for
+/// Flat; every tab since 2026-12-02: "most recent posts first" on VR and SLR too).
 pub const DECK_YEARS: u32 = 1;
+/// Cards a swipe tab has to deal whenever it holds that many: a default window with fewer goes
+/// on with older cards, in deck order, until the deal holds this many or the tab has no more
+/// (user, 2026-12-11: "we can always allow 100 cards to be loaded"; before, a tab ran dry
+/// while hundreds of older cards waited). Swipes make room, so older cards keep coming.
+pub const DECK_MIN: usize = 100;
 /// Most years a deck request may ask for (`years=N`; 0 = every card, undated ones too).
 pub const MAX_YEARS: u32 = 100;
 const DAYS_PER_YEAR: i64 = 365;
@@ -123,8 +129,9 @@ pub struct Deal {
     /// (DeckCard::key): ids of different sources may be equal.
     pub exclude: HashSet<String>,
     pub stack: Stack,
-    /// Deal only cards dated within this many years (0 = all, undated included). None = the
-    /// stack's default: DECK_YEARS on the swipe tabs, all on Free space and Duplicates.
+    /// Deal only cards dated within this many years (0 = all, undated included), however few.
+    /// None = the stack's default: DECK_YEARS first, topped up to DECK_MIN, on the swipe tabs;
+    /// all on Free space and Duplicates.
     pub years: Option<u32>,
     /// Today as days since 1970-01-01, for the recency bonus and the years window; None (tests
     /// of score order) leaves both out.
@@ -147,7 +154,9 @@ impl Default for Deal {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Deck {
-    /// Cards left to swipe in this tab (all of them, not just the ones returned).
+    /// Cards left to swipe in this deal (all it can reach, not just the ones returned): the
+    /// tab's cards within the years window, plus the older ones a short default window goes
+    /// on with.
     pub remaining: usize,
     /// Right swipes in this tab still to download, every source: waiting posts not in the
     /// library (the next `eroscripts:scout --fetch --auto`) and scenes not fetched or in the
@@ -164,15 +173,17 @@ pub struct Deck {
     pub quota_error: Option<String>,
     /// Files that exist but couldn't be read or parsed.
     pub problems: Vec<String>,
-    /// The years window this deal used (None: every card).
+    /// The years window this deal used (None: every card). A default deal may reach past it
+    /// (DECK_MIN).
     pub years: Option<u32>,
-    /// What the next older window adds, when cards are left out by `years`.
+    /// What the next older window adds to this deal's cards, when it leaves any out.
     pub older: Option<Older>,
     /// The first `limit` cards, in deck order.
     pub cards: Vec<DeckCard>,
 }
 
-/// The next window back: ask `years=<years>` (0 = every card, the undated too) to add `count`.
+/// The next window back: ask `years=<years>` (0 = every card, the undated too) for `count`
+/// cards this deal doesn't reach.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Older {
@@ -534,80 +545,91 @@ fn load_from(user_data: &Path, snap: &cache::Snapshot, deal: &Deal, checks: &Che
 
 impl Deck {
     /// The cards `deal` asks for, from this (a tab's every card in score order). With `today`:
-    /// leave out cards older than the years window (`older` says what the next window back
-    /// adds; `remaining` counts the window) and give each card its recency bonus. Then order by
-    /// score + recency bonus (+ the seeded jitter), leave out `exclude` (`remaining` still
-    /// counts them), and keep the first `limit`. Only those are copied.
+    /// each card gets its recency bonus, and cards older than the years window are left out,
+    /// except that a swipe tab's default window with fewer than DECK_MIN cards goes on with
+    /// the older ones until the deal holds DECK_MIN (`remaining` counts the deal; `older` says
+    /// what the next window back adds to it). Order: score + recency bonus (+ the seeded
+    /// jitter), the window's cards before the older ones. Then leave out `exclude`
+    /// (`remaining` still counts them), and keep the first `limit`. Only those are copied.
     pub fn dealt(&self, deal: &Deal) -> Deck {
         self.dealt_with(deal, Recency::shared())
     }
 
     fn dealt_with(&self, deal: &Deal, recency: Recency) -> Deck {
-        // Indexes into `cards`, with the recency bonus each is dealt with.
-        let mut picked: Vec<(usize, Option<f64>)> =
-            (0..self.cards.len()).map(|i| (i, None)).collect();
-        let (mut remaining, mut years_used, mut older) = (self.remaining, self.years, None);
-        if let Some(today) = deal.today {
-            let years = deal
-                .years
-                .or(matches!(
-                    deal.stack,
-                    Stack::Multi | Stack::Vr | Stack::Flat | Stack::Slr
-                )
-                .then_some(DECK_YEARS))
-                .filter(|y| *y > 0);
-            if let Some(years) = years {
-                let mut older_days = Vec::new();
-                picked.retain(|&(i, _)| {
-                    let day = self.cards[i].day();
-                    let within = day.is_some_and(|d| today - d < i64::from(years) * DAYS_PER_YEAR);
-                    if !within {
-                        older_days.push(day);
-                    }
-                    within
-                });
-                older = next_window(today, &older_days);
-                years_used = Some(years);
-                remaining = picked.len();
-            }
-            for (i, bonus) in &mut picked {
-                *bonus = self.cards[*i]
-                    .day()
-                    .map(|d| (recency.bonus(today - d) * 10.0).round() / 10.0);
-            }
-        }
-        if deal.seed.is_some() || deal.today.is_some() {
-            let amp = deal.stack.jitter();
-            let seed = deal.seed;
-            let mut keyed: Vec<(f64, usize, Option<f64>)> = picked
+        // Each card's age in days (None: undated), and from it the bonus it's dealt with.
+        let ages: Option<Vec<Option<i64>>> = deal.today.map(|today| {
+            self.cards
                 .iter()
-                .map(|&(i, bonus)| {
+                .map(|c| c.day().map(|d| today - d))
+                .collect()
+        });
+        let bonus = |i: usize| {
+            let age = ages.as_ref()?[i]?;
+            Some((recency.bonus(age) * 10.0).round() / 10.0)
+        };
+        // Indexes into `cards`, best first.
+        let order = |cards: &mut Vec<usize>| {
+            let amp = deal.stack.jitter();
+            let mut keyed: Vec<(f64, usize)> = cards
+                .iter()
+                .map(|&i| {
                     let c = &self.cards[i];
-                    let new = if deal.today.is_some() {
-                        bonus.unwrap_or(0.0)
+                    let new = if ages.is_some() {
+                        bonus(i).unwrap_or(0.0)
                     } else {
                         c.new_bonus()
                     };
-                    let shift = seed.map_or(0.0, |s| jitter(s, c.jitter_id(), amp));
-                    (c.score() + new + shift, i, bonus)
+                    let shift = deal.seed.map_or(0.0, |s| jitter(s, c.jitter_id(), amp));
+                    (c.score() + new + shift, i)
                 })
                 .collect();
-            keyed.sort_by(|(ka, a, _), (kb, b, _)| {
+            keyed.sort_by(|(ka, a), (kb, b)| {
                 kb.total_cmp(ka)
                     .then_with(|| self.cards[*a].tie(&self.cards[*b]))
             });
-            picked = keyed.into_iter().map(|(_, i, bonus)| (i, bonus)).collect();
+            cards.clear();
+            cards.extend(keyed.into_iter().map(|(_, i)| i));
+        };
+        let mut picked: Vec<usize> = (0..self.cards.len()).collect();
+        // The cards older than the years window.
+        let mut late: Vec<usize> = Vec::new();
+        let (mut remaining, mut years_used, mut older) = (self.remaining, self.years, None);
+        let default_years = matches!(
+            deal.stack,
+            Stack::Multi | Stack::Vr | Stack::Flat | Stack::Slr
+        )
+        .then_some(DECK_YEARS);
+        let window = ages
+            .as_ref()
+            .zip(deal.years.or(default_years).filter(|y| *y > 0));
+        if let Some((ages, years)) = window {
+            let days = i64::from(years) * DAYS_PER_YEAR;
+            (picked, late) = picked
+                .into_iter()
+                .partition(|&i| ages[i].is_some_and(|age| age < days));
+            years_used = Some(years);
+        }
+        if deal.seed.is_some() || deal.today.is_some() {
+            order(&mut picked);
+        }
+        if let Some((ages, _)) = window {
+            if deal.years.is_none() && picked.len() < DECK_MIN && !late.is_empty() {
+                order(&mut late);
+                let top_up = (DECK_MIN - picked.len()).min(late.len());
+                picked.extend(late.drain(..top_up));
+            }
+            let left_out: Vec<Option<i64>> = late.iter().map(|&i| ages[i]).collect();
+            older = next_window(&left_out);
+            remaining = picked.len();
         }
         let cards = picked
             .into_iter()
-            .filter(|&(i, _)| {
-                deal.exclude.is_empty() || !deal.exclude.contains(&self.cards[i].key())
-            })
+            .filter(|&i| deal.exclude.is_empty() || !deal.exclude.contains(&self.cards[i].key()))
             .take(deal.limit)
-            .map(|(i, bonus)| {
+            .map(|i| {
                 let mut c = self.cards[i].clone();
                 if deal.today.is_some() {
-                    c.set_new_bonus(bonus);
+                    c.set_new_bonus(bonus(i));
                 }
                 c
             })
@@ -627,25 +649,24 @@ impl Deck {
     }
 }
 
-/// The next years window back from the days of the cards a window left out (None: undated):
-/// the smallest one that adds a dated card, else (only undated cards left) every card.
-fn next_window(today: i64, older: &[Option<i64>]) -> Option<Older> {
-    if older.is_empty() {
+/// The next years window back from the ages in days of the cards a deal left out (None:
+/// undated): the smallest one that adds a dated card, else (only undated cards left) every card.
+fn next_window(ages: &[Option<i64>]) -> Option<Older> {
+    if ages.is_empty() {
         return None;
     }
-    let ages: Vec<i64> = older.iter().flatten().map(|d| today - d).collect();
-    match ages.iter().min() {
+    match ages.iter().flatten().min() {
         Some(&youngest) => {
             let years = (youngest / DAYS_PER_YEAR + 1).min(i64::from(MAX_YEARS)) as u32;
             let limit = i64::from(years) * DAYS_PER_YEAR;
             Some(Older {
                 years,
-                count: ages.iter().filter(|a| **a < limit).count(),
+                count: ages.iter().flatten().filter(|a| **a < limit).count(),
             })
         }
         None => Some(Older {
             years: 0,
-            count: older.len(),
+            count: ages.len(),
         }),
     }
 }
@@ -1912,7 +1933,7 @@ mod tests {
             ]
         );
         assert_eq!((d.years, &d.older, d.remaining), (None, &None, 6));
-        // Every swipe tab: the last year only; the next window back (2 years) adds old-best.
+        // An asked-for window deals only its cards; the next window back (2 years) adds old-best.
         let tab = |stack, years| {
             deck_of(cards()).dealt_with(
                 &Deal {
@@ -1924,16 +1945,8 @@ mod tests {
                 recency,
             )
         };
-        for stack in [Stack::Multi, Stack::Vr, Stack::Flat, Stack::Slr] {
-            assert_eq!(keys(&tab(stack, None)), ["new", "mid"], "{stack:?}");
-        }
-        assert_eq!(
-            tab(Stack::Free, None).remaining,
-            6,
-            "no window on Free space"
-        );
         let flat = |years| tab(Stack::Flat, years);
-        let d = flat(None);
+        let d = flat(Some(1));
         assert_eq!(keys(&d), ["new", "mid"]);
         assert_eq!(
             (d.years, d.older.clone(), d.remaining),
@@ -1947,5 +1960,211 @@ mod tests {
         assert_eq!(d.older, Some(Older { years: 0, count: 1 }));
         let d = flat(Some(0));
         assert_eq!((d.years, &d.older, d.remaining), (None, &None, 6));
+        // Every swipe tab's own deal: the last year first, then (two cards being far fewer than
+        // DECK_MIN) the older ones in deck order, undated included.
+        for stack in [Stack::Multi, Stack::Vr, Stack::Flat, Stack::Slr] {
+            let d = tab(stack, None);
+            assert_eq!(
+                keys(&d),
+                [
+                    "new",
+                    "mid",
+                    "undated",
+                    "two-years",
+                    "three-years",
+                    "old-best"
+                ],
+                "{stack:?}"
+            );
+            assert_eq!((d.years, &d.older, d.remaining), (Some(1), &None, 6));
+        }
+        assert_eq!(
+            (
+                tab(Stack::Free, None).years,
+                tab(Stack::Free, None).remaining
+            ),
+            (None, 6),
+            "no window on Free space"
+        );
+    }
+
+    /// A Flat deck on 2026-11-26: `window` cards from the last year (ids `w…`, score 1), 300
+    /// from the year before (`b…`, score 10), 170 plain (`c…`, score 1) and 30 good (`g…`,
+    /// score 50) three-year-old ones; dealt by `deal` (its `today` and `stack` are set here).
+    fn short_window(window: usize, deal: Deal) -> Deck {
+        let group = |prefix: &'static str, n: usize, score: f64, date: &'static str| {
+            (0..n).map(move |i| dated(&format!("{prefix}{i}"), score, Some(date)))
+        };
+        let cards = group("w", window, 1.0, "2026-10-01")
+            .chain(group("b", 300, 10.0, "2025-08-01"))
+            .chain(group("c", 170, 1.0, "2024-08-01"))
+            .chain(group("g", 30, 50.0, "2024-08-01"))
+            .collect();
+        deck_of(cards).dealt_with(
+            &Deal {
+                stack: Stack::Flat,
+                today: day_of("2026-11-26"),
+                ..deal
+            },
+            Recency {
+                max_bonus: 8.0,
+                half_life_days: 120.0,
+            },
+        )
+    }
+
+    /// How many of `cards` have an id starting with `prefix`.
+    fn count_of(cards: &[DeckCard], prefix: &str) -> usize {
+        cards.iter().filter(|c| c.id().starts_with(prefix)).count()
+    }
+
+    #[test]
+    fn a_short_window_goes_on_with_older_cards_up_to_the_deck_minimum() {
+        let all = || Deal {
+            limit: MAX_LIMIT,
+            ..Deal::default()
+        };
+        // 18 cards in the window, 500 older: 100 to deal, the 18 first, then the best of the
+        // older ones whatever their year (the 30 good three-year-old ones, 52 two-year-old ones).
+        // The next window back adds the 248 two-year-old cards the deal doesn't reach.
+        let d = short_window(18, all());
+        assert_eq!((d.cards.len(), d.remaining, d.years), (100, 100, Some(1)));
+        assert_eq!(count_of(&d.cards[..18], "w"), 18);
+        assert_eq!(count_of(&d.cards[18..48], "g"), 30);
+        assert_eq!(count_of(&d.cards[48..], "b"), 52);
+        assert_eq!(
+            d.older,
+            Some(Older {
+                years: 2,
+                count: 248
+            })
+        );
+        // A shuffled deal keeps to the same rule, and its pages agree: the page holding the
+        // first 20 gets the next 20, the page holding all 100 gets nothing more.
+        let seeded = || Deal {
+            seed: Some(3),
+            ..all()
+        };
+        let d = short_window(18, seeded());
+        let order: Vec<String> = d.cards.iter().map(DeckCard::key).collect();
+        assert_eq!(
+            (count_of(&d.cards[..18], "w"), count_of(&d.cards, "g")),
+            (18, 30)
+        );
+        let page = |held: usize| {
+            short_window(
+                18,
+                Deal {
+                    limit: 20,
+                    exclude: order[..held].iter().cloned().collect(),
+                    ..seeded()
+                },
+            )
+        };
+        let keys = |d: &Deck| d.cards.iter().map(DeckCard::key).collect::<Vec<_>>();
+        assert_eq!(
+            (keys(&page(20)), page(20).remaining),
+            (order[20..40].to_vec(), 100)
+        );
+        assert_eq!((page(100).cards.len(), page(100).remaining), (0, 100));
+        // A swipe takes a card out of the deck: the next older card takes its place.
+        let d = short_window(17, all());
+        assert_eq!((d.remaining, count_of(&d.cards, "b")), (100, 53));
+        assert_eq!(
+            d.older,
+            Some(Older {
+                years: 2,
+                count: 247
+            })
+        );
+    }
+
+    #[test]
+    fn a_window_with_enough_cards_deals_only_its_own() {
+        // 100 cards in the window: none of the better older ones is dealt.
+        let d = short_window(
+            100,
+            Deal {
+                limit: MAX_LIMIT,
+                ..Deal::default()
+            },
+        );
+        assert_eq!((count_of(&d.cards, "w"), d.remaining), (100, 100));
+        assert_eq!(
+            (d.years, d.older),
+            (
+                Some(1),
+                Some(Older {
+                    years: 2,
+                    count: 300
+                })
+            )
+        );
+        let d = short_window(140, Deal::default());
+        assert_eq!((count_of(&d.cards, "w"), d.remaining), (DEFAULT_LIMIT, 140));
+    }
+
+    #[test]
+    fn an_empty_window_deals_every_older_card_when_they_are_few() {
+        let cards = (0..40)
+            .map(|i| {
+                let date = (i % 2 == 0).then_some("2023-05-01");
+                dated(&format!("old{i}"), f64::from(i), date)
+            })
+            .collect();
+        let d = deck_of(cards).dealt(&Deal {
+            limit: MAX_LIMIT,
+            stack: Stack::Multi,
+            today: day_of("2026-11-26"),
+            ..Deal::default()
+        });
+        assert_eq!(
+            (d.cards.len(), d.remaining, d.years, d.older),
+            (40, 40, Some(1), None)
+        );
+    }
+
+    #[test]
+    fn an_asked_for_window_is_never_topped_up() {
+        // `years=1` with 18 cards in the window deals the 18, as before.
+        let d = short_window(
+            18,
+            Deal {
+                limit: MAX_LIMIT,
+                years: Some(1),
+                ..Deal::default()
+            },
+        );
+        assert_eq!(
+            (count_of(&d.cards, "w"), d.cards.len(), d.remaining),
+            (18, 18, 18)
+        );
+        assert_eq!(
+            (d.years, d.older),
+            (
+                Some(1),
+                Some(Older {
+                    years: 2,
+                    count: 300
+                })
+            )
+        );
+        let d = short_window(
+            18,
+            Deal {
+                years: Some(2),
+                ..Deal::default()
+            },
+        );
+        assert_eq!(
+            (d.remaining, d.older),
+            (
+                318,
+                Some(Older {
+                    years: 3,
+                    count: 200
+                })
+            )
+        );
     }
 }
