@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it, expect } from 'vitest';
 import { createGofile, gofileCode, gofileLinks, parseGofileListing, GOFILE_HOST, GOFILE_INTERVAL_MS, GOFILE_UA } from '../../scripts/gofile-host.mjs';
-import { permanentFailure, planScenes, HOST_SLOTS, STREAM_HOSTS } from '../../scripts/eroscripts-scout-lib.mjs';
+import { judgePost, permanentFailure, planScenes, HOST_SLOTS, STREAM_HOSTS } from '../../scripts/eroscripts-scout-lib.mjs';
 
 const SHARE = 'https://gofile.io/d/vz24edqp';
 const file = (name, size, server = 'store4', extra = {}) => ({
@@ -244,5 +244,47 @@ describe('createGofile (fake gofile)', () => {
       const folderGone = await host(fakeGofile({ tree: {} })).stream(video).catch((e) => e);
       expect(permanentFailure(folderGone.message)).toBe('gone');
     });
+  });
+});
+
+// The reply rules of lib.judgePost (videos linked in replies) with a gofile share: the author's reply counts like
+// the first post; someone else's file must name the script set (or, for a post with one set, the post).
+describe('a share linked in a reply', () => {
+  const T = { id: 343583, title: 'TOCC - Night Shift PMV', tags: ['animation', 'riding'] };
+  const share = (code) => `<a href="https://gofile.io/d/${code}">gofile</a>`;
+  const tree = {
+    named00: folder([file('Horseman VS Werewolf - PMV.mp4', 223_938_479), file('Horseman VS Werewolf - PMV.twist.funscript', 9_000), file('Bonus clip.mp4', 7)]),
+    export0: folder([file('final_export_v2.mp4', 500)]),
+    title00: folder([file('Night Shift PMV [TOCC] 4K.mp4', 900)]),
+  };
+  /** judgePost over `posts` (`[username, html]`, the first post first, which uploads the main script); links are read as the scout's topicFiles does. */
+  async function judge(posts) {
+    const data = { post_stream: { posts: posts.map(([username, cooked], i) => ({ post_number: i + 1, username, cooked })) } };
+    const g = host(fakeGofile({ tree }));
+    return judgePost(T, data, {
+      scriptMs: async () => 149_000,
+      loadReplies: async () => data.post_stream.posts.slice(1),
+      linkedFiles: async (html, reply) => {
+        const hrefs = [...html.matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
+        const files = reply ? [] : [{ name: 'Horseman VS Werewolf - PMV.funscript', host: 'forum', url: 'https://forum.test/1.funscript' }];
+        for (const u of gofileLinks(hrefs)) files.push(...await g.files(u));
+        return { files, hosts: [], hostDown: false };
+      },
+    });
+  }
+  const scenesOf = (post) => post.scenes.map((sc) => [sc.video.host, sc.video.name, sc.fromReply, sc.video.replyBy, sc.axes]);
+
+  it('someone else\'s folder gives the video that names the script set; its scripts and other videos don\'t count', async () => {
+    const post = await judge([['TOCC', '<p>script</p>'], ['Fan', `mirror ${share('named00')}`]]);
+    expect(scenesOf(post)).toEqual([['gofile', 'Horseman VS Werewolf - PMV.mp4', 2, 'Fan', []]]);
+    expect(post.scenes[0].video.gofileFolder).toBe('named00');
+  });
+  it('someone else\'s file that names neither the script nor the post is ignored; one naming the post is taken', async () => {
+    expect((await judge([['TOCC', '<p>script</p>'], ['Fan', share('export0')]])).scenes).toEqual([]);
+    expect(scenesOf(await judge([['TOCC', '<p>script</p>'], ['Fan', share('title00')]]))).toEqual([['gofile', 'Night Shift PMV [TOCC] 4K.mp4', 2, 'Fan', []]]);
+  });
+  it('the author\'s reply counts like the first post: a lone script takes its folder\'s video whatever it is called', async () => {
+    const post = await judge([['TOCC', '<p>script</p>'], ['Fan', '<p>video?</p>'], ['TOCC', `sorry: ${share('export0')}`]]);
+    expect(scenesOf(post)).toEqual([['gofile', 'final_export_v2.mp4', 3, 'TOCC', []]]);
   });
 });

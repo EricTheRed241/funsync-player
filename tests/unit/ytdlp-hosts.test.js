@@ -14,7 +14,7 @@ import {
   HANIME1_HOST, IWARA_HOST, YTDLP_SITE_INTERVAL_MS,
 } from '../../scripts/ytdlp-hosts.mjs';
 import { YtDlpMissingError } from '../../scripts/pornhub-host.mjs';
-import { permanentFailure, planWithStreams, sceneSidecar, STREAM_HOSTS, HOST_SLOTS } from '../../scripts/eroscripts-scout-lib.mjs';
+import { judgePost, permanentFailure, planWithStreams, sceneSidecar, STREAM_HOSTS, HOST_SLOTS } from '../../scripts/eroscripts-scout-lib.mjs';
 
 const HANIME = 'https://hanime1.me/watch?v=150063';
 const IWARA = 'https://www.iwara.tv/video/fyicIcwG3DLn0U/hmv-kawaii';
@@ -244,5 +244,47 @@ describe('in the scout', () => {
     const c = { id: 283242, url: 'https://discuss.eroscripts.com/t/283242', title: 'T', author: 'a', tags: [], scenes: [{}] };
     expect(sceneSidecar(c, video, 'x.mp4', 'now')).toMatchObject({ video: '[HMV] - KAWAII 1080p.mp4', iwara: { url: IWARA, title: '[HMV] - KAWAII', height: 1080 } });
     expect(siteFile(HANIME1_HOST, HANIME, { title: '', durationSec: null, height: 720, size: 0 }).name).toBe('hanime1 150063 720p.mp4');
+  });
+});
+
+// The reply rules of lib.judgePost (videos linked in replies) with these sites' pages: the author's reply counts
+// like the first post; someone else's page only when its length fits the script.
+describe('linked in a reply', () => {
+  // Neither site's page title names the post or its script, so only the length can tie someone else's page to it.
+  const T = { id: 283242, title: 'rex - Midnight Garden', tags: ['animation', 'riding'] };
+  const link = (url) => `<a href="${url}">video</a>`;
+  /** judgePost over `posts` (`[username, html]`, the first post first, which uploads `1.funscript`); links are read as the scout's topicFiles does. */
+  async function judge(posts, scriptMs) {
+    const data = { post_stream: { posts: posts.map(([username, cooked], i) => ({ post_number: i + 1, username, cooked })) } };
+    const sites = [[hanime1Links, fakeSite(HANIME1_HOST, { info: HANIME_INFO }).site], [iwaraLinks, fakeSite(IWARA_HOST, { info: IWARA_INFO }).site]];
+    return judgePost(T, data, {
+      scriptMs: async () => scriptMs,
+      loadReplies: async () => data.post_stream.posts.slice(1),
+      linkedFiles: async (html, reply) => {
+        const hrefs = [...html.matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
+        const files = reply ? [] : [{ name: '1.funscript', host: 'forum', url: 'https://forum.test/1.funscript' }];
+        for (const [links, site] of sites) for (const u of links(hrefs)) files.push(...await site.files(u, { cap: 2160 }));
+        return { files, hosts: [], hostDown: false };
+      },
+    });
+  }
+  const scenesOf = (post) => post.scenes.map((sc) => [sc.video.host, sc.video.url, sc.fromReply, sc.video.replyBy]);
+
+  it('someone else\'s iwara page is the video when its length fits the script, and the reply is recorded', async () => {
+    const post = await judge([['rex', '<p>script</p>'], ['Fan', `the video: ${link(IWARA)} by ${link('https://www.iwara.tv/profile/abdolbusHMV')}`]], 176_000);
+    expect(scenesOf(post)).toEqual([['iwara', IWARA, 2, 'Fan']]);
+    expect(sceneSidecar({ id: T.id, scenes: post.scenes }, post.scenes[0].video, 'x.mp4', 'now')).toMatchObject({ fromReply: 2, replyBy: 'Fan', iwara: { url: IWARA } });
+  });
+  it('someone else\'s page of another length, or for a script whose length can\'t be read, is ignored', async () => {
+    for (const scriptMs of [600_000, null]) {
+      const post = await judge([['rex', '<p>script</p>'], ['Fan', link(HANIME)], ['Bob', link(IWARA)]], scriptMs);
+      expect(post).toMatchObject({ ok: true, scenes: [] });
+    }
+  });
+  it('the author\'s reply counts like the first post: its hanime1 page is the lone script\'s video unless the length says otherwise', async () => {
+    const posts = [['rex', '<p>script</p>'], ['Fan', '<p>video?</p>'], ['rex', `here: ${link(`${HANIME}&list=1`)}`]];
+    expect(scenesOf(await judge(posts, 140_000))).toEqual([['hanime1', HANIME, 3, 'rex']]);
+    expect(scenesOf(await judge(posts, null))).toEqual([['hanime1', HANIME, 3, 'rex']]);
+    expect((await judge(posts, 600_000)).scenes).toEqual([]);
   });
 });
