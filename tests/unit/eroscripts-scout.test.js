@@ -14,12 +14,12 @@ import {
   contentRuleBreak, isHentaiOnly, judgeFirstPost, lessPreferred, candidateScore, isBlockedCreator, hasBlockedTag,
   manualDownloads, manualListText, findLocalCopy, archiveScenes, unpackedScenes, isArchiveName, megaKeyOk, sceneNameOf, vrbangersSceneName, leaveOutSlr,
   scriptPreview, mainScriptOf, candidatesMissingPreview, HEAT_BINS, IMAGES_VERSION, creatorWants, nextFetchUnit, HOST_SLOTS,
-  megaBandwidthUntil, permanentFailure, pixeldrainFileId, withPixeldrainCaptcha,
+  megaBandwidthUntil, permanentFailure, pixeldrainFileId, withPixeldrainCaptcha, feedSince, scoutStatus,
   judgePost, topicReplies, replyNote, sceneSidecar, REPLY_CAP,
 } from '../../scripts/eroscripts-scout-lib.mjs';
 import { RateLimitedError } from '../../scripts/eroscripts-sync-lib.mjs';
 import { SLR_HOST } from '../../scripts/slr-host.mjs';
-import { MIN_VIDEO_MS, RANKING } from '../../shared/content-preferences.js';
+import { MIN_VIDEO_MS, RANKING, FEED_TAGS } from '../../shared/content-preferences.js';
 import { DEFAULT_TAG_SCORES as D } from '../../shared/preference-score.js';
 
 const topic = (tags, title = 'Some riding scene', id = 1) => ({ id, title, tags });
@@ -66,6 +66,19 @@ describe('screenTopic', () => {
     expect(screenTopic(topic(['real', 'pmv', 'riding'], 'Povertyline')).reason).toBe('live-not-pov');
     expect(screenTopic(topic(['animation', 'pmv', 'riding']))).toMatchObject({ ok: true, live: false });
     expect(screenPick(topic(['real', 'pmv', 'vaginal'], 'Jane rides'))).toMatchObject({ ok: true, picked: true });
+  });
+
+  it('judges a post from the real feed like any other: POV with a video is a candidate, flat non-POV is turned down', () => {
+    // The scan's passes in order: listed topic, first post, then the post's files (a scene = a candidate).
+    const pov = topic(['real', 'pov', 'blowjob'], 'Jane Doe - Morning POV');
+    expect(screenTopic(pov)).toMatchObject({ ok: true, live: true, vr: false });
+    expect(judgeFirstPost(pov, 'Script for her morning scene. Video on MEGA.')).toMatchObject({ ok: true });
+    expect(planScenes({ scripts: files('Jane Doe - Morning POV.funscript'), videos: vids('Jane Doe - Morning POV.mp4') }).scenes).toHaveLength(1);
+    // Carrying `real` alone, or no animation tag at all, turns nothing down.
+    expect(screenTopic(topic(['real']))).toMatchObject({ ok: true, live: true });
+    expect(screenTopic(topic(['blowjob', 'riding']))).toMatchObject({ ok: true, live: true });
+    expect(screenTopic(topic(['real', 'non-pov', 'blowjob'], 'Jane Doe - Morning'))).toEqual({ ok: false, reason: 'live-not-pov' });
+    expect(screenTopic(topic(['real', 'no-pov', 'blowjob'], 'Candy Love - Morning'), { favourites: ['Candy Love'] })).toMatchObject({ ok: true, favourite: 'Candy Love' });
   });
 
   it('finds a favourite named in the title or a tag', () => {
@@ -834,6 +847,30 @@ describe('scan state', () => {
     const dated = emptyScoutState();
     await listFeed(dated, 'multi-axis', datedFeed(300).listPage, { maxNew: 1, backfill: 50, since: '2025-01-01' });
     expect(dated.feeds['multi-axis'].reached).toBe(bumpedOf(100));
+  });
+
+  it('lists the real feed by default and stops its backfill at its own date without --since', async () => {
+    expect(FEED_TAGS).toContain('real');
+    expect(feedSince('real')).toBe('2025-01-01');
+    expect(feedSince('real', '2024-06-01')).toBe('2024-06-01'); // --since wins
+    expect(feedSince('animation')).toBeNull();
+
+    const state = emptyScoutState();
+    expect(scoutStatus(state).find((l) => l.trim().startsWith('real'))).toMatch(/^\s+real\s+p0, stops at 2025-01-01$/);
+    // Hourly runs, 2 backfill pages each: ids 100 and up are active since 2025-01-01, page 7 is all older.
+    const reads = [];
+    const listed = [];
+    for (let run = 0; run < 6; run++) {
+      const f = datedFeed(300);
+      const r = await listFeed(state, 'real', f.listPage, { maxNew: 3, backfill: 2, since: feedSince('real') });
+      reads.push(f.reads);
+      listed.push(...r.topics.map((t) => t.id));
+      markAll(state, r.topics);
+    }
+    expect(reads).toEqual([[0, 1, 2, 3, 4], [0, 5, 6], [0, 7], [0], [0], [0]]);
+    expect(Math.min(...listed)).toBe(100); // nothing last active before the date
+    expect(state.feeds.real).toMatchObject({ doneSince: '2025-01-01', exhausted: false });
+    expect(scoutStatus(state).find((l) => l.trim().startsWith('real'))).toMatch(/real\s+done to 2025-01-01 \(p6\)$/);
   });
 
   it('finds posts with the given verdicts judged under older rules, newest first, leaving pending ones to the scan', () => {

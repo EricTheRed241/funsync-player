@@ -107,12 +107,13 @@ const DOWNLOADS = path.join(os.homedir(), 'Downloads');
 const USAGE = `Usage: npm run eroscripts:scout -- [options]
 Scan (default; only posts not judged yet, see <userData>/eroscripts-scout-state.json):
   --pages N              most pages of new posts on the multi-axis feed (30 posts each, default 6)
-  --anim-pages N         most pages of new posts on each animation feed (${prefs.FEED_TAGS.filter((f) => f !== 'multi-axis').join(', ')}; default 3)
+  --anim-pages N         most pages of new posts on each other tag feed (${prefs.FEED_TAGS.filter((f) => f !== 'multi-axis').join(', ')}; default 3)
   --backfill N           older pages to read per feed, continuing from the last run (default 2; 0 = none)
   --feeds a,b            only these feeds (${prefs.FEED_TAGS.join(', ')}; default all), or the search feed
                          ${Object.keys(prefs.SEARCH_FEEDS).join(', ')} (Free Scripts first posts naming it; not in the default)
   --since YYYY-MM-DD     backfill only down to posts last active on that date; a feed that gets there
                          isn't backfilled again unless a later run passes an earlier date
+                         (without it: ${Object.entries(prefs.FEED_BACKFILL_SINCE).map(([f, d]) => `${f} stops at ${d}`).join(', ')}, the others go to their end)
   --full                 judge every listed post again, not only new ones
   --rejudge v1,v2        no listing: judge again every post with one of these verdicts (e.g. no-video) that was
                          judged under older rules (feeds only judge those again when they list them)
@@ -595,7 +596,7 @@ async function scan(opts, { api, userData, config, incoming }) {
       const listPage = lib.feedPage(api, { pacer });
       for (const tag of opts.feeds || prefs.FEED_TAGS) {
         const maxNew = tag === 'multi-axis' || Object.hasOwn(prefs.SEARCH_FEEDS, tag) ? opts.pages : opts.animPages;
-        const r = await lib.listFeed(state, tag, listPage, { maxNew, backfill: opts.backfill, full: opts.full, since: opts.since, keepPending: true });
+        const r = await lib.listFeed(state, tag, listPage, { maxNew, backfill: opts.backfill, full: opts.full, since: lib.feedSince(tag, opts.since), keepPending: true });
         pages += r.pagesRead;
         for (const t of r.topics) topics.set(t.id, t);
       }
@@ -669,7 +670,7 @@ async function scan(opts, { api, userData, config, incoming }) {
     console.log(`| ${i + 1} | ${freshIds.has(c.id) ? '✓' : ''} | [${c.title.replace(/[|[\]]/g, ' ').slice(0, 60)}](${c.url}) | ${axis} | ${tags} | ${c.scenes.length} | ${gb(c).toFixed(2)} | ${[...new Set(c.scenes.map((sc) => sc.video.host))].join('+')} |`);
   });
   const multi = candidates.filter((c) => c.axisType === 'multi').length;
-  const backfill = lib.ALL_FEEDS.filter((tag) => prefs.FEED_TAGS.includes(tag) || state.feeds[tag]).map((tag) => `${tag} ${lib.feedProgress(state.feeds[tag])}`).join(', ');
+  const backfill = lib.ALL_FEEDS.filter((tag) => prefs.FEED_TAGS.includes(tag) || state.feeds[tag]).map((tag) => `${tag} ${lib.feedProgress(state.feeds[tag], lib.feedSince(tag))}`).join(', ');
   const left = Object.keys(state.pending || {}).length;
   console.log(`\nListed ${listed} · judged ${judged} · rejected ${JSON.stringify(rejected)} · new ${fresh.length} · waiting to download ${candidates.length} (${multi} multi-axis, ${candidates.length - multi} single-axis), ${candidates.reduce((n, c) => n + c.scenes.length, 0)} videos, ${candidates.reduce((n, c) => n + gb(c), 0).toFixed(1)} GB`);
   console.log(`Backfill: ${backfill} · ${Object.keys(state.topics).length} posts judged so far${left ? ` · ${left} listed, not judged yet (next run goes on with them)` : ''}`);
