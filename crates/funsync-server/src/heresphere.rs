@@ -37,8 +37,10 @@ const TOP_RATED_MIN: f64 = 4.0;
 const NEEDS_REVIEW: &str = "needs review";
 
 /// Sections in display order (`SECTION_ORDER`); all but Recently Added list
-/// by score and sink watched videos. The triage sections follow.
-const SECTION_ORDER: [&str; 13] = [
+/// by score and sink watched videos. The triage sections follow. No
+/// Hand-made twist or Favorites section (user, 2026-12-11: they mixed VR and
+/// flat; the playlists of those names don't).
+const SECTION_ORDER: [&str; 12] = [
     "Score 20+",
     "Score 15-19.5",
     "Score 10-14.5",
@@ -50,10 +52,9 @@ const SECTION_ORDER: [&str; 13] = [
     "Short (<5m)",
     "Medium (5-15m)",
     "Long (15m+)",
-    "Hand-made twist",
     "Recently Added",
 ];
-const TRIAGE_ORDER: [&str; 4] = ["Favorites", "Top Rated", "Unrated", "Watched"];
+const TRIAGE_ORDER: [&str; 3] = ["Top Rated", "Unrated", "Watched"];
 
 /// What the sections and filter tags of one video depend on.
 #[derive(Debug, Clone, Default)]
@@ -120,16 +121,10 @@ impl Facts {
         out.push(if self.is_3d { "VR" } else { "Flat" });
         out.extend(self.speed());
         out.extend(self.length());
-        if self.handmade {
-            out.push("Hand-made twist");
-        }
         if self.date_added > 0.0 && now - self.date_added <= RECENT_MS {
             out.push("Recently Added");
         }
-        let (rating, favorite) = rating_entry(lib, &self.path);
-        if favorite {
-            out.push("Favorites");
-        }
+        let (rating, _) = rating_entry(lib, &self.path);
         if rating >= TOP_RATED_MIN {
             out.push("Top Rated");
         }
@@ -952,9 +947,7 @@ mod tests {
                 ("Flat", vec!["a", "d", "c"]),
                 ("Fast", vec!["b"]),
                 ("Long (15m+)", vec!["b"]),
-                ("Hand-made twist", vec!["b"]),
                 ("Recently Added", vec!["b", "c"]),
-                ("Favorites", vec!["b"]),
                 ("Top Rated", vec!["b"]),
                 ("Unrated", vec!["a", "d"]),
                 ("Watched", vec!["c", "b"]),
