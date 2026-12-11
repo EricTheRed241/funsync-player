@@ -1060,9 +1060,10 @@ export function remapPaths(value, moves) {
 /**
  * Bump when the screening rules change, so every post is judged again (12: vrbangers.com links count as videos;
  * 13: no sex rule; 14: SexLikeReal scene links, and an SLR scene search for posts naming SLR, count as videos;
- * 15: pmvhaven.com video links count as videos).
+ * 15: pmvhaven.com video links count as videos; 16: hanime1.me, iwara.tv and gofile.io videos count, and video
+ * links in a topic's replies).
  */
-export const RULES_VERSION = 15;
+export const RULES_VERSION = 16;
 
 export function emptyScoutState() {
   return { version: 1, lastScanAt: null, feeds: {}, topics: {}, pending: {} };
