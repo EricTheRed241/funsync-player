@@ -1,6 +1,6 @@
 //! The headset players' library (ported from the old backend): HereSphere
 //! (`/heresphere`, `/heresphere/<id>`) and DeoVR (`/deovr`, `/deovr/<id>`),
-//! both sectioned by the same rules. HereSphere
+//! both showing the play queue and the playlists. HereSphere
 //! is two-way: a scene POST sets the rating, the heart, `Playlist:<name>`
 //! and `Queue:Up next` tags (only tags changed since the scene was served
 //! count), and `/heresphere/events/<id>` takes plays out of the queue and
@@ -32,29 +32,7 @@ const SLOW_BELOW_SPEED: f64 = 250.0;
 const FAST_FROM_SPEED: f64 = 350.0;
 const SHORT_BELOW_SECONDS: f64 = 300.0;
 const LONG_ABOVE_SECONDS: f64 = 900.0;
-const RECENT_MS: f64 = 14.0 * 24.0 * 3600.0 * 1000.0;
-const TOP_RATED_MIN: f64 = 4.0;
 const NEEDS_REVIEW: &str = "needs review";
-
-/// Sections in display order (`SECTION_ORDER`); all but Recently Added list
-/// by score and sink watched videos. The triage sections follow. No
-/// Hand-made twist or Favorites section (user, 2026-12-11: they mixed VR and
-/// flat; the playlists of those names don't).
-const SECTION_ORDER: [&str; 12] = [
-    "Score 20+",
-    "Score 15-19.5",
-    "Score 10-14.5",
-    "VR",
-    "Flat",
-    "Slow",
-    "Medium",
-    "Fast",
-    "Short (<5m)",
-    "Medium (5-15m)",
-    "Long (15m+)",
-    "Recently Added",
-];
-const TRIAGE_ORDER: [&str; 3] = ["Top Rated", "Unrated", "Watched"];
 
 /// What the sections and filter tags of one video depend on.
 #[derive(Debug, Clone, Default)]
@@ -110,30 +88,6 @@ impl Facts {
         })
     }
 
-    fn sections(&self, lib: &Library, now: f64) -> Vec<&'static str> {
-        let mut out = Vec::new();
-        match self.score {
-            Some(s) if s >= 20.0 => out.push("Score 20+"),
-            Some(s) if s >= 15.0 => out.push("Score 15-19.5"),
-            Some(s) if s >= 10.0 => out.push("Score 10-14.5"),
-            _ => {}
-        }
-        out.push(if self.is_3d { "VR" } else { "Flat" });
-        out.extend(self.speed());
-        out.extend(self.length());
-        if self.date_added > 0.0 && now - self.date_added <= RECENT_MS {
-            out.push("Recently Added");
-        }
-        let (rating, _) = rating_entry(lib, &self.path);
-        if rating >= TOP_RATED_MIN {
-            out.push("Top Rated");
-        }
-        if rating == 0.0 {
-            out.push("Unrated");
-        }
-        out
-    }
-
     /// `Format:`, `Speed:`, `Length:` and the hand-made twist tag.
     fn filter_tags(&self) -> Vec<String> {
         let mut t = vec![format!("Format:{}", if self.is_3d { "VR" } else { "Flat" })];
@@ -167,48 +121,28 @@ fn is_needs_review(p: &Value) -> bool {
 }
 
 /// `[(name, items)]` (`build_sections`): `Playlist: Needs review`, Queue
-/// (`queued`: the user's queue then auto-fill), SECTION_ORDER, the triage
-/// sections, then the playlists: each one's VR videos, then each one's flat
-/// videos (a playlist with both kinds gets a `(VR)` and a `(Flat)` section;
-/// user, 2026-12-11), by score. Empty ones left out. `entries` come in title
-/// order.
+/// (`queued`: the user's queue then auto-fill), then the playlists and
+/// nothing else (user, 2026-12-11: "i only need to see playlists"; the score,
+/// kind, speed, length, recent and rating sections went, 15 that mixed VR and
+/// flat): each playlist's VR videos, then each one's flat videos (a playlist
+/// with both kinds gets a `(VR)` and a `(Flat)` section), by score. Empty ones
+/// left out. `entries` come in title order.
 pub fn build_sections<T: Clone>(
     lib: &Library,
     entries: &[(T, Facts)],
     queued: &[String],
-    now: f64,
 ) -> Vec<(String, Vec<T>)> {
-    let mut grouped: HashMap<&str, Vec<usize>> = HashMap::new();
-    let mut by_path: HashMap<&str, usize> = HashMap::new();
-    for (i, (_, f)) in entries.iter().enumerate() {
-        for name in f.sections(lib, now) {
-            grouped.entry(name).or_default().push(i);
-        }
-        by_path.insert(&f.path, i);
-    }
-    let watched: Vec<usize> = crate::remote::watched_paths(lib)
+    let by_path: HashMap<&str, usize> = entries
         .iter()
-        .filter_map(|p| by_path.get(p.as_str()).copied())
+        .enumerate()
+        .map(|(i, (_, f))| (f.path.as_str(), i))
         .collect();
-    grouped.insert("Watched", watched);
     let by_score = |a: &usize, b: &usize| match (entries[*a].1.score, entries[*b].1.score) {
         (Some(x), Some(y)) => y.total_cmp(&x),
         (Some(_), None) => Ordering::Less,
         (None, Some(_)) => Ordering::Greater,
         (None, None) => Ordering::Equal,
     };
-    for (name, list) in grouped.iter_mut() {
-        if *name == "Recently Added" {
-            list.sort_by(|a, b| {
-                entries[*b]
-                    .1
-                    .date_added
-                    .total_cmp(&entries[*a].1.date_added)
-            });
-        } else if SECTION_ORDER.contains(name) {
-            list.sort_by(by_score);
-        }
-    }
     let sink = watched_last(lib);
     let finish = |mut list: Vec<usize>, sinks: bool| -> Vec<T> {
         if sinks {
@@ -261,12 +195,6 @@ pub fn build_sections<T: Clone>(
         .collect();
     if !queued.is_empty() {
         out.push(("Queue".into(), finish(queued, false)));
-    }
-    for name in SECTION_ORDER.iter().chain(&TRIAGE_ORDER) {
-        if let Some(list) = grouped.remove(name).filter(|l| !l.is_empty()) {
-            let sinks = sink && SECTION_ORDER.contains(name);
-            out.push((name.to_string(), finish(list, sinks)));
-        }
     }
     let (vr, flat): (Vec<_>, Vec<_>) = pls
         .iter()
@@ -405,7 +333,7 @@ async fn sections_for<T: Clone>(
         .map(|(v, f)| (item(&lib, &v, &f), f))
         .collect();
     let queued = crate::queue::queued_paths(&lib, &snap.videos, now);
-    build_sections(&lib, &entries, &queued, now)
+    build_sections(&lib, &entries, &queued)
 }
 
 async fn hs_library(
@@ -932,7 +860,7 @@ mod tests {
             ("d", facts("/d", None, 0.0)),
         ];
         let queued: Vec<String> = ["/c", "/gone", "/a"].map(String::from).to_vec();
-        let got = build_sections(&lib, &entries, &queued, now);
+        let got = build_sections(&lib, &entries, &queued);
         let names: Vec<(&str, Vec<&str>)> =
             got.iter().map(|(n, l)| (n.as_str(), l.clone())).collect();
         assert_eq!(
@@ -940,17 +868,7 @@ mod tests {
             vec![
                 ("Playlist: needs Review", vec!["a"]),
                 ("Queue", vec!["c", "a"]),
-                ("Score 15-19.5", vec!["b"]),
-                // by score, then watched (c is rated) last
-                ("Score 10-14.5", vec!["a", "c"]),
-                ("VR", vec!["b"]),
-                ("Flat", vec!["a", "d", "c"]),
-                ("Fast", vec!["b"]),
-                ("Long (15m+)", vec!["b"]),
-                ("Recently Added", vec!["b", "c"]),
-                ("Top Rated", vec!["b"]),
-                ("Unrated", vec!["a", "d"]),
-                ("Watched", vec!["c", "b"]),
+                // nothing but the playlists follows
                 // the VR videos of every playlist, then the flat ones; a
                 // playlist with both is split. By score (c 13, a 12), then
                 // unwatched first: c is rated.
