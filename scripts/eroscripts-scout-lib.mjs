@@ -50,7 +50,7 @@ import { createRequire } from 'node:module';
 import { currentFavourite, favouriteIn } from './scout-live.mjs';
 import { fold as foldName, isDistinctive, isNoiseWord, titleWords, titlesMatch } from './scene-dedupe-lib.mjs';
 import {
-  ANIMATION_TAGS, BLOCKED_CREATORS, BLOCKED_TAGS, BLOCKED_TITLE, COMPILATION_TITLE, EXCLUDED_TEXT, FEED_TAGS, FLAT_MAX_HEIGHT,
+  ANIMATION_TAGS, BLOCKED_CREATORS, BLOCKED_TAGS, BLOCKED_TITLE, COMPILATION_TITLE, EXCLUDED_TEXT, FEED_BACKFILL_SINCE, FEED_TAGS, FLAT_MAX_HEIGHT,
   MIN_VIDEO_MS, MUSIC_TAGS, NON_POV_TAGS, PMV_TAGS, PMV_TITLE, POV_TAGS, POV_TITLE, SEARCH_FEEDS, SFW_TAGS, VR_MAX_FPS, VR_MAX_HEIGHT,
 } from '../shared/content-preferences.js';
 import { isHentaiOnly, lessPreferred, candidateScore, inTagGroup, postTagScores } from '../shared/preference-score.js';
@@ -1038,11 +1038,19 @@ export function feedState(state, tag) {
 /** Every feed `--feeds` takes: the tag feeds (FEED_TAGS), then the search feeds (SEARCH_FEEDS). */
 export const ALL_FEEDS = [...FEED_TAGS, ...Object.keys(SEARCH_FEEDS)];
 
-/** A feed's backfill progress in words: `done` (whole feed read), `done to 2025-01-01 (p65)`, or `p80, back to 2026-08-09` (oldest last activity listed). */
-export function feedProgress(feed) {
+/** The date a feed's backfill stops at: the run's `--since`, else the feed's own (FEED_BACKFILL_SINCE), else null (to the feed's end). */
+export function feedSince(tag, since = undefined) {
+  return since ?? FEED_BACKFILL_SINCE[tag] ?? null;
+}
+
+/**
+ * A feed's backfill progress in words: `done` (whole feed read), `done to 2025-01-01 (p65)`, or `p80, back to 2026-08-09`
+ * (oldest last activity listed), with `, stops at 2025-01-01` while a feed with its own stop date (`since`, feedSince) is on its way there.
+ */
+export function feedProgress(feed, since = null) {
   if (feed?.exhausted) return 'done';
   if (feed?.doneSince) return `done to ${feed.doneSince} (p${feed.backfillPage})`;
-  return `p${feed?.backfillPage ?? 0}${feed?.reached ? `, back to ${feed.reached.slice(0, 10)}` : ''}`;
+  return `p${feed?.backfillPage ?? 0}${feed?.reached ? `, back to ${feed.reached.slice(0, 10)}` : ''}${since ? `, stops at ${since}` : ''}`;
 }
 
 /** Posts with one of `verdicts` judged under older rules and not already pending, newest first (`--rejudge`). */
@@ -1290,7 +1298,7 @@ export function scoutStatus(state, { candidates = [], scoring = {}, wanted = new
   }
   lines.push('Backfill:');
   for (const tag of new Set([...FEED_TAGS, ...Object.keys(state.feeds)])) {
-    lines.push(`  ${tag.padEnd(12)} ${feedProgress(state.feeds[tag])}${ALL_FEEDS.includes(tag) ? '' : ' (no longer a feed)'}`);
+    lines.push(`  ${tag.padEnd(12)} ${feedProgress(state.feeds[tag], feedSince(tag))}${ALL_FEEDS.includes(tag) ? '' : ' (no longer a feed)'}`);
   }
   const all = Object.values(state.topics);
   const stale = all.filter((t) => t.rules !== rules);

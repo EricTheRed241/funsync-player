@@ -96,8 +96,17 @@ export const LIVE_TAGS = new Set([
 
 // ── Discovery: scripts and axes ─────────────────────────────────────────
 
-/** EroScripts feeds the scout lists (Free Scripts tagged …). No hentai feed: hentai comes in through the others; no mmd feed: MMD is blocked (BLOCKED_TAGS). */
-export const FEED_TAGS = ['multi-axis', 'animation', '3d', 'vam', 'sfm'];
+/**
+ * EroScripts feeds the scout lists (Free Scripts tagged …). No hentai feed: hentai comes in through the others; no mmd feed: MMD is blocked (BLOCKED_TAGS).
+ * `real` lists live action (user, 2026-12-11: "we can allow live action again"; it is judged like any post, liveNotPov included).
+ */
+export const FEED_TAGS = ['multi-axis', 'animation', '3d', 'vam', 'sfm', 'real'];
+/**
+ * Feeds whose backfill stops at a date (feed → YYYY-MM-DD, posts last active before it are left alone) on every scan
+ * without `--since`, so the hourly scan doesn't walk years of history; an explicit `--since` wins. `real` gets the
+ * date the animation feed was walked back to by hand (`--feeds animation --since 2025-01-01`, kept in the scan state).
+ */
+export const FEED_BACKFILL_SINCE = { real: '2025-01-01' };
 /**
  * Feeds the forum has no tag for, listed by a search of Free Scripts first posts instead (feed → search words).
  * Not in a default scan: `--feeds vrbangers` (posts naming VRBangers); `--feeds slr`
