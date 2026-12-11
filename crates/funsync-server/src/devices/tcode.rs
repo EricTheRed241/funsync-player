@@ -1,7 +1,5 @@
 //! TCode: frames (`L09999I17 R05000I17`) from `settings.tcode` and the wired
-//! transport, USB serial via a raw tty (the browser relay is `relay.rs`). Wi-Fi
-//! devices (WebSocket, UDP) were dropped on 2026-12-02 (user: "we only have wired
-//! devices until further notice").
+//! transport, USB serial via a raw tty (the browser relay is `relay.rs`).
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -160,9 +158,6 @@ pub async fn session(
                 f.write_all(fr.as_bytes()).await.map_err(e)?;
             }
         }
-        t @ ("websocket" | "udp") => Err(format!(
-            "Wi-Fi devices ({t}) aren't supported: connect the device by USB, to this computer or through the browser relay"
-        )),
         t => Err(format!("unsupported transport {t:?}")),
     }
 }
