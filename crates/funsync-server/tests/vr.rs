@@ -78,16 +78,9 @@ fn heresphere_listing_and_scene() {
     assert_eq!(
         sections,
         [
-            // the scripted VR video is auto-filled into the queue
+            // the scripted VR video is auto-filled into the queue; then
+            // nothing but the playlists
             ("Queue", 1),
-            ("Score 20+", 1),
-            ("VR", 1),
-            ("Flat", 1),
-            ("Medium (5-15m)", 1),
-            ("Recently Added", 2),
-            ("Top Rated", 1),
-            ("Unrated", 1),
-            ("Watched", 1),
             ("Playlist: Picks", 1),
         ]
     );
