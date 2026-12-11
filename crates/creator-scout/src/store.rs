@@ -196,6 +196,11 @@ pub struct Creator {
     /// pornstar list), in that order; empty for a creator only discovered.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<String>,
+    /// What the judge filed her as when `--discover` found her
+    /// (`judge::KINDS`: cosplayer / pornstar / creator); none for a creator
+    /// found before 2026-12-11 or made from the people the user likes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
