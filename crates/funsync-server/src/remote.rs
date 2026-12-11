@@ -387,8 +387,10 @@ async fn playlists(State(st): State<Arc<AppState>>, Flat(flat): Flat) -> Json<Va
     // Playlists put watched videos last like the other lists (user, 2026-12-09).
     let sink = watched_last(&lib);
     let list = lib.config["playlists"].as_array().into_iter().flatten();
-    let out = list
+    let out: Vec<Value> = list
         .map(|p| grouping(&lib, &ids, p, &paths_of(&p["videoPaths"]), sink))
+        // The web remote has no use for a playlist of VR videos only.
+        .filter(|g| !flat || g["videoCount"] != 0)
         .collect();
     Json(json!({"playlists": by_name(out)}))
 }

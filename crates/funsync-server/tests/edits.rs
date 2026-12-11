@@ -199,15 +199,18 @@ fn edits_over_http() {
     assert_eq!(c["settings"]["library"]["tagScores"]["solo"], 10.0);
     assert_eq!(c["settings"]["player"]["userQueue"], json!([]));
     assert_eq!(c["settings"]["player"]["queueAutoFill"], false);
-    // The library rules ran after the edits: the heart made Favorites, the
-    // favourite artist "Favourite artists".
+    // The library rules ran after the edits: the unrated videos are
+    // Candidates, the heart made Favorites; smart playlists come first.
     let names: Vec<&str> = c["playlists"]
         .as_array()
         .unwrap()
         .iter()
         .map(|p| p["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["Favorites", "Needs review", "Favourite artists"]);
+    assert_eq!(
+        names,
+        ["Candidates (Flat)", "Favorites (Flat)", "Needs review"]
+    );
 }
 
 /// The playlist called `name` in a list.
