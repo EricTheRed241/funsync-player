@@ -18,6 +18,8 @@
 //   SexLikeReal scenes a post links (or, for a post naming SLR without a video, SLR's scene search finds by
 //   title and script length) come from the user's SLR account (scripts/slr-host.mjs; npm run slr:scout -- --login),
 //   only with --slr: the weekly npm run slr:scout -- --fetch hands them over post by post (account quota)
+//   a script set the first post leaves without a video takes one linked in a reply: the author's replies first,
+//   then others' when the video names the script or fits its length (lib.judgePost; up to lib.REPLY_CAP replies)
 //
 // Rules and ranking: scripts/eroscripts-scout-lib.mjs (no sex rule, the
 // ranking decides; monster, feet and 2D hentai posts
@@ -293,14 +295,20 @@ async function pixeldrainFiles(kind, id) {
  * now into `cache`).
  * `hostDown`: a rule34video or pmvhaven page or SLR couldn't be read for a reason other than being gone (403, 429, 5xx,
  * timeout), so a post without a video now may have one once the site answers again.
+ * `reply`: `cooked` is one reply's HTML, so only the files its links offer are listed (the first post's call already
+ * lists the author's forum uploads from the whole topic; no forum request).
  */
-async function topicFiles(api, pacer, topicId, cooked, title, tags = [], cache = new Map(), vr = false) {
-  await pacer.wait();
-  const att = await api.getTopicAttachments(topicId);
-  if (att.rateLimited) throw new RateLimitedError();
-  if (att.authExpired) throw new SessionExpiredError();
-  const files = att.attachments.filter((a) => a.byAuthor).map((a) => ({ name: a.name, host: 'forum', url: a.url }));
-  const hosts = new Set(att.external.map((e) => e.host));
+async function topicFiles(api, pacer, topicId, cooked, title, tags = [], cache = new Map(), vr = false, reply = false) {
+  const files = [];
+  const hosts = new Set();
+  if (!reply) {
+    await pacer.wait();
+    const att = await api.getTopicAttachments(topicId);
+    if (att.rateLimited) throw new RateLimitedError();
+    if (att.authExpired) throw new SessionExpiredError();
+    files.push(...att.attachments.filter((a) => a.byAuthor).map((a) => ({ name: a.name, host: 'forum', url: a.url })));
+    for (const e of att.external) hosts.add(e.host);
+  }
   const hrefs = [...new Set([...cooked.matchAll(/href="(https?:\/\/[^"]+)"/g)].map((m) => m[1].replace(/&amp;/g, '&')))];
   for (const u of hrefs.filter((h) => /mega\.(nz|io)\//.test(h))) {
     try { files.push(...await megaFiles(u)); } catch { hosts.add('MEGA (unreadable)'); }
@@ -439,33 +447,44 @@ async function addScenePreviews(api, pacer, scenes, cache = new Map()) {
 }
 
 /**
- * A post's scenes (lib.planWithStreams): its scripts paired with its video
- * files; a scene with a streaming page (rule34video, pmvhaven, vrbangers.com,
- * sexlikereal.com) is checked by the length of its main script (read now,
- * or already in `scripts`); a rule34video one gets the chosen quality's
- * size, a pmvhaven one too when its API didn't give it (a vrbangers.com page gives it; an SLR scene's comes at --fetch).
+ * A post judged from its topic payload (lib.judgePost): the content screen on its first post, then its scenes:
+ * its scripts paired with its video files (topicFiles on the first post), and, for script sets that leaves
+ * without a video, with the videos its replies link (lib.topicReplies; each reply's links through topicFiles
+ * as a reply, without the title's leads; a reply whose links can't be read is skipped). A scene with a
+ * streaming page (rule34video, pmvhaven, vrbangers.com, sexlikereal.com) is checked by the length of its main
+ * script (read now); a rule34video one gets the chosen quality's size, a pmvhaven one too when its API didn't
+ * give it (a vrbangers.com page gives it; an SLR scene's comes at --fetch).
  * Scenes get their script preview for the swipe deck (addScenePreviews).
  */
-async function planTopic(api, pacer, topicId, files, { vr, libraryVideos, scripts = new Map() }) {
-  const scriptMs = async (f) => lib.scriptDurationMs(await parsedScript(api, pacer, f, scripts)) || null;
-  const plan = await lib.planWithStreams({
-    scripts: files.filter((f) => /\.funscript$/i.test(f.name)),
-    videos: files.filter((f) => lib.isVideoName(f.name)),
-    vr, libraryVideos, scriptMs,
+async function judgePost(api, pacer, t, data, { vr, libraryVideos }) {
+  const scripts = new Map();
+  const post = await lib.judgePost(t, data, {
+    vr, libraryVideos,
+    scriptMs: async (f) => lib.scriptDurationMs(await parsedScript(api, pacer, f, scripts)) || null,
+    loadReplies: () => lib.topicReplies(api, pacer, t.id, data),
+    linkedFiles: async (html, reply) => {
+      if (!reply) return topicFiles(api, pacer, t.id, html, t.title, t.tags, scripts, vr);
+      try { return await topicFiles(api, pacer, t.id, html, '', [], scripts, vr, true); } catch (err) {
+        if (err instanceof RateLimitedError || err instanceof SessionExpiredError) throw err;
+        process.stderr.write(`! ${t.id} reply #${reply.number}: ${err.message}\n`);
+        return { files: [], hosts: [], hostDown: false };
+      }
+    },
   });
-  for (const d of plan.dropped) {
-    process.stderr.write(`! ${topicId} ${d.url}: video ${clock(d.durationSec * 1000)}, script ${clock(d.scriptMs)}; not this scene's video\n`);
+  if (!post.ok) return post;
+  for (const d of post.dropped) {
+    process.stderr.write(`! ${t.id} ${d.url}: video ${clock(d.durationSec * 1000)}, script ${clock(d.scriptMs)}; not this scene's video\n`);
   }
   const sized = { [streams.RULE34VIDEO_HOST]: rule34video, [streams.PMVHAVEN_HOST]: pmvhaven };
-  for (const sc of plan.scenes) {
+  for (const sc of post.scenes) {
     const site = sized[sc.video.host];
     if (!site || sc.video.size > 0) continue;
     let size = 0;
     try { size = await site.probeSize(sc.video); } catch { /* size unknown */ }
     sc.video = { ...sc.video, size };
   }
-  await addScenePreviews(api, pacer, plan.scenes, scripts);
-  return plan;
+  await addScenePreviews(api, pacer, post.scenes, scripts);
+  return post;
 }
 
 // ── Scan ────────────────────────────────────────────────────────────────
@@ -573,33 +592,25 @@ async function scan(opts, { api, userData, config, incoming }) {
         await pacer.wait();
         data = await api.getTopicData(t.id);
       }
-      const op = data?.post_stream?.posts?.[0];
-      if (!op) { process.stderr.write(`! ${t.id} unreadable\n`); continue; }
-      if (lib.isBlockedCreator({ author: op.username })) { verdict('blocked'); continue; }
-      const cooked = op.cooked || '';
-      const text = cooked.replace(/<[^>]+>/g, ' ');
-      const first = lib.judgeFirstPost(t, text);
-      if (!first.ok) { verdict(first.reason); continue; }
-      let files, hosts, hostDown;
-      const scripts = new Map();
-      try { ({ files, hosts, hostDown } = await topicFiles(api, pacer, t.id, cooked, t.title, t.tags, scripts, s.vr)); } catch (err) {
+      if (!data?.post_stream?.posts?.[0]) { process.stderr.write(`! ${t.id} unreadable\n`); continue; }
+      let post;
+      try { post = await judgePost(api, pacer, t, data, { vr: s.vr, libraryVideos: library.videos }); } catch (err) {
         if (err instanceof RateLimitedError || err instanceof SessionExpiredError) throw err;
         process.stderr.write(`! ${t.id} ${err.message}\n`);
         continue;
       }
-      const plan = await planTopic(api, pacer, t.id, files, { vr: s.vr, libraryVideos: library.videos, scripts });
-      // Scripts and videos packed in archives: the post's archives are scenes (unpacked at --fetch).
-      const scenes = plan.scenes.length ? plan.scenes : lib.archiveScenes(files);
+      if (!post.ok) { verdict(post.reason); continue; }
+      const { scenes, hosts, first, author } = post;
       // A video host (rule34video, SexLikeReal) refused or failed (not 404): no verdict, so the post stays pending and the next run reads it again.
-      if (!scenes.length && hostDown) { process.stderr.write(`! ${t.id} ${hosts.filter((h) => h.endsWith('(unreadable)')).join(', ') || 'video host unreachable'}: left for the next run\n`); continue; }
-      if (!scenes.length) { verdict(plan.inLibrary > 0 ? 'in-library' : 'no-video'); continue; }
-      const author = op.username;
+      if (!scenes.length && post.hostDown) { process.stderr.write(`! ${t.id} ${hosts.filter((h) => h.endsWith('(unreadable)')).join(', ') || 'video host unreachable'}: left for the next run\n`); continue; }
+      if (!scenes.length) { verdict(post.inLibrary > 0 ? 'in-library' : 'no-video'); continue; }
       const creator = lib.canonicalArtist(author);
       const artistInLibrary = s.artist || (library.creators.has(creator.toLowerCase()) ? creator : null);
       const favourite = s.favourite || live.favouriteIn([author], favourites);
       fresh.push(makeCandidate({ t, s, author, artistInLibrary, favourite, hosts, scenes, first }, scoring));
       verdict('candidate');
-      process.stderr.write(`✓ ${t.id} ${t.title.slice(0, 70)}\n`);
+      const replies = lib.replyNote(scenes);
+      process.stderr.write(`✓ ${t.id} ${t.title.slice(0, 70)}${replies && ` (${replies})`}\n`);
     }
   } finally {
     // Progress survives a rate limit or an expired session: the next run
@@ -645,27 +656,20 @@ async function addPicked(opts, { api, userData, config, incoming }) {
     for (const id of opts.add) {
       await pacer.wait();
       const data = await api.getTopicData(id);
-      const op = data?.post_stream?.posts?.[0];
-      if (!op) { console.log(`✗ ${id}: unreadable`); continue; }
+      if (!data?.post_stream?.posts?.[0]) { console.log(`✗ ${id}: unreadable`); continue; }
       const t = lib.listedTopic(id, data);
       if (data.category_id !== lib.FREE_SCRIPTS_CATEGORY) { console.log(`✗ ${id} ${t.title}: not in Free Scripts`); continue; }
       const s = lib.screenPick(t, { knownTopics, creators: [...library.creators], sceneNames: library.sceneNames, favourites });
       if (!s.ok) { console.log(`✗ ${id} ${t.title}: ${s.reason}`); continue; }
-      if (lib.isBlockedCreator({ author: op.username })) { console.log(`✗ ${id} ${t.title}: blocked creator`); continue; }
-      const cooked = op.cooked || '';
-      const first = lib.judgeFirstPost(t, cooked.replace(/<[^>]+>/g, ' '));
-      if (!first.ok) { console.log(`✗ ${id} ${t.title}: ${first.reason}`); continue; }
-      let files, hosts, hostDown;
-      const scripts = new Map();
-      try { ({ files, hosts, hostDown } = await topicFiles(api, pacer, id, cooked, t.title, t.tags, scripts, s.vr)); } catch (err) {
+      let post;
+      try { post = await judgePost(api, pacer, t, data, { vr: s.vr, libraryVideos: library.videos }); } catch (err) {
         if (err instanceof RateLimitedError || err instanceof SessionExpiredError) throw err;
         console.log(`✗ ${id} ${t.title}: ${err.message}`);
         continue;
       }
-      const plan = await planTopic(api, pacer, id, files, { vr: s.vr, libraryVideos: library.videos, scripts });
-      const scenes = plan.scenes.length ? plan.scenes : lib.archiveScenes(files);
-      if (!scenes.length) { console.log(`✗ ${id} ${t.title}: ${hostDown ? `${hosts.filter((h) => h.endsWith('(unreadable)')).join(', ') || 'video host unreachable'}, try again later` : plan.inLibrary > 0 ? 'in-library' : 'no-video'}`); continue; }
-      const author = op.username;
+      if (!post.ok) { console.log(`✗ ${id} ${t.title}: ${post.reason === 'blocked' ? 'blocked creator' : post.reason}`); continue; }
+      const { scenes, hosts, hostDown, first, author } = post;
+      if (!scenes.length) { console.log(`✗ ${id} ${t.title}: ${hostDown ? `${hosts.filter((h) => h.endsWith('(unreadable)')).join(', ') || 'video host unreachable'}, try again later` : post.inLibrary > 0 ? 'in-library' : 'no-video'}`); continue; }
       const creator = lib.canonicalArtist(author);
       const artistInLibrary = s.artist || (library.creators.has(creator.toLowerCase()) ? creator : null);
       const favourite = s.favourite || live.favouriteIn([author], favourites);
@@ -673,7 +677,8 @@ async function addPicked(opts, { api, userData, config, incoming }) {
       lib.markTopic(state, id, 'candidate', Date.now(), lib.RULES_VERSION, lib.postInfo(t, data));
       const kind = scenes.every((sc) => sc.packed) ? 'packed in archives' : scenes.some((sc) => sc.axes.length) ? 'multi-axis' : 'single-axis';
       const on = [...new Set(scenes.map((sc) => sc.video.host).filter(Boolean))].join('+');
-      console.log(`✓ ${id} ${t.title} (${scenes.length} ${scenes.every((sc) => sc.packed) ? 'archive' : 'video'}${scenes.length > 1 ? 's' : ''}, ${kind}${on ? `, ${on}` : ''})`);
+      const replies = lib.replyNote(scenes);
+      console.log(`✓ ${id} ${t.title} (${scenes.length} ${scenes.every((sc) => sc.packed) ? 'archive' : 'video'}${scenes.length > 1 ? 's' : ''}, ${kind}${on ? `, ${on}` : ''}${replies && `, ${replies}`})`);
     }
   } finally {
     writeScoutState(userData, state);
@@ -1002,7 +1007,8 @@ async function fetchPass(queue, { api, userData, incoming, staging, manualDir, p
         if (why === null) { r.generated++; note = ' + twist checked'; } else note = ` (twist generation failed: ${why})`;
       }
       const kind = c.favourite && c.live ? ` [favourite: ${c.favourite}]` : '';
-      console.log(`${now()} ✓ ${u.name}${kind}${note}${got === 'local' ? ' (from Downloads)' : ''}`);
+      const reply = lib.replyNote([sc]);
+      console.log(`${now()} ✓ ${u.name}${kind}${note}${got === 'local' ? ' (from Downloads)' : ''}${reply && ` (${reply})`}`);
       r.ok++;
     } catch (err) {
       // Not logged in to vrbangers.com: every later VRBangers scene would fail the same way.

@@ -220,8 +220,6 @@ a.badge { color: var(--fg); }
 }
 .empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
   gap: 8px; color: var(--muted); text-align: center; padding: 20px; }
-.empty .older { font: inherit; font-weight: 600; color: var(--fg); background: var(--panel); border: 1px solid var(--line);
-  border-radius: 10px; padding: 10px 16px; cursor: pointer; }
 /* An empty download tab: the scan jobs that bring new cards, their next run and Scan now. */
 .jobs { display: flex; flex-direction: column; gap: 6px; align-items: stretch; min-width: min(100%, 340px); }
 .job { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 8px; background: var(--row);
@@ -319,7 +317,8 @@ const BATCH = 20;
 const REFILL_AT = 5;
 // The deal's order: score plus a bonus for new cards (the server's swipeDeck.recency), each
 // shifted by up to ±2 for this seed (deck.rs JITTER); Shuffle (or a page reload) deals a new
-// order. Every swipe tab deals the last year; Load older (when it runs out) goes a year further back.
+// order. Every swipe tab deals the last year first and, while that holds fewer than 100 cards,
+// goes on with the best older ones (deck.rs DECK_YEARS, DECK_MIN): swipes make room for more.
 const newSeed = () => Math.floor(Math.random() * 2 ** 32);
 let seed = newSeed();
 let generation = 0;     // bumped by Refresh / Shuffle / a tab change: answers to older deck requests are dropped
@@ -363,9 +362,6 @@ const TAB_JOBS = {
 const SOURCE_NAMES = { eroscripts: 'EroScripts', slr: 'SLR', vrb: 'VRBangers', pmvhaven: 'PMVHaven', faptap: 'FapTap' };
 const SITE_NAMES = { vrbangers: 'VRBangers', vrconk: 'VRConk', eroscripts: 'EroScripts', faptap: 'FapTap' };
 const sourceName = (c) => SITE_NAMES[c.site] || SOURCE_NAMES[sourceOf(c)] || sourceOf(c);
-// Years back a tab deals (`years`), when Load older asked for more than its default (the last
-// year, deck.rs DECK_YEARS); 0 = every card. This visit only.
-const yearsBack = {};
 const $ = (id) => document.getElementById(id);
 const deckEl = $('deck');
 
@@ -393,7 +389,7 @@ let markedBytes = 0;    // Free space: their size
 let backendPort = null; // Free space: thumbnails come from the app's backend
 let image = 0;          // the top card's image
 let loading = false;
-let exhausted = false;  // the server has no card beyond the queue
+let exhausted = false;  // the deal has no card beyond the queue (a swipe may bring an older one in)
 let loadError = null;
 let loaded = false;    // the first deck arrived
 let since = null;      // counter changes since the deck request in flight was sent
@@ -1265,7 +1261,10 @@ async function startJob(e) {
 
 function renderCounter() {
   const marked = deletes(stack) ? ` · ${wanted} marked · ${fmtBytes(markedBytes)}` : ` · ${wanted} wanted`;
-  $('counter').textContent = loaded ? `${remaining}${stack === 'dupes' ? ' pairs' : ''} left${marked}` : 'Loading…';
+  // "100+": older cards wait behind this deal and join it as swipes make room.
+  const plus = lastDeck && lastDeck.older ? '+' : '';
+  $('counter').textContent = loaded ? `${remaining}${plus}${stack === 'dupes' ? ' pairs' : ''} left${marked}` : 'Loading…';
+  $('counter').title = plus ? 'Older cards join the deck as you swipe' : '';
   $('undo').disabled = !undoStack.length;
   $('skip').disabled = !queue.length;
   $('nope').disabled = $('like').disabled = $('distinct').disabled = !queue.length || swipeBlocked();
@@ -1299,8 +1298,7 @@ function render(enterFrom) {
         el('span', {}, (wanted ? 'Delete the marked copies above, or undo a swipe. ' : '')
           + (lastDeck ? `Pairs under ${Math.round(lastDeck.floorConfidence)}% confidence aren't shown.` : '')),
         el('span', {}, 'The duplicate check after each download run measures frames of same-length videos, which makes the confidence surer.')]
-      : [`Nothing left to swipe on ${STACK_NAMES[stack]}${lastDeck && lastDeck.years ? ` from the last ${lastDeck.years === 1 ? 'year' : lastDeck.years + ' years'}` : ''}.`,
-        lastDeck && lastDeck.older ? el('button', { type: 'button', class: 'older', onclick: loadOlder }, olderLabel(lastDeck.older)) : null,
+      : [`Nothing left to swipe on ${STACK_NAMES[stack]}.`,
         el('span', {}, 'New cards come from these scans:'),
         jobsNode(TAB_JOBS[stack])];
     // replaceChildren would print a null as "null".
@@ -1527,6 +1525,8 @@ function swipe(dir, dy) {
     render();
     toast('Swipe not saved: ' + e.message);
   });
+  // The swipe made room in the deal: while it leaves older cards out, the next one joins.
+  if (lastDeck && lastDeck.older) exhausted = false;
   if (queue.length <= REFILL_AT) more();
 }
 
@@ -1609,8 +1609,7 @@ function more() {
   // The cards this page holds (on screen or skipped), as <source>:<id>: the server leaves them out.
   const held = [...queue, ...skipped].map(keyOf).join(',');
   serial(async () => {
-    const years = yearsBack[stack] == null ? '' : `&years=${yearsBack[stack]}`;
-    const res = await fetch(`api/deck?stack=${stack}&limit=${BATCH}&seed=${seed}${years}&exclude=${held}`, { cache: 'no-store' });
+    const res = await fetch(`api/deck?stack=${stack}&limit=${BATCH}&seed=${seed}&exclude=${held}`, { cache: 'no-store' });
     if (!res.ok) throw new Error((await res.text()).trim() || res.status);
     return res.json();
   }).then((d) => {
@@ -1674,17 +1673,6 @@ function reload() {
   loadError = null;
   more();
   render();
-}
-
-/** The Load-older button: the next window back (`older.years`; 0 = every card, undated ones too). */
-function olderLabel(older) {
-  const n = `${older.count} more card${older.count === 1 ? '' : 's'}`;
-  return older.years ? `Load older: up to ${older.years} years back (${n})` : `Load the cards without a date (${n})`;
-}
-
-function loadOlder() {
-  yearsBack[stack] = lastDeck.older.years;
-  reload();
 }
 
 /** A card's recency bonus for the score's hover (it ranks the card, it isn't in the score). */

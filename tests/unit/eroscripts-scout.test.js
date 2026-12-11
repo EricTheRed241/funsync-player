@@ -4,8 +4,8 @@
  */
 // npm run eroscripts:scout — which free posts qualify, how a post's scripts
 // pair with its video files, and the library source update
-// (scripts/eroscripts-scout-lib.mjs). No forum, MEGA or pixeldrain.
-import { describe, it, expect } from 'vitest';
+// (scripts/eroscripts-scout-lib.mjs). No forum, MEGA or pixeldrain: replies come from a faked forum.
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
   screenTopic, hasExcludedText, scriptDurationMs, scoreCandidate, scriptParts, matchScore, planScenes,
   videoPreference, creatorFolder, sceneTitle, retitlePlan, remapPaths, downloadQueue, addLibrarySource, coreName, normName, sameVideo,
@@ -15,7 +15,9 @@ import {
   manualDownloads, manualListText, findLocalCopy, archiveScenes, unpackedScenes, isArchiveName, megaKeyOk, sceneNameOf, vrbangersSceneName, leaveOutSlr,
   scriptPreview, mainScriptOf, candidatesMissingPreview, HEAT_BINS, IMAGES_VERSION, creatorWants, nextFetchUnit, HOST_SLOTS,
   megaBandwidthUntil, permanentFailure, pixeldrainFileId, withPixeldrainCaptcha, feedSince, scoutStatus,
+  judgePost, topicReplies, replyNote, sceneSidecar, REPLY_CAP,
 } from '../../scripts/eroscripts-scout-lib.mjs';
+import { RateLimitedError } from '../../scripts/eroscripts-sync-lib.mjs';
 import { SLR_HOST } from '../../scripts/slr-host.mjs';
 import { MIN_VIDEO_MS, RANKING, FEED_TAGS } from '../../shared/content-preferences.js';
 import { DEFAULT_TAG_SCORES as D } from '../../shared/preference-score.js';
@@ -304,6 +306,10 @@ describe('matchScore', () => {
   it('does not pair scenes that only share the creator and a word', () => {
     expect(matchScore('[Sodeno19] Xianyun - Library', '[Sodeno19] Rosaria - Library.mp4')).toBe(0);
   });
+
+  it('pairs names that differ only in where their words break', () => {
+    expect(matchScore('memeShoulder Boulders', '[meme]Shoulder Boulders.mp4')).toBe(1);
+  });
 });
 
 describe('library names', () => {
@@ -325,8 +331,8 @@ describe('library names', () => {
 });
 
 describe('planScenes', () => {
-  it('pairs each script set with its own video and leaves a set without one out', () => {
-    const { scenes } = planScenes({
+  it('pairs each script set with its own video and leaves a set without one out, as open', () => {
+    const { scenes, open } = planScenes({
       scripts: files('Widowmaker Doll.funscript', 'Widowmaker Doll.twist.funscript', 'D.va Doll.funscript', 'D.va Doll.roll.funscript',
         '[Reinamation] - Overwatch Fuck Doll Compilation.funscript'),
       videos: vids('Widowmaker Doll.mp4', '[Reinamation] - Overwatch Fuck Doll Compilation.mp4'),
@@ -336,6 +342,7 @@ describe('planScenes', () => {
       ['[Reinamation] - Overwatch Fuck Doll Compilation', '[Reinamation] - Overwatch Fuck Doll Compilation.mp4'],
     ]);
     expect(scenes[0].axes).toEqual(['twist']);
+    expect(open).toEqual(['D.va Doll']);
   });
 
   it('merges bracket variants of one script set and keeps the first file per axis', () => {
@@ -379,13 +386,13 @@ describe('planScenes', () => {
     expect(scenes.map((s) => s.video.name)).toEqual(['Portfolio Part 1 - 4k120fps.mp4']);
   });
 
-  it('skips scenes whose video is already in the library', () => {
+  it('skips scenes whose video is already in the library, without leaving them open', () => {
     const r = planScenes({
       scripts: files('Anjbgo - 01 Remake Hello venus First Edition.funscript'),
       videos: vids('Anjbgo - 01 Remake Hello venus First Edition_VR_75Mbps.mp4'),
       libraryVideos: [coreName('Anjbgo - 01 Remake Hello venus First Edition.mp4')],
     });
-    expect(r).toEqual({ scenes: [], inLibrary: 1 });
+    expect(r).toEqual({ scenes: [], inLibrary: 1, open: [] });
   });
 });
 
@@ -1189,5 +1196,175 @@ describe('permanentFailure', () => {
     expect(permanentFailure('pixeldrain: HTTP 403 (download it by hand: --manual-list)')).toBeNull();
     expect(permanentFailure("can't unpack a.rar (unar: not installed; bsdtar: Unrecognized archive format); brew install unar")).toBeNull();
     expect(permanentFailure('fetch failed')).toBeNull();
+  });
+});
+
+describe('videos linked in replies', () => {
+  const T = { id: 7, title: 'Mira - Rooftop Ride', tags: ['animation', 'riding'] };
+  const link = (url) => `<a href="${url}">link</a>`;
+  /** A link to a file on the fake file host. */
+  const file = (name) => link(`https://files.test/${encodeURIComponent(name)}`);
+  /** A link to a page of `seconds` on the fake streaming site. */
+  const page = (seconds, title) => link(`https://tube.test/${seconds}/${encodeURIComponent(title)}`);
+  const scriptPost = ['Mira', `My new script ${file('Rooftop Ride.funscript')}`];
+
+  const realFetch = globalThis.fetch;
+  afterEach(() => { globalThis.fetch = realFetch; });
+
+  /** The faked forum: `posts` (`[username, html]`, the first post first) as a topic payload with its first 20, the rest served by id; `refuse`: every request answers that status. */
+  function forum(posts, refuse) {
+    const all = posts.map(([username, cooked], i) => ({ id: 500 + i, post_number: i + 1, username, cooked }));
+    const asked = [];
+    globalThis.fetch = vi.fn(async (url) => {
+      const ids = [...decodeURIComponent(String(url)).matchAll(/post_ids\[\]=(\d+)/g)].map((m) => Number(m[1]));
+      asked.push(ids);
+      if (refuse) return { ok: false, status: refuse, text: async () => '' };
+      return { ok: true, status: 200, text: async () => JSON.stringify({ post_stream: { posts: all.filter((p) => ids.includes(p.id)) } }) };
+    });
+    return { data: { post_stream: { posts: all.slice(0, 20), stream: all.map((p) => p.id) } }, asked };
+  }
+
+  /** judgePost over the faked forum and hosts. `read`: the posts whose links were looked up, in order; `asked`: the post ids of each forum request. */
+  async function judge(posts, { topic = T, lengths = {}, libraryVideos = [], refuse = 0 } = {}) {
+    const { data, asked } = forum(posts, refuse);
+    const { EroScriptsAPI } = await import('../../shared/eroscripts-api.js');
+    const pacer = { waits: 0, wait: async () => { pacer.waits += 1; } };
+    const read = [];
+    const post = await judgePost(topic, data, {
+      libraryVideos,
+      loadReplies: () => topicReplies(new EroScriptsAPI(), pacer, topic.id, data),
+      scriptMs: async (f) => lengths[f.name] ?? null,
+      linkedFiles: async (html, reply) => {
+        read.push(reply ? reply.number : 1);
+        const files = [];
+        for (const [, url] of html.matchAll(/href="(https:\/\/[^"]+)"/g)) {
+          const onHost = url.match(/^https:\/\/files\.test\/(.+)$/);
+          const onTube = url.match(/^https:\/\/tube\.test\/(\d+)\/(.+)$/);
+          if (onHost) files.push({ name: decodeURIComponent(onHost[1]), size: 1e8, host: 'mega', url });
+          if (onTube) files.push({ name: `${decodeURIComponent(onTube[2])}.mp4`, size: 1e8, host: 'rule34video', url, duration: Number(onTube[1]) });
+        }
+        return { files, hosts: [], hostDown: html.includes('https://down.test/') };
+      },
+    });
+    return { post, asked, read, waits: pacer.waits };
+  }
+  const scenesOf = (post) => post.scenes.map((sc) => [sc.base, sc.video.name, sc.fromReply]);
+
+  it('takes a post\'s only video from its author\'s reply, as it would from the first post, and records the reply', async () => {
+    const { post, asked } = await judge([scriptPost, ['Fan', '<p>thanks!</p>'], ['Mira', `forgot the video ${file('final_export_v2.mp4')}`]]);
+    expect(scenesOf(post)).toEqual([['Rooftop Ride', 'final_export_v2.mp4', 3]]);
+    expect(post.scenes[0].video).toMatchObject({ fromReply: 3, replyBy: 'Mira' });
+    expect(replyNote(post.scenes)).toBe('video from reply #3 by Mira');
+    expect(sceneSidecar({ id: 7, scenes: post.scenes }, post.scenes[0].video, 'Mira - Rooftop Ride.mp4', 'T')).toMatchObject({ fromReply: 3, replyBy: 'Mira' });
+    // The topic payload already held every reply.
+    expect(asked).toEqual([]);
+  });
+
+  it('takes a video someone else links when it names the script, and ignores one that doesn\'t without turning the post down', async () => {
+    const named = await judge([scriptPost, ['Fan', `mirror ${file('Rooftop Ride 1080p.mp4')}`]]);
+    expect(scenesOf(named.post)).toEqual([['Rooftop Ride', 'Rooftop Ride 1080p.mp4', 2]]);
+    const other = await judge([scriptPost, ['Fan', `my favourite of hers ${file('Beach Day.mp4')}`]]);
+    expect(other.post).toMatchObject({ ok: true, scenes: [], inLibrary: 0 });
+  });
+
+  it('pairs a lone script named by an id with someone else\'s video that names the post', async () => {
+    const idPost = ['Mira', file('4696079.funscript')];
+    expect(scenesOf((await judge([idPost, ['Fan', file('Rooftop Ride (Mira) 4K.mp4')]])).post)).toEqual([['4696079', 'Rooftop Ride (Mira) 4K.mp4', 2]]);
+    expect((await judge([idPost, ['Fan', file('Beach Day (Mira) 4K.mp4')]])).post.scenes).toEqual([]);
+  });
+
+  it('takes a streaming page someone else links only when its length fits the script', async () => {
+    const lengths = { 'Rooftop Ride.funscript': 300_000 };
+    const fits = await judge([scriptPost, ['Fan', `source: ${page(302, 'Night on the roof')}`]], { lengths });
+    expect(fits.post.scenes.map((sc) => [sc.video.host, sc.video.name, sc.fromReply])).toEqual([['rule34video', 'Night on the roof.mp4', 2]]);
+    const teaser = await judge([scriptPost, ['Fan', page(95, 'Rooftop Ride')]], { lengths });
+    expect(teaser.post.scenes).toEqual([]);
+    expect(teaser.post.dropped).toEqual([{ url: 'https://tube.test/95/Rooftop%20Ride', durationSec: 95, scriptMs: 300_000 }]);
+  });
+
+  it('leaves the replies unread when the first post has the video', async () => {
+    const mirrors = Array.from({ length: 60 }, (_, i) => ['Fan', file(`Rooftop Ride mirror ${i}.mp4`)]);
+    const { post, asked, read } = await judge([['Mira', file('Rooftop Ride.funscript') + file('Rooftop Ride.mp4')], ...mirrors]);
+    expect(scenesOf(post)).toEqual([['Rooftop Ride', 'Rooftop Ride.mp4', undefined]]);
+    expect(replyNote(post.scenes)).toBe('');
+    expect(asked).toEqual([]);
+    expect(read).toEqual([1]);
+  });
+
+  it('leaves the replies unread while the first post offers archives or one of its video hosts is down', async () => {
+    const reply = ['Fan', file('Rooftop Ride.mp4')];
+    const packed = await judge([['Mira', file('Rooftop Ride.funscript') + file('Rooftop Ride pack.rar')], reply]);
+    expect(packed.post.scenes).toMatchObject([{ packed: true, video: { name: 'Rooftop Ride pack.rar' } }]);
+    expect(packed.read).toEqual([1]);
+    const down = await judge([['Mira', file('Rooftop Ride.funscript') + link('https://down.test/video/1')], reply]);
+    expect(down.post).toMatchObject({ scenes: [], hostDown: true });
+    expect(down.read).toEqual([1]);
+  });
+
+  it('fills only the script sets the first post leaves without a video; scripts never come from replies', async () => {
+    const first = ['Mira', file('Rooftop Ride.funscript') + file('Rooftop Ride.mp4') + file('Poolside Tease.funscript')];
+    const reply = ['Fan', file('Rooftop Ride.mp4') + file('Poolside Tease.mp4') + file('Poolside Tease.twist.funscript') + file('Garden Party.funscript') + file('Garden Party.mp4')];
+    const { post } = await judge([first, reply]);
+    expect(scenesOf(post)).toEqual([['Rooftop Ride', 'Rooftop Ride.mp4', undefined], ['Poolside Tease', 'Poolside Tease.mp4', 2]]);
+    expect(post.scenes[1].axes).toEqual([]);
+  });
+
+  it('leaves a script set alone once a first-post streaming page took it by length', async () => {
+    const lengths = { 'Rooftop Ride.funscript': 300_000, 'Poolside Tease.funscript': 200_000 };
+    const first = ['Mira', file('Rooftop Ride.funscript') + file('Poolside Tease.funscript') + page(301, 'Night on the roof')];
+    const { post } = await judge([first, ['Fan', file('Rooftop Ride.mp4') + file('Poolside Tease.mp4')]], { lengths });
+    expect(scenesOf(post)).toEqual([['Rooftop Ride', 'Night on the roof.mp4', undefined], ['Poolside Tease', 'Poolside Tease.mp4', 2]]);
+  });
+
+  it('takes no second video for a script the post offers again under another name', async () => {
+    const first = ['Mira', file('Rooftop Ride.funscript') + file('Rooftop Ride.mp4') + file('night-on-the-roof-mira_1080p.funscript')];
+    const reply = ['Fan', page(301, 'Night on the roof [mira]')];
+    const twin = await judge([first, reply], { lengths: { 'Rooftop Ride.funscript': 300_000, 'night-on-the-roof-mira_1080p.funscript': 300_000 } });
+    expect(scenesOf(twin.post)).toEqual([['Rooftop Ride', 'Rooftop Ride.mp4', undefined]]);
+    const another = await judge([first, reply], { lengths: { 'Rooftop Ride.funscript': 250_000, 'night-on-the-roof-mira_1080p.funscript': 300_000 } });
+    expect(scenesOf(another.post)).toEqual([['Rooftop Ride', 'Rooftop Ride.mp4', undefined], ['night-on-the-roof-mira_1080p', 'Night on the roof [mira].mp4', 2]]);
+  });
+
+  it('prefers the author\'s reply to an earlier one by someone else, and looks no further once every script has its video', async () => {
+    const { post, read } = await judge([scriptPost, ['Fan', file('Rooftop Ride (fan upscale).mp4')], ['Mira', file('Rooftop Ride.mp4')]]);
+    expect(scenesOf(post)).toEqual([['Rooftop Ride', 'Rooftop Ride.mp4', 3]]);
+    expect(read).toEqual([1, 3]);
+  });
+
+  it('looks a link up once, however often the thread repeats it, and never in a quote', async () => {
+    const quote = `<aside class="quote" data-username="Fan" data-post="2"><blockquote>${file('Rooftop Ride.mp4')}</blockquote></aside><p>dead link?</p>`;
+    const { post, read } = await judge([scriptPost, ['Fan', file('Beach Day.mp4')], ['Bob', quote], ['Cat', `same as above ${file('Beach Day.mp4')}`]]);
+    expect(read).toEqual([1, 2]);
+    expect(post.scenes).toEqual([]);
+  });
+
+  it('counts a reply\'s video the library already has as in the library', async () => {
+    const { post } = await judge([scriptPost, ['Fan', file('Rooftop Ride.mp4')]], { libraryVideos: [coreName('Rooftop Ride')] });
+    expect(post).toMatchObject({ ok: true, scenes: [], inLibrary: 1 });
+  });
+
+  it('screens the first post only: an excluded word in a reply doesn\'t turn the post down', async () => {
+    const reply = ['Fan', `<p>is this the loli edit?</p>${file('Rooftop Ride.mp4')}`];
+    expect(scenesOf((await judge([scriptPost, reply])).post)).toEqual([['Rooftop Ride', 'Rooftop Ride.mp4', 2]]);
+    expect((await judge([['Mira', `<p>the loli edit</p>${file('Rooftop Ride.funscript')}`], reply])).post).toEqual({ ok: false, reason: 'excluded' });
+  });
+
+  it('in a long thread reads the replies the topic came with and the newest ones, REPLY_CAP in all, one paced request per 20', async () => {
+    const posts = [scriptPost, ...Array.from({ length: 249 }, () => ['Fan', '<p>nice</p>'])];
+    posts[100] = ['Fan', file('Rooftop Ride (old mirror).mp4')];
+    posts[249] = ['Fan', `reupload ${file('Rooftop Ride.mp4')}`];
+    const { post, asked, waits } = await judge(posts);
+    // 19 replies came with the topic; the newest 81 (posts 170 to 250) are fetched, so the reply that bumped the topic is read.
+    expect(asked.map((ids) => ids.length)).toEqual([20, 20, 20, 20, 1]);
+    expect(asked.flat()).toHaveLength(REPLY_CAP - 19);
+    expect(Math.min(...asked.flat())).toBe(500 + 169);
+    expect(waits).toBe(5);
+    expect(scenesOf(post)).toEqual([['Rooftop Ride', 'Rooftop Ride.mp4', 250]]);
+  });
+
+  it('gives no verdict when the forum refuses a page of replies', async () => {
+    const posts = [scriptPost, ...Array.from({ length: 30 }, () => ['Fan', '<p>nice</p>'])];
+    await expect(judge(posts, { refuse: 429 })).rejects.toBeInstanceOf(RateLimitedError);
+    await expect(judge(posts, { refuse: 502 })).rejects.toThrow('Failed to load replies (502)');
   });
 });

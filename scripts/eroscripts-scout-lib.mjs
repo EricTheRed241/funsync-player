@@ -114,7 +114,8 @@ const digitWords = (s) => s.split(' ').filter((w) => /^\d+$/.test(w));
 
 /**
  * How well a video file name matches a script base, 0..1 (0 = not this
- * video). Same core name is 1; numbers must agree (Part 1 is not Part 2,
+ * video). Same core name is 1, spacing aside (`[meme]Shoulder Boulders` is
+ * `memeShoulder Boulders`); numbers must agree (Part 1 is not Part 2,
  * 7 is not 17); then containment of a long enough name, then ≥ 75 % of the
  * base's words.
  */
@@ -122,7 +123,7 @@ export function matchScore(base, videoName) {
   const b = coreName(base);
   const v = coreName(videoName);
   if (!b || !v) return 0;
-  if (b === v) return 1;
+  if (b === v || b.replaceAll(' ', '') === v.replaceAll(' ', '')) return 1;
   const vWords = new Set(v.split(' '));
   if (digitWords(b).some((n) => !vWords.has(n))) return 0;
   if (Math.min(b.length, v.length) >= 6 && (v.includes(b) || b.includes(v))) return 0.95;
@@ -403,17 +404,22 @@ export function videoPreference(name, size, vr) {
  * become one scene, which takes the best of both sets' videos. Each group
  * with a main script takes its best-matching video, best matches first, and
  * each video (all its encodes) pairs with one group only. A post with a
- * single script set whose videos don't name it takes its best video.
- * Handy-only scripts are ignored.
+ * single script set whose videos don't name it takes its best video; with
+ * `unnamed` false (videos others than the author link in replies) only one
+ * that names the post (`title`).
+ * Handy-only scripts are ignored. `open` lists the sets (by base) left
+ * without a video: no scene, and not in the library either.
  *
  * @param {object} o
  * @param {{name: string}[]} o.scripts
  * @param {{name: string, size?: number}[]} o.videos
  * @param {boolean} [o.vr]
  * @param {string[]} [o.libraryVideos] coreName of every library video
- * @returns {{scenes: {base, axes: string[], scripts: object[], video: object, match: number}[], inLibrary: number}}
+ * @param {boolean} [o.unnamed]
+ * @param {string} [o.title] the post's title
+ * @returns {{scenes: {base, axes: string[], scripts: object[], video: object, match: number}[], inLibrary: number, open: string[]}}
  */
-export function planScenes({ scripts, videos, vr = false, libraryVideos = [] }) {
+export function planScenes({ scripts, videos, vr = false, libraryVideos = [], unnamed = true, title = '' }) {
   const groups = new Map();
   for (const f of scripts) {
     const p = scriptParts(f.name);
@@ -440,13 +446,15 @@ export function planScenes({ scripts, videos, vr = false, libraryVideos = [] }) 
       if (m > 0) options.set(g, [...(options.get(g) || []), { v, m }]);
     }
   }
-  if (withMain.length === 1 && options.size === 0 && videos.length) {
-    options.set(withMain[0], videos.map((v) => ({ v, m: 0.5 })));
+  if (withMain.length === 1 && options.size === 0) {
+    const lone = videos.map((v) => ({ v, m: unnamed ? 0.5 : matchScore(title, v.name) })).filter((o) => o.m > 0);
+    if (lone.length) options.set(withMain[0], lone);
   }
 
   const best = (g) => Math.max(...options.get(g).map((o) => o.m));
   const used = new Set();
   const scenes = [];
+  const taken = new Set();
   let inLibrary = 0;
   for (const g of [...options.keys()].sort((a, b) => best(b) - best(a))) {
     const open = options.get(g).filter((o) => !used.has(coreName(o.v.name)));
@@ -455,11 +463,12 @@ export function planScenes({ scripts, videos, vr = false, libraryVideos = [] }) 
     const video = open.filter((o) => o.m === top).map((o) => o.v)
       .sort((a, b) => videoPreference(b.name, b.size, vr) - videoPreference(a.name, a.size, vr))[0];
     used.add(coreName(video.name));
+    taken.add(g);
     if (libraryVideos.some((l) => sameVideo(coreName(g.base), l) || sameVideo(coreName(video.name), l))) { inLibrary++; continue; }
     const axes = [...new Set(g.files.map((f) => f.axis).filter(Boolean))].sort();
     scenes.push({ base: g.base, axes, scripts: g.files, video, match: top });
   }
-  return { scenes, inLibrary };
+  return { scenes, inLibrary, open: withMain.filter((g) => !taken.has(g)).map((g) => g.base) };
 }
 
 /** Hosts whose "files" are a streaming site's video page in one quality (scripts/stream-hosts.mjs, scripts/vrbangers-host.mjs, scripts/slr-host.mjs, scripts/pornhub-host.mjs). */
@@ -478,17 +487,19 @@ export const STREAM_HOSTS = new Set([RULE34VIDEO_HOST, PMVHAVEN_HOST, VRBANGERS_
  * (page titles rarely name the script: `Yuffie's Interrogation Techniques`
  * for `FF - Yuffie Kisaragi (Hardcore)`): each page, in link order, takes the
  * set whose main script fits it, the one with the most axes when several do
- * (soft and hardcore versions of one video).
+ * (soft and hardcore versions of one video). `unnamed` and `title`
+ * (planScenes) only concern the pairing by name; a page that fits a set's
+ * length is its video.
  *
  * @param {Parameters<typeof planScenes>[0] & {scriptMs: (file: object) => Promise<number|null>}} o
  * @returns {Promise<ReturnType<typeof planScenes> & {dropped: {url: string, durationSec: number, scriptMs: number}[]}>}
  */
-export async function planWithStreams({ scripts, videos, vr = false, libraryVideos = [], scriptMs }) {
+export async function planWithStreams({ scripts, videos, vr = false, libraryVideos = [], scriptMs, unnamed = true, title = '' }) {
   let pool = videos;
   const dropped = [];
   let plan;
   for (;;) {
-    plan = planScenes({ scripts, videos: pool, vr, libraryVideos });
+    plan = planScenes({ scripts, videos: pool, vr, libraryVideos, unnamed, title });
     const bad = new Set();
     for (const sc of plan.scenes) {
       if (!STREAM_HOSTS.has(sc.video.host) || !(sc.video.duration > 0)) continue;
@@ -525,6 +536,7 @@ export async function planWithStreams({ scripts, videos, vr = false, libraryVide
   }
   const scenes = [...plan.scenes];
   let { inLibrary } = plan;
+  let left = plan.open;
   for (const variants of pages.values()) {
     const fits = open.filter((s) => durationMatches(variants[0].duration, s.ms)).sort((a, b) => b.axes - a.axes);
     if (!fits.length) continue;
@@ -532,8 +544,164 @@ export async function planWithStreams({ scripts, videos, vr = false, libraryVide
     const sub = planScenes({ scripts: fits[0].files, videos: variants, vr, libraryVideos });
     scenes.push(...sub.scenes);
     inLibrary += sub.inLibrary;
+    const key = keyOf(scriptParts(fits[0].files[0].name).base);
+    left = left.filter((base) => keyOf(base) !== key);
   }
-  return { scenes, inLibrary, dropped };
+  return { scenes, inLibrary, dropped, open: left };
+}
+
+// ── Replies ─────────────────────────────────────────────────────────────
+
+/**
+ * Replies read per topic for video links (api.getTopicReplies: those in the topic payload, then the newest).
+ * Measured 2026-12-11 on 100 `no-video` topics (60 created since 2026-10-01, 40 older): 28 had a video link on
+ * a host the scout downloads from in a reply (4 from the author, 24 only from others), 27 of them within the
+ * first 20 posts; the deepest such link was post 44, the longest thread 41 posts, 97 topics had at most 20.
+ * 100 reads every one of those threads whole, for at most 5 more forum requests in a long one.
+ */
+export const REPLY_CAP = 100;
+
+const QUOTE_RE = /<aside class="quote[\s\S]*?<\/aside>/g;
+const LINK_RE = /href="(https?:\/\/[^"]+)"/g;
+
+/**
+ * The replies worth reading for video links, the topic author's first, then everyone else's, each side in post
+ * order: `{number, by, own, html}`, `html` being the reply without the posts it quotes. A reply whose links were
+ * all in the first post or in a reply before it here is left out (a link repeated down the thread is read once).
+ *
+ * @param {{post_number: number, username: string, cooked?: string}[]} replies oldest first (api.getTopicReplies)
+ * @param {{author: string, firstHtml?: string}} o the topic's author and first post
+ */
+export function replyLinkPosts(replies, { author, firstHtml = '' }) {
+  const links = (html) => [...html.matchAll(LINK_RE)].map((m) => m[1]);
+  const seen = new Set(links(firstHtml));
+  const out = [];
+  for (const own of [true, false]) {
+    for (const r of replies) {
+      if ((r.username === author) !== own) continue;
+      const html = String(r.cooked || '').replace(QUOTE_RE, '');
+      const fresh = links(html).filter((u) => !seen.has(u));
+      if (!fresh.length) continue;
+      for (const u of fresh) seen.add(u);
+      out.push({ number: r.post_number, by: r.username, own, html });
+    }
+  }
+  return out;
+}
+
+/**
+ * `plan` (planWithStreams over a post's own files) with the script sets it left open filled from `videos`,
+ * files linked in replies (each with `fromReply`, the reply's post number). They are planned against all the
+ * post's scripts like first-post videos (planWithStreams: by name, a streaming page also by length), and only
+ * scenes for open sets are added, each with `fromReply`: the scenes `plan` has stay, and a reply's copy of a
+ * video one of them uses is left out. So is a scene whose main script is exactly as long as one that already
+ * has its video: the same script under another name (posts offer theirs named after each site's file), which
+ * would bring the same video twice. `unnamed` false (replies by others than the author) narrows planScenes'
+ * "one script set takes whatever video there is" to videos naming the post (`title`).
+ *
+ * @param {Awaited<ReturnType<typeof planWithStreams>>} plan
+ * @param {Parameters<typeof planWithStreams>[0]} o
+ * @returns {ReturnType<typeof planWithStreams>}
+ */
+export async function fillFromReplies(plan, { videos, ...o }) {
+  const have = new Set(plan.scenes.map((sc) => coreName(sc.video.name)));
+  const fill = await planWithStreams({ ...o, videos: videos.filter((v) => !have.has(coreName(v.name))) });
+  const open = new Set(plan.open);
+  const lengthOf = async (sc) => (mainScriptOf(sc) ? o.scriptMs(mainScriptOf(sc)) : null);
+  const scenes = [...plan.scenes];
+  let paired = null;
+  for (const sc of fill.scenes) {
+    if (!open.has(sc.base)) continue;
+    const ms = await lengthOf(sc);
+    if (ms != null) {
+      if (!paired) {
+        paired = new Set();
+        for (const own of plan.scenes) paired.add(await lengthOf(own));
+      }
+      if (paired.has(ms)) continue;
+      paired.add(ms);
+    }
+    scenes.push({ ...sc, fromReply: sc.video.fromReply });
+  }
+  return {
+    scenes,
+    inLibrary: plan.inLibrary + fill.inLibrary,
+    dropped: [...plan.dropped, ...fill.dropped],
+    open: fill.open.filter((base) => open.has(base)),
+  };
+}
+
+/**
+ * A topic's replies for judgePost (`api.getTopicReplies`, up to REPLY_CAP, each request after `pacer`). A rate
+ * limit or expired session becomes RateLimitedError / SessionExpiredError, replies that couldn't be loaded an Error.
+ */
+export async function topicReplies(api, pacer, topicId, data) {
+  const r = await api.getTopicReplies(topicId, data, { max: REPLY_CAP, wait: () => pacer.wait() });
+  if (r.rateLimited) throw new RateLimitedError();
+  if (r.authExpired) throw new SessionExpiredError();
+  if (r.error) throw new Error(r.error);
+  return r.replies;
+}
+
+/**
+ * Judge a post that passed the listing screen (screenTopic / screenPick), from its topic payload `data`.
+ *
+ * The content screen reads the first post only (blocked creator, judgeFirstPost); reply text is never screened.
+ * Scenes come from the first post's files (`linkedFiles(html, null)`; planWithStreams), else its archives
+ * (archiveScenes). Only when that leaves a script set without a video (`open`), no archive stands in and no
+ * video host of the first post was down, the replies are loaded (`loadReplies()`) and their video links
+ * (`linkedFiles(html, reply)`, reply = `{number, by, own}`, for each of replyLinkPosts) fill the open sets
+ * (fillFromReplies): the author's replies first, under the first post's rules; then, for sets still open,
+ * everyone else's, whose video must name the script set (or, when the post has one set, the post's title) or,
+ * a streaming page, fit its length. Scripts never come from replies, and a reply video that fails the checks
+ * is ignored. A reply's video carries `fromReply` (post number) and `replyBy` (poster), its scene `fromReply`.
+ *
+ * @param {{tags?: string[], title?: string}} t the listed post
+ * @param {object} data topic payload (api.getTopicData), first post present
+ * @param {object} o
+ * @param {boolean} [o.vr]
+ * @param {string[]} [o.libraryVideos]
+ * @param {(html: string, reply: object|null) => Promise<{files: object[], hosts: string[], hostDown: boolean}>} o.linkedFiles
+ * @param {() => Promise<object[]>} o.loadReplies the topic's replies, oldest first (topicReplies)
+ * @param {(file: object) => Promise<number|null>} o.scriptMs see planWithStreams
+ * @returns {Promise<{ok: false, reason: string} | {ok: true, first: object, author: string, scenes: object[], inLibrary: number,
+ *   dropped: object[], hosts: string[], hostDown: boolean}>} `hostDown`: a video host couldn't be read (first post or reply)
+ */
+export async function judgePost(t, data, { vr = false, libraryVideos = [], linkedFiles, loadReplies, scriptMs }) {
+  const op = data.post_stream.posts[0];
+  const author = op.username;
+  if (isBlockedCreator({ author })) return { ok: false, reason: 'blocked' };
+  const cooked = op.cooked || '';
+  const first = judgeFirstPost(t, cooked.replace(/<[^>]+>/g, ' '));
+  if (!first.ok) return first;
+  const own = await linkedFiles(cooked, null);
+  const hosts = new Set(own.hosts);
+  let { hostDown } = own;
+  const planning = { scripts: own.files.filter((f) => /\.funscript$/i.test(f.name)), vr, libraryVideos, scriptMs };
+  let plan = await planWithStreams({ ...planning, videos: own.files.filter((f) => isVideoName(f.name)) });
+  const packed = plan.scenes.length ? [] : archiveScenes(own.files);
+  if (plan.open.length && !packed.length && !hostDown) {
+    const replies = replyLinkPosts(await loadReplies(), { author, firstHtml: cooked });
+    for (const mine of [true, false]) {
+      if (!plan.open.length) break;
+      const videos = [];
+      for (const reply of replies.filter((r) => r.own === mine)) {
+        const got = await linkedFiles(reply.html, reply);
+        for (const h of got.hosts) hosts.add(h);
+        hostDown ||= got.hostDown;
+        for (const f of got.files) if (isVideoName(f.name)) videos.push({ ...f, fromReply: reply.number, replyBy: reply.by });
+      }
+      if (videos.length) plan = await fillFromReplies(plan, { ...planning, videos, unnamed: mine, title: t.title });
+    }
+  }
+  return { ok: true, first, author, scenes: plan.scenes.length ? plan.scenes : packed, inLibrary: plan.inLibrary, dropped: plan.dropped, hosts: [...hosts], hostDown };
+}
+
+/** For logs: `video from reply #4 by Mira` / `videos from replies #4 by Mira, #9 by Rook`; '' when every scene's video is the first post's. */
+export function replyNote(scenes) {
+  const from = scenes.filter((sc) => sc.fromReply);
+  const posts = [...new Map(from.map((sc) => [sc.fromReply, sc.video.replyBy])).entries()].map(([n, by]) => `#${n} by ${by}`);
+  return posts.length ? `video${from.length > 1 ? 's' : ''} from repl${posts.length > 1 ? 'ies' : 'y'} ${posts.join(', ')}` : '';
 }
 
 /**
@@ -746,7 +914,9 @@ export function scriptFileName(stem, axis) {
  * `slr`, read by slrSceneName); a rule34video one gets the page's cover as
  * `posterUrl`, which the app makes the scene's thumbnail; a pmvhaven one
  * keeps the video's id and page (`pmvhaven: {id, url}`), so the PMVHaven
- * scout (crates/pmvhaven-scout) knows the library has that video.
+ * scout (crates/pmvhaven-scout) knows the library has that video. A video
+ * that came from a reply keeps the reply's post number and poster
+ * (`fromReply`, `replyBy`).
  *
  * @param {object} c candidate (post)
  * @param {object} video the scene's video file (`sc.video`)
@@ -768,6 +938,7 @@ export function sceneSidecar(c, video, file, at) {
     ...(video.host === PMVHAVEN_HOST ? { pmvhaven: { id: video.pmvhavenId, url: video.url } } : {}),
     ...(video.host === PORNHUB_HOST ? { pornhub: { viewkey: video.viewkey, url: video.url, title: video.title, height: video.height } } : {}),
     ...(posterUrl ? { posterUrl } : {}),
+    ...(video.fromReply ? { fromReply: video.fromReply, replyBy: video.replyBy } : {}),
     at,
   };
 }
