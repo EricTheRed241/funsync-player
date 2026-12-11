@@ -60,6 +60,8 @@ import { capBytes, durationMatches, PMVHAVEN_HOST, RULE34VIDEO_HOST, rule34video
 import { VRBANGERS_HOST } from './vrbangers-host.mjs';
 import { SLR_ACCOUNT_DOWNLOAD, SLR_HOST, slrSceneName } from './slr-host.mjs';
 import { PORNHUB_HOST } from './pornhub-host.mjs';
+import { HANIME1_HOST, IWARA_HOST } from './ytdlp-hosts.mjs';
+import { GOFILE_HOST } from './gofile-host.mjs';
 import { createPacer, RateLimitedError, SessionExpiredError, SEARCH_INTERVAL_MS } from './eroscripts-sync-lib.mjs';
 
 const { postImages } = createRequire(import.meta.url)('../shared/eroscripts-api.js');
@@ -471,8 +473,8 @@ export function planScenes({ scripts, videos, vr = false, libraryVideos = [], un
   return { scenes, inLibrary, open: withMain.filter((g) => !taken.has(g)).map((g) => g.base) };
 }
 
-/** Hosts whose "files" are a streaming site's video page in one quality (scripts/stream-hosts.mjs, scripts/vrbangers-host.mjs, scripts/slr-host.mjs, scripts/pornhub-host.mjs). */
-export const STREAM_HOSTS = new Set([RULE34VIDEO_HOST, PMVHAVEN_HOST, VRBANGERS_HOST, SLR_HOST, PORNHUB_HOST]);
+/** Hosts whose "files" are a streaming site's video page in one quality (scripts/stream-hosts.mjs, scripts/vrbangers-host.mjs, scripts/slr-host.mjs, scripts/pornhub-host.mjs, scripts/ytdlp-hosts.mjs). */
+export const STREAM_HOSTS = new Set([RULE34VIDEO_HOST, PMVHAVEN_HOST, VRBANGERS_HOST, SLR_HOST, PORNHUB_HOST, HANIME1_HOST, IWARA_HOST]);
 
 /**
  * planScenes, with each scene paired to a streaming page's video checked by
@@ -914,7 +916,8 @@ export function scriptFileName(stem, axis) {
  * `slr`, read by slrSceneName); a rule34video one gets the page's cover as
  * `posterUrl`, which the app makes the scene's thumbnail; a pmvhaven one
  * keeps the video's id and page (`pmvhaven: {id, url}`), so the PMVHaven
- * scout (crates/pmvhaven-scout) knows the library has that video. A video
+ * scout (crates/pmvhaven-scout) knows the library has that video; a Pornhub,
+ * hanime1 or iwara one keeps its page, title and height under the host's name. A video
  * that came from a reply keeps the reply's post number and poster
  * (`fromReply`, `replyBy`).
  *
@@ -937,6 +940,7 @@ export function sceneSidecar(c, video, file, at) {
     } : {}),
     ...(video.host === PMVHAVEN_HOST ? { pmvhaven: { id: video.pmvhavenId, url: video.url } } : {}),
     ...(video.host === PORNHUB_HOST ? { pornhub: { viewkey: video.viewkey, url: video.url, title: video.title, height: video.height } } : {}),
+    ...(video.host === HANIME1_HOST || video.host === IWARA_HOST ? { [video.host]: { url: video.url, title: video.title, height: video.height } } : {}),
     ...(posterUrl ? { posterUrl } : {}),
     ...(video.fromReply ? { fromReply: video.fromReply, replyBy: video.replyBy } : {}),
     at,
@@ -1314,12 +1318,12 @@ export function creatorWants(json) {
 /**
  * Most downloads at once per host, so no host takes every slot and no account is hammered:
  * vrbangers.com (one headless Chrome session) and SexLikeReal (the account's quota) one at a time,
- * MEGA (shared free bandwidth), pixeldrain, rule34video and Pornhub two, pmvhaven three, forum
+ * MEGA (shared free bandwidth), pixeldrain, gofile, rule34video, Pornhub, hanime1 and iwara two, pmvhaven three, forum
  * attachments four. `local` (a copy saved by hand) touches no host. A host not listed gets one.
  */
 export const HOST_SLOTS = Object.freeze({
-  [VRBANGERS_HOST]: 1, [SLR_HOST]: 1, mega: 2, pixeldrain: 2, [RULE34VIDEO_HOST]: 2, [PORNHUB_HOST]: 2,
-  [PMVHAVEN_HOST]: 3, forum: 4, local: Infinity,
+  [VRBANGERS_HOST]: 1, [SLR_HOST]: 1, mega: 2, pixeldrain: 2, [GOFILE_HOST]: 2, [RULE34VIDEO_HOST]: 2, [PORNHUB_HOST]: 2,
+  [HANIME1_HOST]: 2, [IWARA_HOST]: 2, [PMVHAVEN_HOST]: 3, forum: 4, local: Infinity,
 });
 
 /** Most downloads `--parallel` takes. */
@@ -1371,7 +1375,8 @@ export function withPixeldrainCaptcha(hosts, id, at) {
 
 /**
  * A fetch error that trying again won't fix: `gone` (the host says the file no longer exists: MEGA ENOENT or
- * `is gone`, HTTP 404/410), `broken` (MEGA's MAC check failed, an archive no unpacker could read: not when one
+ * `is gone`, HTTP 404/410; or it is out of reach for good: the video needs a login or a password, or is
+ * private), `broken` (MEGA's MAC check failed, an archive no unpacker could read: not when one
  * wasn't installed or timed out), `wrong-video` (the video's length doesn't fit the script); else null (worth
  * another try).
  *
@@ -1382,6 +1387,7 @@ export function permanentFailure(message) {
   const s = String(message || '');
   if (/not this scene's video/.test(s)) return 'wrong-video';
   if (/\bENOENT \(-9\)|Object \(typically, node or user\) not found| is gone\b|\bHTTP (?:404|410)\b/.test(s)) return 'gone';
+  if (/\bneeds a (?:login|password)\b|\bis private\b/.test(s)) return 'gone';
   if (/MAC verification failed/.test(s)) return 'broken';
   if (/can't unpack /.test(s) && !/: (?:not installed|timed out)[;)]/.test(s)) return 'broken';
   return null;

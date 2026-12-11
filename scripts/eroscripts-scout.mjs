@@ -82,12 +82,25 @@ const pmvhaven = streams.createPmvhaven();
 const phHost = await import('./pornhub-host.mjs');
 // Pornhub links: metadata and download through yt-dlp (scripts/pornhub-host.mjs).
 const pornhub = phHost.createPornhub();
+const ytSites = await import('./ytdlp-hosts.mjs');
+// hanime1.me and iwara.tv links: metadata and download through yt-dlp impersonating Chrome, ≥ 1 s apart per site (scripts/ytdlp-hosts.mjs).
+const hanime1 = ytSites.createYtDlpSite(ytSites.HANIME1_HOST);
+const iwara = ytSites.createYtDlpSite(ytSites.IWARA_HOST);
+/** The hosts read through yt-dlp: `[host, site, the video links among a post's hrefs, its address]`. */
+const YT_DLP_HOSTS = [
+  [phHost.PORNHUB_HOST, pornhub, phHost.pornhubLinks, 'pornhub.com'],
+  [ytSites.HANIME1_HOST, hanime1, ytSites.hanime1Links, 'hanime1.me'],
+  [ytSites.IWARA_HOST, iwara, ytSites.iwaraLinks, 'iwara.tv'],
+];
+const gofileHost = await import('./gofile-host.mjs');
 /** The height cap a post's videos are downloaded within (content-preferences videoCaps). */
 const heightCap = (vr) => (vr ? prefs.VR_MAX_HEIGHT : prefs.FLAT_MAX_HEIGHT);
 // Set in main (it needs the data folder and the credentials file): vrbangers.com reads, and Chrome for --fetch.
 let vrbangers = null;
 // Set in main (it needs the data folder, which holds the SLR session): sexlikereal.com reads and downloads.
 let slr = null;
+// Set in main (it needs the data folder, which holds the guest account): gofile.io listings and downloads, ≥ 1 s apart.
+let gofile = null;
 const FOLDER = 'EroScripts';
 const DOWNLOADS = path.join(os.homedir(), 'Downloads');
 
@@ -139,6 +152,13 @@ Download:
                          Pornhub videos (view_video.php?viewkey=…) come through yt-dlp (on PATH; brew install yt-dlp):
                          the best quality within the caps, merged into an mp4, length checked like rule34video's;
                          with --dry-run their metadata is read instead. No yt-dlp: Pornhub links are skipped
+                         hanime1.me (watch?v=…) and iwara.tv (video/<id>) videos come through yt-dlp impersonating
+                         Chrome (needs curl_cffi: yt-dlp --list-impersonate-targets), ≥ 1 s apart per site: the best
+                         direct file within the caps, its length and size read with ffprobe and checked like
+                         rule34video's; a private video or one that needs a login is given up (rejected as gone)
+                         gofile.io folders (gofile.io/d/<code>) are listed as a guest (<userData>/${gofileHost.GOFILE_TOKEN_FILE};
+                         gofile's own token script is fetched each run), ≥ 1 s apart, and their files paired by name
+                         like MEGA's; with --dry-run each video is listed again and asked for 1 byte
                          vrbangers.com scenes come from the paid account through headless Google Chrome (logged in
                          once per pass; ≤ 8K, the planned file); with --dry-run the signed link is resolved and
                          probed for 1 byte instead
@@ -287,14 +307,16 @@ async function pixeldrainFiles(kind, id) {
 }
 
 /**
- * Every script and video a post offers: author's forum uploads first, then MEGA, pixeldrain, rule34video pages
- * (one pseudo file per quality), pmvhaven pages (one pseudo file each), VRBangers scenes (one pseudo file each, the best quality within the VR caps:
+ * Every script and video a post offers: author's forum uploads first, then MEGA, pixeldrain, gofile folders, rule34video pages
+ * (one pseudo file per quality), pmvhaven pages (one pseudo file each), Pornhub, hanime1 and iwara videos (one pseudo file each,
+ * the best quality within the caps), VRBangers scenes (one pseudo file each, the best quality within the VR caps:
  * a vrbangers.com/video link, a `VRBANGERS_<folder>…` file name, else the parts of a title naming VRBangers)
  * and SexLikeReal scenes (one pseudo file each: a sexlikereal.com/scenes link, else, for a post without a video
  * that names SLR, SLR's scene search on its title, a hit counting only when its length fits a main script read
  * now into `cache`).
- * `hostDown`: a rule34video or pmvhaven page or SLR couldn't be read for a reason other than being gone (403, 429, 5xx,
- * timeout), so a post without a video now may have one once the site answers again.
+ * `hostDown`: a gofile folder, a rule34video, pmvhaven, Pornhub, hanime1 or iwara page or SLR couldn't be read for a reason other
+ * than being gone or locked (403, 429, 5xx, timeout, yt-dlp missing), so a post without a video now may have one once the site
+ * answers again.
  * `reply`: `cooked` is one reply's HTML, so only the files its links offer are listed (the first post's call already
  * lists the author's forum uploads from the whole topic; no forum request).
  */
@@ -330,20 +352,31 @@ async function topicFiles(api, pacer, topicId, cooked, title, tags = [], cache =
       }
     }
   }
-  for (const u of phHost.pornhubLinks(hrefs)) {
-    try {
-      files.push(...await pornhub.files(u, { cap: heightCap(vr) }));
-      hosts.add(phHost.PORNHUB_HOST);
-    } catch (err) {
-      if (err instanceof phHost.YtDlpMissingError) {
-        // Not a verdict on the post: it stays pending until yt-dlp is installed.
-        hosts.add('pornhub (yt-dlp missing)');
-        hostDown = true;
-      } else {
-        hosts.add('pornhub (unreadable)');
-        if (err.status !== 404) hostDown = true;
-      }
+  for (const u of gofileHost.gofileLinks(hrefs)) {
+    // Like MEGA and pixeldrain, its name comes with the post's external links (`Gofile`).
+    try { files.push(...await gofile.files(u)); } catch (err) {
+      hosts.add('gofile (unreadable)');
+      if (err.status !== 404 && err.status !== 401) hostDown = true;
       process.stderr.write(`! ${topicId} ${err.message}\n`);
+    }
+  }
+  for (const [host, site, links] of YT_DLP_HOSTS) {
+    for (const u of links(hrefs)) {
+      try {
+        files.push(...await site.files(u, { cap: heightCap(vr) }));
+        hosts.add(host);
+      } catch (err) {
+        if (err instanceof phHost.YtDlpMissingError) {
+          // Not a verdict on the post: it stays pending until yt-dlp is installed.
+          hosts.add(`${host} (yt-dlp missing)`);
+          hostDown = true;
+        } else {
+          hosts.add(`${host} (unreadable)`);
+          // Gone (404) or behind a login (401): final. Anything else may pass.
+          if (err.status !== 404 && err.status !== 401) hostDown = true;
+        }
+        process.stderr.write(`! ${topicId} ${err.message}\n`);
+      }
     }
   }
   const leads = vrbHost.vrbangersLeads({ hrefs, names: files.map((f) => f.name), title });
@@ -408,6 +441,7 @@ async function scriptBytes(api, pacer, file) {
     const resp = await fetch(file.url, { headers: { 'User-Agent': 'Mozilla/5.0' } });
     return resp.ok ? Buffer.from(await resp.arrayBuffer()) : null;
   }
+  if (file.host === gofileHost.GOFILE_HOST) return gofile.bytes(file);
   return null;
 }
 
@@ -451,7 +485,7 @@ async function addScenePreviews(api, pacer, scenes, cache = new Map()) {
  * its scripts paired with its video files (topicFiles on the first post), and, for script sets that leaves
  * without a video, with the videos its replies link (lib.topicReplies; each reply's links through topicFiles
  * as a reply, without the title's leads; a reply whose links can't be read is skipped). A scene with a
- * streaming page (rule34video, pmvhaven, vrbangers.com, sexlikereal.com) is checked by the length of its main
+ * streaming page (rule34video, pmvhaven, Pornhub, hanime1, iwara, vrbangers.com, sexlikereal.com) is checked by the length of its main
  * script (read now); a rule34video one gets the chosen quality's size, a pmvhaven one too when its API didn't
  * give it (a vrbangers.com page gives it; an SLR scene's comes at --fetch).
  * Scenes get their script preview for the swipe deck (addScenePreviews).
@@ -847,11 +881,17 @@ async function download(api, file, dest, staging, local = [], { scriptMs = null,
       await slr.download(file, tmp, { scriptMs, videoSeconds });
     } else if (file.host === phHost.PORNHUB_HOST) {
       await pornhub.download(file, tmp, { cap: heightCap(vr), scriptMs, videoSeconds });
+    } else if (file.host === ytSites.HANIME1_HOST || file.host === ytSites.IWARA_HOST) {
+      await (file.host === ytSites.HANIME1_HOST ? hanime1 : iwara).download(file, tmp, { cap: heightCap(vr), scriptMs, videoSeconds });
+    } else if (file.host === gofileHost.GOFILE_HOST) {
+      const resp = await gofile.stream(file);
+      await pipeline(Readable.fromWeb(resp.body), fs.createWriteStream(tmp));
     } else {
       throw new Error(`unknown host ${file.host}`);
     }
     const size = fs.statSync(tmp).size;
-    const selfChecked = file.host === vrbHost.VRBANGERS_HOST || file.host === slrHost.SLR_HOST;
+    // These hosts check the download against what they read right before it (size, length).
+    const selfChecked = [vrbHost.VRBANGERS_HOST, slrHost.SLR_HOST, ytSites.HANIME1_HOST, ytSites.IWARA_HOST].includes(file.host);
     if (streamed && !byHand) {
       const broken = streams.wholeDownload(size, { contentLength, listed: wantSize });
       if (broken) throw new Error(`${file.host}: ${broken}`);
@@ -1240,7 +1280,8 @@ async function fetchAll(opts, { api, userData, config, incoming }) {
     for (const c of queue) console.log(`  ${c.axisType.padEnd(6)} ${c.id} ${c.title}`);
     const vrb = await probeVrbangers(queue, { userData, incoming });
     const slrExit = await planSlr(queue, { userData, incoming });
-    return Math.max(vrb, slrExit, await planPornhub(queue, { userData, incoming }));
+    const gofileExit = await planGofile(queue, { userData, incoming });
+    return Math.max(vrb, slrExit, gofileExit, await planYtDlp(queue, { userData, incoming }));
   }
   ensureLibrarySource(userData, { name: FOLDER, path: incoming });
   const staging = path.join(path.dirname(incoming), '_staging');
@@ -1336,31 +1377,60 @@ async function planSlr(queue, { userData, incoming }) {
 }
 
 /**
- * `--fetch --dry-run`: each waiting Pornhub scene's metadata read again with
- * yt-dlp (nothing downloaded): the height the download gets within the caps,
- * the video's length against the main script's, and where it goes. yt-dlp
+ * `--fetch --dry-run`: each waiting Pornhub, hanime1 and iwara scene's metadata read again with
+ * yt-dlp (nothing downloaded): the height the download gets within the caps, its size when the
+ * site tells, the video's length against the main script's, and where it goes. yt-dlp
  * missing, a video gone or a length that doesn't fit: 2.
  */
-async function planPornhub(queue, { userData, incoming }) {
+async function planYtDlp(queue, { userData, incoming }) {
   const done = fetchedScenes(incoming, userData);
-  const scenes = queue.flatMap((c) => c.scenes.filter((sc) => sc.video.host === phHost.PORNHUB_HOST && !done.has(lib.fetchedKey(c.id, sc.video.name))).map((sc) => ({ c, sc })));
+  let failed = 0;
+  for (const [host, site, , address] of YT_DLP_HOSTS) {
+    const scenes = queue.flatMap((c) => c.scenes.filter((sc) => sc.video.host === host && !done.has(lib.fetchedKey(c.id, sc.video.name))).map((sc) => ({ c, sc })));
+    if (!scenes.length) continue;
+    console.log(`${address}: reading ${scenes.length} video${scenes.length > 1 ? 's' : ''} with yt-dlp (metadata only, nothing downloaded)`);
+    for (const { c, sc } of scenes) {
+      const { creator, stem } = lib.sceneNameOf(c, sc);
+      const target = path.join(incoming, creator, stem, stem + path.extname(sc.video.name).toLowerCase());
+      const cap = heightCap(c.vr === true);
+      try {
+        const info = await site.info(sc.video.url, cap);
+        const scriptMs = sc.durationMs || null;
+        const fits = phHost.pornhubFits(info.durationSec, scriptMs);
+        const how = host === phHost.PORNHUB_HOST ? `, -f "${phHost.pornhubFormat(cap)}"` : '';
+        const size = info.size ? `, ${(info.size / 1e6).toFixed(0)} MB` : '';
+        console.log(`  ${c.id} ${sc.video.url}\n    ${info.height}p (cap ${cap}p${how})${size}, ${info.durationSec ? clock(info.durationSec * 1000) : 'length unknown'}${scriptMs ? `, script ${clock(scriptMs)}${fits ? '' : ': not this scene\'s video'}` : ''}\n    → ${target}`);
+        if (!fits) failed++;
+      } catch (err) {
+        console.log(`  ${c.id} ${sc.video.url}: ✗ ${err.message}`);
+        failed++;
+        if (err instanceof phHost.YtDlpMissingError) return 2;
+      }
+    }
+  }
+  return failed ? 2 : 0;
+}
+
+/**
+ * `--fetch --dry-run`: each waiting gofile scene's folder listed again (as the download does) and
+ * its video asked for one byte, nothing downloaded: the answer and the size, and where it goes.
+ * A file gone or refused: 2.
+ */
+async function planGofile(queue, { userData, incoming }) {
+  const done = fetchedScenes(incoming, userData);
+  const scenes = queue.flatMap((c) => c.scenes.filter((sc) => !sc.packed && sc.video.host === gofileHost.GOFILE_HOST && !done.has(lib.fetchedKey(c.id, sc.video.name))).map((sc) => ({ c, sc })));
   if (!scenes.length) return 0;
-  console.log(`pornhub.com: reading ${scenes.length} video${scenes.length > 1 ? 's' : ''} with yt-dlp (metadata only, nothing downloaded)`);
+  console.log(`gofile.io: probing ${scenes.length} video${scenes.length > 1 ? 's' : ''} (folder listed again, 1 byte asked for, nothing downloaded)`);
   let failed = 0;
   for (const { c, sc } of scenes) {
     const { creator, stem } = lib.sceneNameOf(c, sc);
     const target = path.join(incoming, creator, stem, stem + path.extname(sc.video.name).toLowerCase());
-    const cap = heightCap(c.vr === true);
     try {
-      const info = await pornhub.info(sc.video.url, cap);
-      const scriptMs = sc.durationMs || null;
-      const fits = phHost.pornhubFits(info.durationSec, scriptMs);
-      console.log(`  ${c.id} ${sc.video.url}\n    ${info.height}p (cap ${cap}p, -f "${phHost.pornhubFormat(cap)}"), ${info.durationSec ? clock(info.durationSec * 1000) : 'length unknown'}${scriptMs ? `, script ${clock(scriptMs)}${fits ? '' : ': not this scene\'s video'}` : ''}\n    → ${target}`);
-      if (!fits) failed++;
+      const { status, total } = await gofile.probe(sc.video);
+      console.log(`  ${c.id} ${sc.video.name}\n    HTTP ${status}, ${total ? `${(total / 1e6).toFixed(0)} MB` : 'size unknown'}${sc.video.size && total && total !== sc.video.size ? ` (listed ${(sc.video.size / 1e6).toFixed(0)} MB)` : ''}\n    → ${target}`);
     } catch (err) {
-      console.log(`  ${c.id} ${sc.video.url}: ✗ ${err.message}`);
+      console.log(`  ${c.id} ${sc.video.name}: ✗ ${err.message}`);
       failed++;
-      if (err instanceof phHost.YtDlpMissingError) break;
     }
   }
   return failed ? 2 : 0;
@@ -1645,6 +1715,7 @@ async function main() {
   api.restoreSession(session.cookie, session.username);
   vrbangers = vrbHost.createVrbangers({ userData, credentialsFile: opts.vrbCredentials, log: (m) => process.stderr.write(`  vrbangers.com: ${m}\n`) });
   slr = slrHost.createSlr({ userData, log: (m) => process.stderr.write(`  sexlikereal.com: ${m}\n`) });
+  gofile = gofileHost.createGofile({ tokenFile: path.join(userData, gofileHost.GOFILE_TOKEN_FILE) });
 
   const ctx = { api, userData, config, incoming };
   if (opts.daily) return daily(opts, ctx);
