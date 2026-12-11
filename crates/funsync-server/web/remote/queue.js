@@ -24,7 +24,7 @@ export function normalizeQueue(data) {
 /** The shared queue, or null when it can't be read (offline, old backend). */
 export async function fetchQueue(fetchImpl = globalThis.fetch) {
   try {
-    const resp = await fetchImpl('/api/remote/queue');
+    const resp = await fetchImpl('/api/remote/queue?flat=1');
     if (!resp.ok) return null;
     return normalizeQueue(await resp.json());
   } catch {
@@ -38,23 +38,23 @@ export function queueAddBody(videoId, position = 'end') {
 }
 
 export function queueAdd(videoId, position, fetchImpl) {
-  return postJson('/api/remote/queue/add', queueAddBody(videoId, position), fetchImpl);
+  return postJson('/api/remote/queue/add?flat=1', queueAddBody(videoId, position), fetchImpl);
 }
 
 export function queueRemove(videoId, fetchImpl) {
-  return postJson('/api/remote/queue/remove', { videoId }, fetchImpl);
+  return postJson('/api/remote/queue/remove?flat=1', { videoId }, fetchImpl);
 }
 
 export function queuePlayed(videoId, fetchImpl) {
-  return postJson('/api/remote/queue/played', { videoId }, fetchImpl);
+  return postJson('/api/remote/queue/played?flat=1', { videoId }, fetchImpl);
 }
 
 export function queueClear(fetchImpl) {
-  return postJson('/api/remote/queue/clear', {}, fetchImpl);
+  return postJson('/api/remote/queue/clear?flat=1', {}, fetchImpl);
 }
 
 export function queueSetAutoFill(enabled, fetchImpl) {
-  return postJson('/api/remote/queue/auto-fill', { enabled: !!enabled }, fetchImpl);
+  return postJson('/api/remote/queue/auto-fill?flat=1', { enabled: !!enabled }, fetchImpl);
 }
 
 /** The queue a write answered with (`{…, queue}`), or null. */

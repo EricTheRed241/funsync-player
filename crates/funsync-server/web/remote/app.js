@@ -399,7 +399,8 @@ async function loadLibrary() {
     mainEl.innerHTML = `<div class="loading">${escapeHtml(t('webRemote.empty.loadingLibrary'))}</div>`;
   }
   try {
-    const resp = await fetch('/api/remote/videos');
+    // `?flat=1` on every library request: this page leaves the VR videos to the headset.
+    const resp = await fetch('/api/remote/videos?flat=1');
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const data = await resp.json();
     library = adoptVideoList(data);
@@ -458,7 +459,7 @@ function _scheduleDurationRefreshIfNeeded() {
     _durationRefreshTimer = null;
     _durationRefreshAttempts++;
     try {
-      const resp = await fetch('/api/remote/videos');
+      const resp = await fetch('/api/remote/videos?flat=1');
       if (!resp.ok) return;
       const data = await resp.json();
       const fresh = data.videos || [];
@@ -558,7 +559,7 @@ async function loadGrouping(kind) {
   }
   const cache = { collections, playlists, categories }[kind];
   if (cache) return cache;
-  const resp = await fetch(`/api/remote/${kind}`);
+  const resp = await fetch(`/api/remote/${kind}?flat=1`);
   if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
   const data = await resp.json();
   let out = data[kind] || [];
@@ -972,7 +973,7 @@ function adoptTagScoreState(next) {
 async function refreshLibraryScores() {
   if (!library) return;
   try {
-    const resp = await fetch('/api/remote/videos');
+    const resp = await fetch('/api/remote/videos?flat=1');
     if (!resp.ok) return;
     library = adoptVideoList(await resp.json());
     folderIndex = null;
@@ -2631,7 +2632,7 @@ async function _pollForRescanResult(prevIds) {
     await new Promise(r => setTimeout(r, delay));
     let fresh;
     try {
-      const resp = await fetch('/api/remote/videos');
+      const resp = await fetch('/api/remote/videos?flat=1');
       if (!resp.ok) continue;
       const data = await resp.json();
       fresh = adoptVideoList(data);

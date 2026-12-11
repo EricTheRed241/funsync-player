@@ -173,8 +173,10 @@ fn is_needs_review(p: &Value) -> bool {
 
 /// `[(name, items)]` (`build_sections`): `Playlist: Needs review`, Queue
 /// (`queued`: the user's queue then auto-fill), SECTION_ORDER, the triage
-/// sections, then one per playlist; empty ones left out. `entries` come in
-/// title order.
+/// sections, then the playlists: each one's VR videos, then each one's flat
+/// videos (a playlist with both kinds gets a `(VR)` and a `(Flat)` section;
+/// user, 2026-12-11), by score. Empty ones left out. `entries` come in title
+/// order.
 pub fn build_sections<T: Clone>(
     lib: &Library,
     entries: &[(T, Facts)],
@@ -194,7 +196,12 @@ pub fn build_sections<T: Clone>(
         .filter_map(|p| by_path.get(p.as_str()).copied())
         .collect();
     grouped.insert("Watched", watched);
-    let score = |i: &usize| entries[*i].1.score;
+    let by_score = |a: &usize, b: &usize| match (entries[*a].1.score, entries[*b].1.score) {
+        (Some(x), Some(y)) => y.total_cmp(&x),
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => Ordering::Equal,
+    };
     for (name, list) in grouped.iter_mut() {
         if *name == "Recently Added" {
             list.sort_by(|a, b| {
@@ -204,12 +211,7 @@ pub fn build_sections<T: Clone>(
                     .total_cmp(&entries[*a].1.date_added)
             });
         } else if SECTION_ORDER.contains(name) {
-            list.sort_by(|a, b| match (score(a), score(b)) {
-                (Some(x), Some(y)) => y.total_cmp(&x),
-                (Some(_), None) => Ordering::Less,
-                (None, Some(_)) => Ordering::Greater,
-                (None, None) => Ordering::Equal,
-            });
+            list.sort_by(by_score);
         }
     }
     let sink = watched_last(lib);
@@ -219,26 +221,43 @@ pub fn build_sections<T: Clone>(
         }
         list.into_iter().map(|i| entries[i].0.clone()).collect()
     };
-    let playlist_section = |p: &Value| -> Option<(String, Vec<T>)> {
-        let list: Vec<usize> = p["videoPaths"]
+    let members = |p: &Value| -> Vec<usize> {
+        p["videoPaths"]
             .as_array()
             .into_iter()
             .flatten()
             .filter_map(|x| by_path.get(x.as_str()?).copied())
-            .collect();
-        let name = match pl_name(p) {
-            "" => "(unnamed)",
-            n => n,
+            .collect()
+    };
+    let title = |p: &Value| match pl_name(p) {
+        "" => "(unnamed)".to_string(),
+        n => n.to_string(),
+    };
+    // A playlist's VR and flat sections, by score, watched last.
+    let halves = |p: &Value| {
+        let mut list = members(p);
+        list.sort_by(by_score);
+        let (vr, flat): (Vec<usize>, Vec<usize>) =
+            list.into_iter().partition(|i| entries[*i].1.is_3d);
+        let mixed = !vr.is_empty() && !flat.is_empty();
+        let section = |list: Vec<usize>, kind: &str| {
+            let kind = if mixed {
+                format!(" ({kind})")
+            } else {
+                String::new()
+            };
+            (!list.is_empty())
+                .then(|| (format!("Playlist: {}{kind}", title(p)), finish(list, sink)))
         };
-        // Watched last, as in the other sections; Needs review keeps its order.
-        let sinks = sink && !is_needs_review(p);
-        (!list.is_empty()).then(|| (format!("Playlist: {name}"), finish(list, sinks)))
+        (section(vr, "VR"), section(flat, "Flat"))
     };
     let pls = playlists(lib);
+    // Needs review: first, whole, in its own order.
     let mut out: Vec<(String, Vec<T>)> = pls
         .iter()
         .filter(|p| is_needs_review(p))
-        .find_map(playlist_section)
+        .map(|p| (format!("Playlist: {}", title(p)), finish(members(p), false)))
+        .find(|s| !s.1.is_empty())
         .into_iter()
         .collect();
     let queued: Vec<usize> = queued
@@ -254,11 +273,12 @@ pub fn build_sections<T: Clone>(
             out.push((name.to_string(), finish(list, sinks)));
         }
     }
-    out.extend(
-        pls.iter()
-            .filter(|p| !is_needs_review(p))
-            .filter_map(playlist_section),
-    );
+    let (vr, flat): (Vec<_>, Vec<_>) = pls
+        .iter()
+        .filter(|p| !is_needs_review(p))
+        .map(halves)
+        .unzip();
+    out.extend(vr.into_iter().chain(flat).flatten());
     out
 }
 
@@ -898,6 +918,7 @@ mod tests {
                     "player": {"userQueue": ["/c", "/gone", "/a"]}},
                 "playlists": [
                     {"name": "Mine", "videoPaths": ["/c", "/a"]},
+                    {"name": "Mix", "videoPaths": ["/a", "/b", "/c"]},
                     {"name": " needs Review ", "videoPaths": ["/a"]},
                     {"name": "Empty", "videoPaths": ["/gone"]}],
             }),
@@ -937,8 +958,12 @@ mod tests {
                 ("Top Rated", vec!["b"]),
                 ("Unrated", vec!["a", "d"]),
                 ("Watched", vec!["c", "b"]),
-                // unwatched first: c is rated
+                // the VR videos of every playlist, then the flat ones; a
+                // playlist with both is split. By score (c 13, a 12), then
+                // unwatched first: c is rated.
+                ("Playlist: Mix (VR)", vec!["b"]),
                 ("Playlist: Mine", vec!["a", "c"]),
+                ("Playlist: Mix (Flat)", vec!["a", "c"]),
             ]
         );
         assert_eq!(chapters(301), vec![300]);
