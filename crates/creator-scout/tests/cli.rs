@@ -231,7 +231,7 @@ fn discovers_creators_their_posts_and_pictures_then_fetches() {
             {"key": "eroscripts:400001", "creator": null},
             {"key": "faptap:9001", "creator": "Sweetie Fox"}
         ],
-        "creators": [{"name": "Sweetie Fox", "instagram": ["nope_handle", "someone_else", "swfx_real"], "twitch": ["sweetiefoxxx"]}]
+        "creators": [{"name": "Sweetie Fox", "kind": "cosplayer", "instagram": ["nope_handle", "someone_else", "swfx_real"], "twitch": ["sweetiefoxxx"]}]
     });
     let cmd = judge(&t, &results);
     let o = run(&t, &["--discover", "--judge-cmd", &cmd], Some(&fixtures));
@@ -265,6 +265,12 @@ fn discovers_creators_their_posts_and_pictures_then_fetches() {
     assert_eq!(f["faptapChecked"]["newestVideoId"], "9001");
     let c = &f["creators"]["sweetiefox"];
     assert_eq!(c["name"], "Sweetie Fox");
+    // What the judge filed her as is kept and logged.
+    assert_eq!(c["kind"], "cosplayer");
+    assert!(
+        out.contains("New creator Sweetie Fox (cosplayer): "),
+        "{out}"
+    );
     // The first candidate doesn't exist, the second isn't her.
     assert_eq!(c["instagram"]["handle"], "swfx_real");
     assert_eq!(c["instagram"]["match"], "high");

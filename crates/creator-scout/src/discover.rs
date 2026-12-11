@@ -414,13 +414,20 @@ pub fn discover(
                     );
                     continue;
                 }
-                let _ = writeln!(out, "  New creator {name}: {}", finds.describe());
+                let kind = h.kind.as_ref().map(|k| format!(" ({k})"));
+                let _ = writeln!(
+                    out,
+                    "  New creator {name}{}: {}",
+                    kind.unwrap_or_default(),
+                    finds.describe()
+                );
                 state.unverified.remove(slug);
                 file.creators.insert(
                     slug.clone(),
                     Creator {
                         name: name.clone(),
                         first_seen: Some(now.clone()),
+                        kind: h.kind.clone(),
                         instagram: finds.instagram.clone(),
                         twitch: finds.twitch.clone(),
                         profiles: finds.profiles.clone(),

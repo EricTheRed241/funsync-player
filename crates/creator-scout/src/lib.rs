@@ -1,11 +1,12 @@
-//! `npm run creators:scout`: the Creators site's data. Independent creators
-//! (OnlyFans / Fansly / camgirls / cosplayers / influencers) behind new
-//! EroScripts script posts (`real` + `non-vr`) and FapTap videos, named by a
-//! judge (an omp run) and kept when an Instagram or Twitch account of theirs
-//! exists; the people the user likes (favourite artists, the pornstar list,
-//! creators swiped yes) looked up on Instagram and Twitch; their posts
-//! (scored like the EroScripts deck), Instagram pictures, and the fetch of
-//! the posts swiped in. Writes `<userData>/creators.json`,
+//! `npm run creators:scout`: the Creators site's data. Cosplayers, pornstars
+//! and content creators with a history of adult content (user, 2026-12-11;
+//! no influencers known from Instagram only) behind new EroScripts script
+//! posts (`real` + `non-vr`) and FapTap videos, named by a judge (an omp
+//! run) and kept when one profile of theirs checks out live; the people the
+//! user likes (favourite artists, the pornstar list, creators swiped yes)
+//! looked up the same way; their posts (scored like the EroScripts deck),
+//! pictures, and the fetch of the posts swiped in. Writes
+//! `<userData>/creators.json`,
 //! `creator-pictures/`, `creator-scout-state.json` and
 //! `instagram-session.json`; reads `creator-swipes.json` (the site's) and
 //! config.json, which it never writes. The forum is read-only and paced.

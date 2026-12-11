@@ -10,12 +10,12 @@ pub const DEFAULT_POST_IMAGES: usize = 300;
 pub const DEFAULT_RUNTIMES: usize = 300;
 
 pub const USAGE: &str = "\
-creator-scout: find independent creators (OnlyFans / Fansly / camgirls /
-cosplayers / influencers) behind new EroScripts script posts and FapTap videos,
-and the people you like (favourite artists, the pornstar list, creators swiped
-yes); confirm their profiles, collect their pictures and posts for the Creators
-site (npm run creators:site), follow them on Instagram, and fetch the posts
-swiped in.
+creator-scout: find cosplayers, pornstars and content creators with a history of
+adult content (OnlyFans / Fansly / ManyVids / Pornhub models, camgirls) behind
+new EroScripts script posts and FapTap videos, and the people you like
+(favourite artists, the pornstar list, creators swiped yes); confirm their
+profiles, collect their pictures and posts for the Creators site (npm run
+creators:site), follow them on Instagram, and fetch the posts swiped in.
 
 Usage:
   npm run creators:scout -- --import-seed <file>   [--user-data <dir>]
@@ -36,10 +36,14 @@ Modes:
                         No network.
   --discover            New EroScripts posts tagged real + non-vr (Free and Paid
                         Scripts) and new FapTap videos since the last run; a judge
-                        (an omp run) names each one's on-screen creator and, for a
-                        new creator, finds her Instagram / Twitch handles, profile
-                        pages and pictures by web search. A new creator is kept
-                        only when one of them checks out live as hers (below).
+                        (an omp run) names each one's performer when she is a
+                        cosplayer, a pornstar (studio scenes count) or a content
+                        creator who has already published adult content; never an
+                        influencer or streamer known from Instagram / TikTok /
+                        Twitch only. For a new one it files her kind and finds her
+                        profile pages (adult sites first, Instagram / Twitch last)
+                        and pictures by web search. A new creator is kept only
+                        when one of them checks out live as hers (below).
                         Then her posts: the EroScripts post's video hosts, tags,
                         likes, first image and linked video pages; FapTap videos
                         found by her name; and her pictures. Posts are scored

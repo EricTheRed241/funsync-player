@@ -149,14 +149,20 @@ pub fn write_people(work: &Path, people: &[PersonItem]) -> Result<Vec<PeopleFile
         .collect()
 }
 
-/// What the judge looks for, the same for new creators and for people.
-const FIND: &str = "her Instagram account, her Twitch channel and her public profile pages on OnlyFans, Fansly, \
-Pornhub (model / pornstar / channel page), X (Twitter), Reddit (u/…), ManyVids, Linktree or her own link page, and \
-pornstar databases (IAFD, Babepedia, Boobpedia, FreeOnes). Only her own accounts and pages that you saw in search \
-results, not fan pages, reposts or namesakes; never guessed ones. List up to 3 Instagram and up to 3 Twitch handle \
-candidates, most likely first, [] when none (handles without @ and without URL); up to 10 profile page URLs (full \
-https URLs); and, when you see them, up to 10 free public pictures of her as {\"url\": \"<image URL>\", \"page\": \
-\"<the profile page URL above it is on>\"}";
+/// Who `--discover` keeps (user, 2026-12-11: cosplayers, pornstars and
+/// content creators with a history of adult content; less Instagram): the
+/// judge files every new creator as one of these.
+pub const KINDS: [&str; 3] = ["cosplayer", "pornstar", "creator"];
+
+/// What the judge looks for, the same for new creators and for people: the
+/// pages of her adult work first, Instagram and Twitch last.
+const FIND: &str = "the public pages of her adult work first: OnlyFans, Fansly, ManyVids, Pornhub (model / pornstar / \
+channel page) and the pornstar databases (IAFD, Babepedia, Boobpedia, FreeOnes); then X (Twitter), Reddit (u/…), \
+Linktree or her own link page; and last, when she has them, her Instagram account and Twitch channel. Only her own \
+accounts and pages that you saw in search results, not fan pages, reposts or namesakes; never guessed ones. List up \
+to 10 profile page URLs (full https URLs), the pages of her adult work first; up to 3 Instagram and up to 3 Twitch \
+handle candidates, most likely first, [] when none (handles without @ and without URL); and, when you see them, up \
+to 10 free public pictures of her as {\"url\": \"<image URL>\", \"page\": \"<the profile page URL above it is on>\"}";
 
 /// The main judge's instructions: one subagent per people batch.
 pub fn people_prompt(batches: &[PeopleFiles]) -> String {
@@ -184,8 +190,8 @@ Spawn one `task` subagent per batch, all in a single parallel call. Give each su
 results file and these instructions, word for word:
 1. Read the batch file with the read tool.
 2. For every person, search the web (web_search) for {FIND}. Check every one of those sites for every person: \
-search each site by her name (and aliases), e.g. \"<name> instagram\", \"<name> onlyfans\", \"<name> iafd\", \
-\"<name> babepedia\", \"<name> pornhub\", \"<name> twitch\"; don't stop at the first find.
+search each site by her name (and aliases), e.g. \"<name> onlyfans\", \"<name> fansly\", \"<name> pornhub\", \
+\"<name> iafd\", \"<name> babepedia\", then \"<name> instagram\", \"<name> twitch\"; don't stop at the first find.
 3. Write the results file with the write tool, and nothing else in it: \
 {{\"people\": [{{\"name\": \"<name as in the batch>\", \"instagram\": [\"handle\"], \"twitch\": [\"login\"], \
 \"profiles\": [\"https://…\"], \"images\": [{{\"url\": \"https://…\", \"page\": \"https://…\"}}]}}]}} with exactly \
@@ -252,24 +258,32 @@ pub fn validate_people(raw: &str, names: &[String]) -> Result<Vec<Handles>, Stri
 
 pub fn prompt(batch: &Path, results: &Path) -> String {
     format!(
-        "You sort new adult-video titles by the independent creator who appears on screen. \
+        "You sort new adult-video titles by the performer who appears on screen. \
 Read {batch} with the read tool. It is JSON: {{\"titles\": [{{\"key\", \"title\", \"tags\", \"performers\", \"uploader\"}}], \
 \"known\": [{{\"name\", \"aliases\"}}], \"skip\": [\"name\"]}}. The titles are new EroScripts script posts and FapTap \
 videos of real people (not VR).
 
-1. For every title, name the on-screen independent creator: an OnlyFans / Fansly creator, camgirl, cosplayer or \
-influencer who makes and sells her own content. Answer null for studio pornstars (Brazzers, Vixen, Blacked, Tushy, \
-Bangbros and the like, or anyone known mainly from studio scenes), JAV actresses, PMVs / compilations / edits of \
-several people, celebrities, fictional or game characters, and when the title only names the scripter. \"uploader\" \
-is the scripter, never the creator. When the creator is one of \"known\" (by name or alias), write the known name \
-exactly. Search the web when a name is unfamiliar and you can't tell otherwise.
-2. For every creator you named who is not in \"known\" and not in \"skip\": search the web (web_search) for {FIND}.
+1. For every title, name the performer on screen when she is one of these three kinds:
+- cosplayer: a cosplayer (adult or lewd cosplay sets and videos);
+- pornstar: a porn performer, studio scenes included (Brazzers, Vixen, Blacked, Tushy, Bangbros and the like);
+- creator: a content creator with a history of adult content of her own: an OnlyFans / Fansly / ManyVids / Pornhub \
+model or a camgirl who has published explicit videos or sets.
+What counts is adult content she has already made and published. Answer null for anyone else: Instagram / TikTok \
+influencers, models and streamers known only for clothed or teasing content, and mainstream celebrities, however \
+many followers they have; a video cut from their social-media clips doesn't make them one of the three, and an \
+Instagram or Twitch account is no reason to name anyone. Also null for JAV actresses, PMVs / compilations / edits of \
+several people, fictional or game characters, and when the title only names the scripter. \"uploader\" is the \
+scripter, never the performer. When the performer is one of \"known\" (by name or alias), write the known name \
+exactly. Search the web when a name is unfamiliar, or when you can't tell whether she has made adult content.
+2. For every performer you named who is not in \"known\" and not in \"skip\": search the web (web_search) for {FIND}.
 
 Write {results} with the write tool, and nothing else in it:
 {{\"titles\": [{{\"key\": \"<key>\", \"creator\": \"<name>\" or null}}], \
-\"creators\": [{{\"name\": \"<name as in titles>\", \"instagram\": [\"handle\"], \"twitch\": [\"login\"], \
+\"creators\": [{{\"name\": \"<name as in titles>\", \"kind\": \"cosplayer\" | \"pornstar\" | \"creator\", \
+\"instagram\": [\"handle\"], \"twitch\": [\"login\"], \
 \"profiles\": [\"https://…\"], \"images\": [{{\"url\": \"https://…\", \"page\": \"https://…\"}}]}}]}}
-\"titles\" has exactly one entry per batch title with its key; \"creators\" lists only the new creators of step 2. \
+\"titles\" has exactly one entry per batch title with its key; \"creators\" lists only the new performers of step 2, \
+each with her kind (a cosplayer who is also one of the others is a cosplayer). \
 Don't change any other file. When the results file is written, reply with one line: done.",
         batch = batch.display(),
         results = results.display()
@@ -308,11 +322,13 @@ pub struct Image {
     pub page: String,
 }
 
-/// What the judge found for a creator: handle candidates, profile pages,
-/// pictures.
+/// What the judge found for a creator: her kind (`--discover` only), handle
+/// candidates, profile pages, pictures.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Handles {
     pub name: String,
+    /// One of [`KINDS`]; none for a person of `--profiles`.
+    pub kind: Option<String>,
     pub instagram: Vec<String>,
     pub twitch: Vec<String>,
     pub profiles: Vec<String>,
@@ -321,7 +337,7 @@ pub struct Handles {
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Results {
-    /// Batch key → creator name (None: no independent creator), in batch
+    /// Batch key → creator name (None: nobody `--discover` keeps), in batch
     /// order.
     pub titles: Vec<(String, Option<String>)>,
     pub creators: Vec<Handles>,
@@ -430,7 +446,7 @@ fn list<'a>(v: Option<&'a Value>, kind: &str, what: &str) -> Result<&'a [Value],
     Ok(list)
 }
 
-/// A creator's or person's finds: handles, profile pages, pictures.
+/// A creator's or person's finds: kind, handles, profile pages, pictures.
 fn found(o: &serde_json::Map<String, Value>, name: String, what: &str) -> Result<Handles, String> {
     let mut profiles: Vec<String> = Vec::new();
     for v in list(o.get("profiles"), "profiles", what)? {
@@ -453,7 +469,17 @@ fn found(o: &serde_json::Map<String, Value>, name: String, what: &str) -> Result
             images.push(image);
         }
     }
+    let kind = match o.get("kind") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(
+            v.as_str()
+                .filter(|k| KINDS.contains(k))
+                .ok_or_else(|| format!("{what}: kind is not one of {}", KINDS.join(" / ")))?
+                .to_string(),
+        ),
+    };
     Ok(Handles {
+        kind,
         instagram: handles(o.get("instagram"), false, what)?,
         twitch: handles(o.get("twitch"), true, what)?,
         profiles,
@@ -521,7 +547,7 @@ pub fn validate(raw: &str, keys: &[String]) -> Result<Results, String> {
             .ok_or_else(|| format!("{what} is not an object"))?;
         check_keys(
             o,
-            &["name", "instagram", "twitch", "profiles", "images"],
+            &["name", "kind", "instagram", "twitch", "profiles", "images"],
             &what,
         )?;
         let n = name(o.get("name").unwrap_or(&Value::Null), &what)?;
@@ -555,7 +581,7 @@ mod tests {
     fn accepts_a_complete_file() {
         let r = validate(
             r#"{"titles":[{"key":"faptap:2","creator":null},{"key":"eroscripts:1","creator":" Sweetie Fox ","reason":"x"}],
-                "creators":[{"name":"Sweetie Fox","instagram":["@swfx_real","swfx_real","sweetie.fox"],"twitch":[]}]}"#,
+                "creators":[{"name":"Sweetie Fox","kind":"cosplayer","instagram":["@swfx_real","swfx_real","sweetie.fox"],"twitch":[]}]}"#,
             &keys(),
         )
         .unwrap();
@@ -568,6 +594,7 @@ mod tests {
         );
         assert_eq!(r.creators[0].instagram, ["swfx_real", "sweetie.fox"]);
         assert!(r.creators[0].twitch.is_empty());
+        assert_eq!(r.creators[0].kind.as_deref(), Some("cosplayer"));
         let r = validate(
             r#"{"titles":[{"key":"faptap:2"},{"key":"eroscripts:1","creator":null}]}"#,
             &keys(),
@@ -593,6 +620,8 @@ mod tests {
             r#"{"titles":[{"key":"eroscripts:1","creator":"A"},{"key":"faptap:2","creator":null}],"creators":[{"name":"A","twitch":["a.b"]}]}"#,
             r#"{"titles":[{"key":"eroscripts:1","creator":"A"},{"key":"faptap:2","creator":null}],"creators":[{"name":"A"},{"name":"a"}]}"#,
             r#"{"titles":[{"key":"eroscripts:1","creator":"A"},{"key":"faptap:2","creator":null}],"creators":[{"name":"A","instagram":["a","b","c","d","e","f"]}]}"#,
+            // only the three kinds --discover keeps
+            r#"{"titles":[{"key":"eroscripts:1","creator":"A"},{"key":"faptap:2","creator":null}],"creators":[{"name":"A","kind":"influencer"}]}"#,
         ];
         for raw in bad {
             assert!(validate(raw, &keys()).is_err(), "{raw}");
@@ -636,6 +665,8 @@ mod tests {
             r#"{"people":[{"name":"Bea Bright","images":[{"url":"https://a/b.jpg"}]}]}"#,
             r#"{"people":[{"name":"Bea Bright","images":[{"url":"https://a/b.jpg","page":"https://p","x":1}]}]}"#,
             r#"{"people":[{"name":"Bea Bright","extra":1}]}"#,
+            // people aren't filed by kind
+            r#"{"people":[{"name":"Bea Bright","kind":"pornstar"}]}"#,
             r#"{"titles":[]}"#,
         ];
         for raw in bad {
