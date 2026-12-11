@@ -4,12 +4,11 @@
 //!
 //! - auto categories from post tags, VR and the axis kind
 //!   (`library.autoCategories`: `{created, assigned}`);
-//! - artist playlists and "Favourite artists" (`library.artistPlaylists`:
-//!   `{created, added}`), then the playlist cleanup;
+//! - the playlist cleanup;
 //! - auto collections (`library.autoCollections`: `{created, added}`) and the
 //!   score lists (same `created`), which hold exactly their band;
 //! - smart playlists (`library.smartPlaylists`: `{created}`), which hold
-//!   exactly their members.
+//!   exactly their members, VR or flat, never both.
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
@@ -17,13 +16,11 @@ use std::collections::{HashMap, HashSet};
 use serde_json::{Map, Value, json};
 
 use super::{
-    Ctx, RULES, arr_mut, artist_of, axis_kind, fold, list_title, locale_cmp, name_key, new_id,
-    obj_mut, strs, tags::FAPTAP,
+    Ctx, RULES, arr_mut, axis_kind, fold, list_title, locale_cmp, name_key, new_id, obj_mut, strs,
+    tags::FAPTAP,
 };
 use crate::data::Library;
 use crate::remote::rating_entry;
-
-const FAVOURITES_KEY: &str = ":favourites";
 
 fn defs(key: &str) -> &'static Vec<Value> {
     RULES.mirror[key].as_array().unwrap()
@@ -221,109 +218,6 @@ pub(super) fn categories(lib: &mut Library, cx: &Ctx) {
     }
 }
 
-/// An artist folder: its fold, its spellings with their counts, its videos.
-type Artist = (String, Vec<(String, usize)>, Vec<String>);
-
-/// One playlist per artist folder with ARTIST_PLAYLIST_MIN videos, and
-/// "Favourite artists" with every favourite's videos; a former favourite's
-/// videos the app put there are taken out.
-pub(super) fn artist_playlists(lib: &mut Library, cx: &Ctx) {
-    let favourites: HashSet<String> = super::favourites(lib).into_iter().map(|f| f.0).collect();
-    let mut groups: Vec<Artist> = Vec::new();
-    for v in cx.videos {
-        let Some(artist) = artist_of(&v.path, &cx.sources) else {
-            continue;
-        };
-        let key = fold(&artist);
-        let i = match groups.iter().position(|g| g.0 == key) {
-            Some(i) => i,
-            None => {
-                groups.push((key, Vec::new(), Vec::new()));
-                groups.len() - 1
-            }
-        };
-        let g = &mut groups[i];
-        match g.1.iter_mut().find(|x| x.0 == artist) {
-            Some(x) => x.1 += 1,
-            None => g.1.push((artist, 1)),
-        }
-        g.2.push(v.path.clone());
-    }
-    groups.sort_by(|a, b| locale_cmp(&a.0, &b.0, false));
-    let base = |p: &str| p.rsplit(['/', '\\']).next().unwrap_or(p).to_string();
-    for g in &mut groups {
-        g.1.sort_by(|a, b| b.1.cmp(&a.1));
-        g.2.sort_by(|a, b| locale_cmp(&base(a), &base(b), true));
-    }
-
-    let state = lib.lib()["artistPlaylists"].clone();
-    let mut created = strs(&state["created"]);
-    let mut added = state["added"].as_object().cloned().unwrap_or_default();
-    let fav_name = s(&RULES.mirror["favouritesPlaylist"]);
-    let min = RULES.mirror["artistPlaylistMin"].as_u64().unwrap() as usize;
-    let now = cx.now;
-    let playlists = lib.top_array_mut("playlists");
-    let n0 = playlists.len();
-    let mut plan = |key: &str, name: &str, paths: &[String], playlists: &mut Vec<Value>| {
-        let existing = by_name(&playlists[..n0], name, fold);
-        if existing.is_none() && created.iter().any(|k| k == key) {
-            return;
-        }
-        add_created(&mut created, key);
-        let in_list: HashSet<String> = existing
-            .map(|i| paths_of(&playlists[i]))
-            .unwrap_or_default()
-            .into_iter()
-            .collect();
-        let fresh: Vec<String> = paths
-            .iter()
-            .filter(|p| !in_list.contains(*p) && !has(&added, p, key))
-            .cloned()
-            .collect();
-        for p in paths {
-            if !has(&added, p, key) {
-                push_key(&mut added, p, key);
-            }
-        }
-        match existing {
-            None => playlists.push(new_playlist(name, paths, now)),
-            Some(i) => append(&mut playlists[i], &fresh),
-        }
-    };
-    let fav_paths: Vec<String> = groups
-        .iter()
-        .filter(|g| favourites.contains(&g.0))
-        .flat_map(|g| g.2.clone())
-        .collect();
-    if !fav_paths.is_empty() {
-        plan(FAVOURITES_KEY, fav_name, &fav_paths, playlists);
-    }
-    for g in groups.iter().filter(|g| g.2.len() >= min) {
-        plan(&g.0, &g.1[0].0, &g.2, playlists);
-    }
-    let withdrawn: Vec<&String> = groups
-        .iter()
-        .filter(|g| !favourites.contains(&g.0))
-        .flat_map(|g| &g.2)
-        .filter(|p| has(&added, p, FAVOURITES_KEY))
-        .collect();
-    for p in &withdrawn {
-        let keys = arr_mut(added.get_mut(p.as_str()).unwrap());
-        keys.retain(|k| k != FAVOURITES_KEY);
-        if keys.is_empty() {
-            added.remove(p.as_str());
-        }
-    }
-    if let Some(i) = by_name(&playlists[..n0], fav_name, fold) {
-        arr_mut(&mut playlists[i]["videoPaths"])
-            .retain(|p| !withdrawn.iter().any(|w| p == w.as_str()));
-    }
-    let next = json!({"created": created, "added": added});
-    if lib.lib()["artistPlaylists"] != next {
-        *lib.lib_mut("artistPlaylists") = next;
-    }
-}
-
 fn is_smart_name(name: &str) -> bool {
     let k = fold(name);
     !k.is_empty()
@@ -332,72 +226,13 @@ fn is_smart_name(name: &str) -> bool {
             .any(|d| fold(s(&d["name"])) == k)
 }
 
-/// A playlist with no video in the library goes (smart playlists stay); an
-/// artist playlist the app made goes below ARTIST_PLAYLIST_MIN and its
-/// artist is forgotten, so it's made again at the threshold.
+/// A playlist with no video in the library goes (smart playlists stay).
 pub(super) fn playlist_cleanup(lib: &mut Library, cx: &Ctx) {
     let in_library: HashSet<&str> = cx.videos.iter().map(|v| v.path.as_str()).collect();
-    let state = lib.lib()["artistPlaylists"].clone();
-    let created = strs(&state["created"]);
-    let fav = fold(s(&RULES.mirror["favouritesPlaylist"]));
-    let min = RULES.mirror["artistPlaylistMin"].as_u64().unwrap() as usize;
-    let mut forget = HashSet::new();
-    let mut remove = HashSet::new();
-    for pl in lib.config["playlists"].as_array().into_iter().flatten() {
-        let name = s(&pl["name"]);
-        if is_smart_name(name) {
-            continue;
-        }
-        let videos = paths_of(pl)
-            .iter()
-            .filter(|p| in_library.contains(p.as_str()))
-            .count();
-        let key = if fold(name) == fav {
-            FAVOURITES_KEY.to_string()
-        } else {
-            fold(name)
-        };
-        let artist_made = created.contains(&key);
-        let need = if !artist_made || key == FAVOURITES_KEY {
-            1
-        } else {
-            min
-        };
-        if videos < need {
-            remove.insert(pl["id"].clone());
-            if artist_made {
-                forget.insert(key);
-            }
-        }
-    }
-    if !remove.is_empty() {
-        lib.top_array_mut("playlists")
-            .retain(|pl| !remove.contains(&pl["id"]));
-    }
-    if forget.is_empty() {
-        return;
-    }
-    let mut next = state;
-    next["created"] = json!(
-        created
-            .iter()
-            .filter(|k| !forget.contains(*k))
-            .collect::<Vec<_>>()
-    );
-    let mut added = Map::new();
-    for (p, keys) in next["added"].as_object().into_iter().flatten() {
-        let rest: Vec<&Value> = keys
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|k| !forget.contains(s(k)))
-            .collect();
-        if !rest.is_empty() {
-            added.insert(p.clone(), json!(rest));
-        }
-    }
-    next["added"] = Value::Object(added);
-    *lib.lib_mut("artistPlaylists") = next;
+    lib.top_array_mut("playlists").retain(|pl| {
+        is_smart_name(s(&pl["name"]))
+            || paths_of(pl).iter().any(|p| in_library.contains(p.as_str()))
+    });
 }
 
 /// AUTO_COLLECTIONS: by post tag, title words, length (the post's `len-*`
@@ -569,33 +404,50 @@ pub(super) fn score_bands(lib: &mut Library, cx: &Ctx) {
     }
 }
 
-/// SMART_PLAYLISTS: unwatched videos (Favorites: every hearted one) that
-/// meet the rules, best score first.
+/// SMART_PLAYLISTS: each holds the VR or the flat videos (`vr`) that meet its
+/// rules, best score first: `unwatched` (not rated, not played through),
+/// `favorite` (the heart), `category` (in that category), `collections` (in
+/// one of those collections), `axisKind` (`prefs::axis_kind`). They lead the
+/// playlists, in the rules' order (the headset lists playlists in theirs).
 pub(super) fn smart_playlists(lib: &mut Library, cx: &Ctx) {
     let scores: HashMap<String, Option<f64>> = cx
         .videos
         .iter()
         .map(|v| (v.path.clone(), score_of(lib, &v.path)))
         .collect();
+    let categories = crate::remote::category_names(lib);
     let mut members = Vec::new();
     for d in defs("smartPlaylists") {
+        let wanted = strs(&d["collections"]);
+        let in_collections: HashSet<&str> = lib.lib()["collections"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|c| {
+                wanted
+                    .iter()
+                    .any(|w| name_key(w) == name_key(s(&c["name"])))
+            })
+            .flat_map(|c| c["videoPaths"].as_array().into_iter().flatten())
+            .filter_map(Value::as_str)
+            .collect();
         let mut want: Vec<String> = cx
             .videos
             .iter()
             .filter(|v| {
-                let (_, favorite) = rating_entry(lib, &v.path);
-                let duration = lib.lib()["durationCache"][&v.path].as_f64().unwrap_or(0.0);
-                (if d["favorite"] == true {
-                    favorite
-                } else {
-                    !crate::remote::is_watched(lib, &v.path)
-                }) && (d["vr"] != true || cx.vr[v.path.as_str()])
-                    && d["minScore"]
-                        .as_f64()
-                        .is_none_or(|m| scores[&v.path].is_some_and(|x| x >= m))
-                    && d["maxSeconds"]
-                        .as_f64()
-                        .is_none_or(|m| duration > 0.0 && duration < m)
+                let path = v.path.as_str();
+                cx.vr[path] == (d["vr"] == true)
+                    && (d["unwatched"] != true || !crate::remote::is_watched(lib, path))
+                    && (d["favorite"] != true || rating_entry(lib, path).1)
+                    && d["category"].as_str().is_none_or(|c| {
+                        categories
+                            .get(path)
+                            .is_some_and(|names| names.iter().any(|n| n == c))
+                    })
+                    && (wanted.is_empty() || in_collections.contains(path))
+                    && d["axisKind"]
+                        .as_str()
+                        .is_none_or(|k| axis_kind(v, cx.embedded) == Some(k))
             })
             .map(|v| v.path.clone())
             .collect();
@@ -610,6 +462,16 @@ pub(super) fn smart_playlists(lib: &mut Library, cx: &Ctx) {
         keep_exact(playlists, &mut created, d, want, fold, |name, paths| {
             new_playlist(name, paths, now)
         });
+    }
+    let rank = |p: &Value| {
+        let name = fold(s(&p["name"]));
+        defs("smartPlaylists")
+            .iter()
+            .position(|d| fold(s(&d["name"])) == name)
+            .unwrap_or(usize::MAX)
+    };
+    if !playlists.is_sorted_by_key(rank) {
+        playlists.sort_by_cached_key(rank);
     }
     if strs(&state["created"]).len() != created.len() {
         let mut next = state;
@@ -659,53 +521,57 @@ mod tests {
     }
 
     #[test]
-    fn quick_ones_take_under_five_minutes_only() {
-        let vs: Vec<Video> = ["/L/a", "/L/b", "/L/c", "/L/d"].map(video).into();
+    fn smart_playlists_hold_one_kind_each_and_lead_in_the_rules_order() {
+        let mut vs: Vec<Video> = ["/L/a", "/L/b", "/L/c", "/L/d"].map(video).into();
+        vs[3].axes =
+            serde_json::from_value(json!([{"axis": "twist", "path": "t", "generated": false}]))
+                .unwrap();
+        // a: hearted, not rated; b: rated and hearted; c, d: VR, new.
         let mut lib = library(json!({
-            "preferenceScores": {"/L/a": 15, "/L/b": 16, "/L/c": 20, "/L/d": 14.5},
-            "durationCache": {"/L/a": 299.9, "/L/b": 300, "/L/c": 10, "/L/d": 10},
-            "ratings": {"/L/c": {"rating": 4}}
-        }));
-        let emb = HashSet::new();
-        smart_playlists(&mut lib, &cx(&vs, &[], &emb));
-        assert_eq!(
-            members(&lib.config["playlists"], "Quick ones"),
-            ["/L/a"],
-            "299.9 s in, 300 s out, watched out, < 15 out"
-        );
-        assert!(
-            list(&lib.config["playlists"], "VR picks").is_none(),
-            "not made while empty"
-        );
-        assert_eq!(
-            lib.lib()["smartPlaylists"]["created"],
-            json!(["quick-ones"])
-        );
-    }
-
-    #[test]
-    fn smart_playlists_take_over_former_names_and_come_back_in_order() {
-        let vs: Vec<Video> = ["/L/a", "/L/b", "/L/c"].map(video).into();
-        let mut lib = library(json!({
-            "preferenceScores": {"/L/a": 1, "/L/b": 9, "/L/c": 20},
+            "preferenceScores": {"/L/a": 1, "/L/b": 9, "/L/c": 20, "/L/d": 5},
             "ratings": {"/L/a": {"favorite": true}, "/L/b": {"rating": 5, "favorite": true}},
+            "collections": [{"id": "m", "name": "Music / beat", "videoPaths": ["/L/d", "/L/b"]}],
         }));
-        lib.config["playlists"] =
-            json!([{"id": "p", "name": "Fresh downloads", "videoPaths": ["/L/c"]}]);
+        lib.config["categories"] = json!([{"id": "k", "name": "Creampie"}]);
+        lib.config["videoCategories"] = json!({"/L/c": ["k"], "/L/a": ["k"]});
+        lib.config["playlists"] = json!([
+            {"id": "mine", "name": "Mine", "videoPaths": ["/L/a"]},
+            {"id": "p", "name": "Favorites", "videoPaths": ["/L/c"]}]);
         let emb = HashSet::new();
-        smart_playlists(&mut lib, &cx(&vs, &["/L/c"], &emb));
+        smart_playlists(&mut lib, &cx(&vs, &["/L/c", "/L/d"], &emb));
+        let got: Vec<(&str, Vec<String>)> = lib.config["playlists"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| (s(&p["name"]), paths_of(p)))
+            .collect();
+        let l = |paths: &[&str]| paths.iter().map(|p| p.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            got,
+            [
+                // not rated, not played; best score first
+                ("Candidates (VR)", l(&["/L/c", "/L/d"])),
+                ("Candidates (Flat)", l(&["/L/a"])),
+                ("Music / beat (VR)", l(&["/L/d"])),
+                ("Music / beat (Flat)", l(&["/L/b"])),
+                // no hearted VR video: Favorites (VR) isn't made while empty
+                ("Favorites (Flat)", l(&["/L/b", "/L/a"])),
+                ("Creampie (VR)", l(&["/L/c"])),
+                ("Creampie (Flat)", l(&["/L/a"])),
+                ("Hand-made twist (VR)", l(&["/L/d"])),
+                ("Mine", l(&["/L/a"])),
+            ]
+        );
         let pl = &lib.config["playlists"];
         assert_eq!(
-            members(pl, "Favorites"),
-            ["/L/b", "/L/a"],
-            "hearted, watched or not, best first"
+            list(pl, "Favorites (Flat)").unwrap()["id"],
+            "p",
+            "the old Favorites, renamed"
         );
-        assert_eq!(list(pl, "Favorites").unwrap()["id"], "p");
-        assert_eq!(members(pl, "VR picks"), ["/L/c"]);
         // Deleted by the user: not made again.
         lib.config["playlists"] = json!([]);
-        smart_playlists(&mut lib, &cx(&vs, &["/L/c"], &emb));
-        assert!(list(&lib.config["playlists"], "VR picks").is_none());
+        smart_playlists(&mut lib, &cx(&vs, &["/L/c", "/L/d"], &emb));
+        assert!(list(&lib.config["playlists"], "Candidates (VR)").is_none());
     }
 
     #[test]
@@ -737,53 +603,6 @@ mod tests {
             json!(["music"])
         );
     }
-
-    #[test]
-    fn artist_playlists_need_the_threshold_and_stay_deleted() {
-        let mut paths: Vec<String> = (0..29).map(|i| format!("/L/Ann/s{i}/v.mp4")).collect();
-        paths.extend((0..30).map(|i| format!("/L/Bob/s{i}/v.mp4")));
-        paths.push("/L/Agapilord/s/v.mp4".into());
-        let vs: Vec<Video> = paths.iter().map(|p| video(p)).collect();
-        let mut lib = library(json!({}));
-        let emb = HashSet::new();
-        artist_playlists(&mut lib, &cx(&vs, &[], &emb));
-        let pl = lib.config["playlists"].clone();
-        assert!(list(&pl, "Ann").is_none(), "29 videos: no playlist");
-        assert_eq!(members(&pl, "Bob").len(), 30);
-        assert_eq!(
-            members(&pl, "Favourite artists"),
-            ["/L/Agapilord/s/v.mp4"],
-            "a favourite from one video"
-        );
-        assert!(list(&pl, "Agapilord").is_none());
-        assert_eq!(
-            members(&pl, "Bob")[..2],
-            ["/L/Bob/s0/v.mp4", "/L/Bob/s1/v.mp4"]
-        );
-
-        // The user takes a video out and deletes "Favourite artists": both stick.
-        arr_mut(&mut lib.config["playlists"][1]["videoPaths"]).retain(|p| p != "/L/Bob/s3/v.mp4");
-        lib.config["playlists"]
-            .as_array_mut()
-            .unwrap()
-            .retain(|p| p["name"] != "Favourite artists");
-        artist_playlists(&mut lib, &cx(&vs, &[], &emb));
-        assert_eq!(members(&lib.config["playlists"], "Bob").len(), 29);
-        assert!(list(&lib.config["playlists"], "Favourite artists").is_none());
-
-        // Bob drops below the threshold: the cleanup removes and forgets it.
-        let fewer = &vs[..vs.len() - 2];
-        playlist_cleanup(&mut lib, &cx(fewer, &[], &emb));
-        assert!(list(&lib.config["playlists"], "Bob").is_none());
-        let state = &lib.lib()["artistPlaylists"];
-        assert!(!strs(&state["created"]).contains(&"bob".to_string()));
-        assert!(!has(
-            state["added"].as_object().unwrap(),
-            "/L/Bob/s0/v.mp4",
-            "bob"
-        ));
-    }
-
     #[test]
     fn cleanup_removes_empty_playlists_but_not_smart_ones() {
         let vs = vec![video("/L/a")];
@@ -791,7 +610,7 @@ mod tests {
         lib.config["playlists"] = json!([
             {"id": "1", "name": "Mine", "videoPaths": ["/gone"]},
             {"id": "2", "name": "Kept", "videoPaths": ["/L/a"]},
-            {"id": "3", "name": "VR picks", "videoPaths": []}
+            {"id": "3", "name": "Candidates (VR)", "videoPaths": []}
         ]);
         let emb = HashSet::new();
         playlist_cleanup(&mut lib, &cx(&vs, &[], &emb));
@@ -801,7 +620,7 @@ mod tests {
             .iter()
             .map(|p| s(&p["name"]))
             .collect();
-        assert_eq!(names, ["Kept", "VR picks"]);
+        assert_eq!(names, ["Kept", "Candidates (VR)"]);
     }
 
     #[test]

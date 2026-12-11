@@ -108,7 +108,6 @@ pub fn refresh_with(
         now,
     };
     lists::categories(lib, &cx);
-    lists::artist_playlists(lib, &cx);
     if side.is_some() {
         lists::playlist_cleanup(lib, &cx);
     }
