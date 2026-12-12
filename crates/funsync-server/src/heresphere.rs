@@ -522,8 +522,13 @@ async fn hs_scene(
             .iter()
             .map(|p| json!({"name": file_name(p), "url": key(format!("{base}/api/media/script/{id}"), &keys.media)}))
             .collect();
-    let subtitles: Vec<Value> = s.v.subtitle_path.iter().map(|p| {
-        json!({"name": file_name(p), "language": "English", "url": key(format!("{base}/api/media/subtitle/{id}"), &keys.media)})
+    // HereSphere's `subtitles` field: `name`, `language`, `url` strings; it
+    // reads srt / ssa / ass, so every file is served as SubRip under an
+    // `.srt` name, with the language's name (else the file's) to pick it by.
+    let subtitles: Vec<Value> = s.v.subtitles.iter().enumerate().map(|(n, sub)| {
+        let name = Path::new(&sub.path).with_extension("srt");
+        json!({"name": file_name(&name.to_string_lossy()), "language": sub.label(),
+            "url": key(format!("{base}/api/media/subtitle/{id}?track={n}&format=srt"), &keys.media)})
     }).collect();
     let stereo = match s.fmt.stereo {
         "sbs" | "tb" => s.fmt.stereo,
@@ -807,11 +812,13 @@ mod tests {
 
     #[test]
     fn hand_made_means_a_hand_made_or_embedded_twist() {
-        let v: Video = serde_json::from_value(json!({"id": "x", "name": "n", "path": "/e.mp4", "ext": ".mp4",
-            "funscriptPath": "/e.funscript", "fuzzyMatched": false, "subtitlePath": null, "variants": [],
+        let v: Video = serde_json::from_value(
+            json!({"id": "x", "name": "n", "path": "/e.mp4", "ext": ".mp4",
+            "funscriptPath": "/e.funscript", "fuzzyMatched": false, "variants": [],
             "axes": [{"axis": "roll", "path": "/e.roll.funscript", "generated": false},
                      {"axis": "twist", "path": "/e.generated.twist.funscript", "generated": true}],
-            "sourceName": "s", "dateAdded": 0.0, "size": 0}))
+            "sourceName": "s", "dateAdded": 0.0, "size": 0}),
+        )
         .unwrap();
         let lib = Library::default();
         assert!(

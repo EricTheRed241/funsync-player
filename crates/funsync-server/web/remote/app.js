@@ -3146,12 +3146,16 @@ async function renderPlayer(id) {
   });
   videoEl.playsInline = true;
   videoEl.preload = 'metadata';
-  if (video.subtitleUrl) {
+  // One <track> per subtitle file (the server sends each as WebVTT), named by its language;
+  // the first shows from the start (the custom controls' CC button moves on through them).
+  for (const [i, sub] of (video.subtitles || []).entries()) {
     const track = document.createElement('track');
     track.kind = 'subtitles';
-    track.src = video.subtitleUrl;
-    track.default = true;
-    track.srclang = 'en';
+    track.src = sub.url;
+    track.label = sub.label;
+    if (sub.lang) track.srclang = sub.lang;
+    track.default = i === 0;
+    if (!nativeControls) track.addEventListener('load', () => liftCues(track.track));
     videoEl.appendChild(track);
   }
   videoWrap.appendChild(videoEl);
@@ -3815,6 +3819,11 @@ async function renderPlayer(id) {
 
 const GAP_SKIP_THRESHOLD_MS = 10000; // phone-local default (F6)
 
+/** A subtitle track's cues a few lines up from the bottom, clear of the player's controls (a cue placed by its file stays). */
+function liftCues(track) {
+  for (const cue of [...(track.cues || [])]) if (cue.line === 'auto') cue.line = -3;
+}
+
 function buildPlayerControls(videoWrap, videoEl, video, opts = {}) {
   const overlay = document.createElement('div');
   overlay.className = 'pcx';
@@ -3865,6 +3874,34 @@ function buildPlayerControls(videoWrap, videoEl, video, opts = {}) {
   muteBtn.setAttribute('aria-label', t('webRemote.player.mute'));
   muteBtn.appendChild(svgIcon('volume', 20));
 
+  // Subtitles (videos that have some): a tap moves on to the next language, then off.
+  const subtitles = video.subtitles || [];
+  const ccBtn = document.createElement('button');
+  ccBtn.className = 'pcx__btn pcx__cc';
+  let subtitleOn = 0;
+  const showSubtitle = () => {
+    [...videoEl.textTracks].forEach((track, i) => {
+      track.mode = i === subtitleOn ? 'showing' : 'disabled';
+      if (i === subtitleOn) liftCues(track);
+    });
+    const sub = subtitles[subtitleOn];
+    ccBtn.textContent = sub ? (sub.lang || 'cc').toUpperCase() : 'CC';
+    ccBtn.classList.toggle('pcx__btn--active', !!sub);
+    const label = sub ? t('webRemote.player.subtitlesOn', { language: sub.label }) : t('webRemote.player.subtitlesOff');
+    ccBtn.setAttribute('aria-label', label);
+    ccBtn.title = label;
+  };
+  ccBtn.addEventListener('click', () => {
+    subtitleOn = subtitleOn + 1 < subtitles.length ? subtitleOn + 1 : -1;
+    showSubtitle();
+  });
+  if (subtitles.length) {
+    showSubtitle();
+    // Safari picks the tracks again by its own caption settings once the video loads (and turns
+    // ours off): choose again then.
+    videoEl.addEventListener('loadedmetadata', showSubtitle);
+  }
+
   const fsBtn = document.createElement('button');
   fsBtn.className = 'pcx__btn';
   fsBtn.setAttribute('aria-label', t('webRemote.player.fullscreen'));
@@ -3894,7 +3931,7 @@ function buildPlayerControls(videoWrap, videoEl, video, opts = {}) {
   nextBtn.title = t('webRemote.player.next');
   nextBtn.appendChild(svgIcon('skipForward', 20));
   nextBtn.addEventListener('click', () => opts.onNext?.());
-  btnRow.append(playBtn, ...(opts.onNext ? [nextBtn] : []), muteBtn, spacer, fsBtn);
+  btnRow.append(playBtn, ...(opts.onNext ? [nextBtn] : []), muteBtn, spacer, ...(subtitles.length ? [ccBtn] : []), fsBtn);
 
   bar.append(seekRow, btnRow);
   overlay.appendChild(bar);

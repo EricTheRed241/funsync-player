@@ -32,6 +32,8 @@ const TOPIC_CACHE_MS = 10 * 60_000;
 const TOPIC_CACHE_SIZE = 50;
 
 const SCRIPT_FILE_RE = /\.(funscript|zip)$/i;
+// Subtitle uploads (the forum accepts them): listed apart from the scripts, as `subtitles`.
+const SUBTITLE_FILE_RE = /\.(srt|vtt|ass|ssa)$/i;
 const PIXELDRAIN_RE = /https?:\/\/(?:www\.)?pixeldrain\.(?:com|net)\/(u|l)\/([A-Za-z0-9]+)/gi;
 // Discourse stores an original upload under its SHA-1 (`…/original/4X/b/5/7/<sha1>.ext`);
 // its short URL is that SHA-1 in base 62.
@@ -374,8 +376,11 @@ function urlFileName(url) {
 
 /**
  * Script-relevant links in one post's `cooked` HTML: forum uploads
- * (`.funscript` / `.zip`) as `{name, url}`, pixeldrain file and list links,
- * and links to hosts FunSync can't fetch from.
+ * (`.funscript` / `.zip`) as `{name, url}`, uploaded subtitle files
+ * (`.srt` / `.vtt` / `.ass` / `.ssa`) the same way in `subtitles`, each with
+ * `label`, the post's words right before its link (`ENG Sub`: posts that
+ * upload one name per language say which is which there), pixeldrain file
+ * and list links, and links to hosts FunSync can't fetch from.
  *
  * An upload is any `<a>` pointing at a forum upload, whatever its other
  * attributes: Discourse marks some with `class="attachment"`, but posts
@@ -384,17 +389,27 @@ function urlFileName(url) {
  */
 function parsePostLinks(html) {
   const attachments = [];
+  const subtitles = [];
   const seen = new Set();
   const pixeldrain = [];
   const external = [];
+  let before = 0;
   for (const m of html.matchAll(/<a\s([^>]*)>([\s\S]*?)<\/a>/gi)) {
+    const since = before;
+    before = m.index + m[0].length;
     const href = m[1].match(/(?:^|\s)href\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
     const url = href && forumUploadUrl(decodeEntities(href[1] ?? href[2]));
     if (!url || seen.has(url)) continue;
     const urlName = urlFileName(url);
+    const text = decodeEntities(m[2].replace(/<[^>]*>/g, '')).trim();
+    if (SUBTITLE_FILE_RE.test(urlName)) {
+      seen.add(url);
+      const label = decodeEntities(html.slice(since, m.index).replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim().slice(-80);
+      subtitles.push({ name: SUBTITLE_FILE_RE.test(text) ? text : urlName, url, ...(label ? { label } : {}) });
+      continue;
+    }
     // A link to an image or other file is not a script, whatever its text says.
     if (!SCRIPT_FILE_RE.test(urlName) && /\.[a-z0-9]+$/i.test(urlName)) continue;
-    const text = decodeEntities(m[2].replace(/<[^>]*>/g, '')).trim();
     const name = SCRIPT_FILE_RE.test(text) ? text : urlName;
     if (!SCRIPT_FILE_RE.test(name)) continue;
     seen.add(url);
@@ -406,7 +421,7 @@ function parsePostLinks(html) {
     const host = externalHostOf(url);
     if (host) external.push({ host, url });
   }
-  return { attachments, pixeldrain, external };
+  return { attachments, subtitles, pixeldrain, external };
 }
 
 class EroScriptsAPI {
@@ -707,6 +722,7 @@ class EroScriptsAPI {
    * a store instead of attaching files.
    *
    * Each attachment / linked entry: {name, url, host, postNumber, username, byAuthor}.
+   * `subtitles`: the subtitle files the posts attach, same shape and order.
    * `preview` is the topic's poster image URL (see topicPreviewUrl), or null.
    */
   async getTopicAttachments(topicId) {
@@ -734,6 +750,7 @@ class EroScriptsAPI {
 
       const author = posts[0].username;
       const attachments = [];
+      const subtitles = [];
       const seenUrls = new Set();
       const pixeldrain = [];
       const external = new Map();
@@ -746,6 +763,11 @@ class EroScriptsAPI {
           seenUrls.add(a.url);
           attachments.push({ ...a, host: 'eroscripts', ...from });
         }
+        for (const a of links.subtitles) {
+          if (seenUrls.has(a.url)) continue;
+          seenUrls.add(a.url);
+          subtitles.push({ ...a, host: 'eroscripts', ...from });
+        }
         for (const p of links.pixeldrain) pixeldrain.push({ ...p, from });
         for (const e of links.external) if (!external.has(e.url)) external.set(e.url, e);
       }
@@ -755,11 +777,13 @@ class EroScriptsAPI {
       // Stable sort: the author's files first, each side in post order.
       const authorFirst = (a, b) => (Number(b.byAuthor) - Number(a.byAuthor)) || (a.postNumber - b.postNumber);
       attachments.sort(authorFirst);
+      subtitles.sort(authorFirst);
       linked.sort(authorFirst);
 
       const slugs = await this._categorySlugs();
       return {
         attachments,
+        subtitles,
         linked,
         external: [...external.values()],
         paid: slugs.get(data.category_id) === PAID_SLUG,

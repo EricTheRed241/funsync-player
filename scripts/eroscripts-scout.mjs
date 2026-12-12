@@ -315,7 +315,7 @@ async function pixeldrainFiles(kind, id) {
 }
 
 /**
- * Every script and video a post offers: author's forum uploads first, then MEGA, pixeldrain, gofile folders, rule34video pages
+ * Every script, video and subtitle file a post offers: author's forum uploads first (scripts, then subtitles), then MEGA, pixeldrain, gofile folders, rule34video pages
  * (one pseudo file per quality), pmvhaven pages (one pseudo file each), Pornhub, hanime1 and iwara videos (one pseudo file each,
  * the best quality within the caps), VRBangers scenes (one pseudo file each, the best quality within the VR caps:
  * a vrbangers.com/video link, a `VRBANGERS_<folder>…` file name, else the parts of a title naming VRBangers)
@@ -337,6 +337,7 @@ async function topicFiles(api, pacer, topicId, cooked, title, tags = [], cache =
     if (att.rateLimited) throw new RateLimitedError();
     if (att.authExpired) throw new SessionExpiredError();
     files.push(...att.attachments.filter((a) => a.byAuthor).map((a) => ({ name: a.name, host: 'forum', url: a.url })));
+    files.push(...(att.subtitles || []).filter((a) => a.byAuthor).map((a) => ({ name: a.name, host: 'forum', url: a.url, ...(a.label ? { label: a.label } : {}) })));
     for (const e of att.external) hosts.add(e.host);
   }
   const hrefs = [...new Set([...cooked.matchAll(/href="(https?:\/\/[^"]+)"/g)].map((m) => m[1].replace(/&amp;/g, '&')))];
@@ -405,8 +406,12 @@ async function topicFiles(api, pacer, topicId, cooked, title, tags = [], cache =
     files.push(...scenes);
     for (const { lead, why } of missed) process.stderr.write(`! ${topicId} slr ${lead.from === 'link' ? lead.url : 'search'}: ${why}\n`);
   }
+  // One file per name, but every subtitle file: a post may upload one name per language.
   const byName = new Map();
-  for (const f of files) if (!byName.has(f.name)) byName.set(f.name, f);
+  for (const f of files) {
+    const key = lib.isSubtitleName(f.name) ? `${f.url}|${f.remote || ''}` : f.name;
+    if (!byName.has(key)) byName.set(key, f);
+  }
   return { files: [...byName.values()], hosts: [...hosts], hostDown };
 }
 
@@ -767,6 +772,14 @@ function spawnAsync(cmd, args, { cwd, timeout } = {}) {
   });
 }
 
+/** An ASS / SSA subtitle file as SubRip (ffmpeg), for lib.saveSubtitles; throws when ffmpeg can't. */
+async function subtitleToSrt(src, dest) {
+  const r = await spawnAsync('ffmpeg', ['-v', 'error', '-y', '-i', src, '-f', 'srt', dest], { timeout: 60_000 });
+  if (r.status === 0) return;
+  fs.rmSync(dest, { force: true });
+  throw new Error(r.error?.code === 'ENOENT' ? 'ffmpeg not found (brew install ffmpeg)' : (r.stderr || r.error?.message || 'ffmpeg failed').trim().split('\n').pop());
+}
+
 /** A generated twist for a scene folder unless it has a hand-made one (scripts/upgrade-multi-axis.mjs): null when done, else why not. */
 async function generateAxes(dir) {
   const up = await spawnAsync(process.execPath, [path.join(REPO, 'scripts/upgrade-multi-axis.mjs'), dir], { cwd: REPO });
@@ -1047,13 +1060,20 @@ async function fetchPass(queue, { api, userData, incoming, staging, manualDir, p
       let lengthMs = null;
       try { lengthMs = lib.scriptDurationMs(JSON.parse(fs.readFileSync(path.join(dir, lib.scriptFileName(stem, '')), 'utf8'))); } catch { /* unreadable script: download anyway */ }
       const got = await download(api, sc.video, video, staging, local, { scriptMs: lengthMs, vr: c.vr === true, userData });
+      // Subtitles last and never in the way: one that can't be had is named in the log line, the scene stays.
+      const subs = await lib.saveSubtitles(lib.subtitleTargets(stem, sc.subtitles), dir, {
+        download: (f, dest) => download(api, f, dest, staging, local),
+        convert: subtitleToSrt,
+        remove: (p) => fs.rmSync(p, { force: true }),
+      });
       writeAtomic(path.join(dir, 'eroscripts.json'), JSON.stringify(
-        lib.sceneSidecar(c, sc.video, path.basename(video), new Date().toISOString()), null, 1));
+        lib.sceneSidecar(c, sc.video, path.basename(video), new Date().toISOString(), subs.saved), null, 1));
       let note = '';
       {
         const why = await generateAxes(dir);
         if (why === null) { r.generated++; note = ' + twist checked'; } else note = ` (twist generation failed: ${why})`;
       }
+      note += lib.subtitleNote(subs);
       const kind = c.favourite && c.live ? ` [favourite: ${c.favourite}]` : '';
       const reply = lib.replyNote([sc]);
       console.log(`${now()} ✓ ${u.name}${kind}${note}${got === 'local' ? ' (from Downloads)' : ''}${reply && ` (${reply})`}`);
@@ -1152,8 +1172,8 @@ function filesUnder(dir) {
  * A packed scene (lib.archiveScenes): download the archive into staging (or
  * take the copy saved by hand), unpack it, and file every scene inside
  * (lib.unpackedScenes) like a downloaded one: named, scripts under the
- * library's axis names, sidecar (`video` = the archive, so it counts as
- * fetched), the length rule. An archive that files no scene (none inside,
+ * library's axis names, its subtitle files beside the video (lib.subtitleTargets),
+ * sidecar (`video` = the archive, so it counts as fetched), the length rule. An archive that files no scene (none inside,
  * all under the minimum length, or all in the library already) is recorded as
  * rejected so it isn't fetched again. The archive and its unpacked files are
  * removed once filed; a failed unpack keeps the archive in staging for the next pass. A scene folder
@@ -1189,15 +1209,22 @@ async function fetchPacked(c, sc, { api, userData, incoming, staging, local, now
       fs.mkdirSync(dir, { recursive: true });
       for (const f of s.scripts) fs.renameSync(f.path, path.join(dir, lib.scriptFileName(stem, f.axis)));
       fs.renameSync(s.video.path, video);
+      const subs = await lib.saveSubtitles(lib.subtitleTargets(stem, s.subtitles), dir, {
+        download: (f, dest) => fs.renameSync(f.path, dest),
+        convert: subtitleToSrt,
+        remove: (p) => fs.rmSync(p, { force: true }),
+      });
       writeAtomic(path.join(dir, 'eroscripts.json'), JSON.stringify({
         topicId: c.id, url: c.url, title: c.title, author: c.author, tags: c.tags,
-        video: sc.video.name, archiveEntry: s.video.name, file: path.basename(video), scenes: c.scenes.length, at: new Date().toISOString(),
+        video: sc.video.name, archiveEntry: s.video.name, file: path.basename(video), scenes: c.scenes.length,
+        ...(subs.saved.length ? { subtitles: subs.saved } : {}), at: new Date().toISOString(),
       }, null, 1));
       let note = '';
       {
         const why = await generateAxes(dir);
         if (why === null) { r.generated++; note = ' + twist checked'; } else note = ` (twist generation failed: ${why})`;
       }
+      note += lib.subtitleNote(subs);
       console.log(`${now()} ✓ ${creator}/${stem}${note} (unpacked from ${sc.video.name}${got === 'local' ? ', saved by hand' : ''})`);
       r.ok++;
     }

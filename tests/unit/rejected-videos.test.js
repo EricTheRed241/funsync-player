@@ -25,3 +25,22 @@ describe('rejection reasons', () => {
     }
   });
 });
+
+describe('deleting a video takes its subtitles', () => {
+  it('removes the subtitle of every language and leaves other videos\' files', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rejected-subs-'));
+    const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'rejected-ud-'));
+    try {
+      const dir = path.join(root, 'Artist', 'Scenes');
+      fs.mkdirSync(dir, { recursive: true });
+      for (const n of ['Scene.mp4', 'Scene.funscript', 'Scene.srt', 'Scene.EN.srt', 'Scene.ja.vtt', 'Scene.final.srt', 'Scene 2.mp4', 'Scene 2.en.srt']) {
+        fs.writeFileSync(path.join(dir, n), 'x');
+      }
+      rejected.deleteRejectedVideo(path.join(dir, 'Scene.mp4'), { sources: [root], userDataDir: userData, reason: 'duplicate' });
+      expect(fs.readdirSync(dir).sort()).toEqual(['Scene 2.en.srt', 'Scene 2.mp4', 'Scene.final.srt']);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+      fs.rmSync(userData, { recursive: true, force: true });
+    }
+  });
+});

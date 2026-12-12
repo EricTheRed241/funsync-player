@@ -143,7 +143,7 @@ a:hover { text-decoration: underline; }
 .b-score { --bc: #2f6fdf; } .b-vr { --bc: #a46ad6; } .b-flat { --bc: #8b8b93; } .b-twist { --bc: #14b8a6; }
 .b-videos { --bc: #d08b2c; } .b-cream { --bc: #e0529c; } .b-time { --bc: #6b7280; }
 .b-hand { --bc: #14b8a6; } .b-music { --bc: #d08b2c; } .b-ai { --bc: #8b8b93; } .b-slr { --bc: #e8743b; }
-.b-fav { --bc: #e0529c; }
+.b-fav { --bc: #e0529c; } .b-subs { --bc: #c9a227; }
 .b-src-eroscripts { --bc: #2f6fdf; } .b-src-slr { --bc: #e8743b; } .b-src-vrb { --bc: #d6336c; }
 .b-src-pmvhaven { --bc: #9b59d0; } .b-src-faptap { --bc: #f08c00; }
 .b-creator { --bc: #14b8a6; }
@@ -483,6 +483,8 @@ function badges(c) {
   if (c.handmadeTwist) out.push(twistBadge('A scene of the post has a twist script made by hand'));
   if (c.videos > 1) out.push(el('span', { class: 'badge b-videos' }, `${c.videos} videos`));
   if (c.creampie) out.push(el('span', { class: 'badge b-cream' }, 'Creampie'));
+  // The post offers subtitle files (deck.rs `subtitles`), which download with the video.
+  if (c.subtitles && c.subtitles.files) out.push(el('span', { class: 'badge b-subs', title: subtitlesNote(c.subtitles) }, ['Subtitles', ...subtitleLanguages(c.subtitles)].join(' · ')));
   // The post's video comes from SexLikeReal (the user's account and quota).
   if (c.slrVideo) {
     out.push(c.slrVideo.url
@@ -490,6 +492,14 @@ function badges(c) {
       : el('span', { class: 'badge b-slr', title: 'The video downloads from SexLikeReal' }, 'video: SLR'));
   }
   return out;
+}
+
+/** A post's subtitle languages as the chip shows them: `EN, JA`; none when no file name says. */
+const subtitleLanguages = (s) => (s.languages.length ? [s.languages.map((l) => l.toUpperCase()).join(', ')] : []);
+/** A post's subtitles in words: its files and languages, and the score part they bring. */
+function subtitlesNote(s) {
+  const files = s.files ? `${s.files} subtitle file${s.files > 1 ? 's' : ''} in the post` : 'Tagged subtitles (no file found)';
+  return [files, ...subtitleLanguages(s), s.score ? `score ${signed(s.score)} (gives back what its JAV tags cost)` : null].filter(Boolean).join(' · ');
 }
 
 // Where an SLR scene's download takes the script from (slr-scout.json `scriptSource`).
@@ -917,6 +927,7 @@ function details(c, best) {
     ['Creator', c.creator],
     ['People', peopleNames(c)],
     ['Likes', c.likes],
+    ['Subtitles', c.subtitles ? subtitlesNote(c.subtitles) : null],
     ['Hosts', c.hosts && c.hosts.length ? c.hosts.join(', ') : null],
     ['Size', c.gb != null ? c.gb + ' GB' : null],
     ['Created', day(c.created) || null],

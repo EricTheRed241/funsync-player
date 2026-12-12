@@ -1,5 +1,5 @@
 //! Library scan: walk the source folders and pair every video with its
-//! funscript, variants, axis companions, subtitle and scout sidecar.
+//! funscript, variants, axis companions, subtitles and scout sidecar.
 //!
 //! Ported from the old Electron app; `shared/library-scan.js` (and
 //! `shared/script-variant.js`) is the JS twin, so keep the two in step. Paths come from
@@ -8,6 +8,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
@@ -63,6 +64,58 @@ pub fn is_video_ext(ext: &str) -> bool {
         .is_some_and(|e| video_tags::library::LIBRARY_EXTS.contains(&e))
 }
 pub const SUBTITLE_EXTS: [&str; 2] = [".srt", ".vtt"];
+
+/// The subtitle languages (`subtitleLanguages` in content-preferences.json):
+/// every spelling (code and aliases, lower case) → (code, name).
+static LANGUAGES: LazyLock<HashMap<String, (String, String)>> = LazyLock::new(|| {
+    let mut out: HashMap<String, (String, String)> = HashMap::new();
+    for l in crate::prefs::content_preferences()["subtitleLanguages"]
+        .as_array()
+        .unwrap()
+    {
+        let entry = || {
+            (
+                l["code"].as_str().unwrap().to_string(),
+                l["name"].as_str().unwrap().to_string(),
+            )
+        };
+        out.insert(entry().0, entry());
+        for a in l["aliases"].as_array().unwrap() {
+            out.insert(a.as_str().unwrap().to_lowercase(), entry());
+        }
+    }
+    out
+});
+
+/// The language code a spelling stands for (`ENG` → `en`).
+pub fn language_code(spelling: &str) -> Option<&'static str> {
+    LANGUAGES
+        .get(&spelling.to_lowercase())
+        .map(|(code, _)| code.as_str())
+}
+
+/// `<stem>.<language>` → (`<stem>`, code): the language a subtitle file's
+/// name carries as its last dot part (`Scene.en.srt`, `Scene.eng.vtt`).
+pub fn subtitle_language(stem: &str) -> Option<(&str, &'static str)> {
+    let (head, tail) = stem.rsplit_once('.')?;
+    (!head.is_empty()).then_some((head, language_code(tail)?))
+}
+
+/// `<stem>.<srt|vtt>` or `<stem>.<language>.<srt|vtt>`: a file name that is
+/// a subtitle of the video `<stem>.<ext>` (delete.rs removes them with it).
+pub fn is_subtitle_of(name: &str, stem: &str) -> bool {
+    let Some(rest) = name.strip_prefix(stem) else {
+        return false;
+    };
+    SUBTITLE_EXTS.iter().any(|ext| {
+        rest.strip_suffix(ext).is_some_and(|mid| {
+            mid.is_empty()
+                || mid
+                    .strip_prefix('.')
+                    .is_some_and(|l| language_code(l).is_some())
+        })
+    })
+}
 const SCOUT_SIDECAR: &str = "eroscripts.json";
 const FAPTAP_SIDECAR: &str = "faptap.json";
 
@@ -96,6 +149,29 @@ pub struct Axis {
     pub generated: bool,
 }
 
+/// One subtitle file of a video.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Subtitle {
+    pub path: String,
+    /// Its language code: the file name's (`<stem>.en.srt`), else what the
+    /// scout's sidecar says; None when neither does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
+}
+
+impl Subtitle {
+    /// What players show: the language's name (`English`), else the file's
+    /// own name.
+    pub fn label(&self) -> String {
+        match self.lang.as_deref().and_then(|l| LANGUAGES.get(l)) {
+            Some((_, name)) => name.clone(),
+            None => Path::new(&self.path)
+                .file_name()
+                .map_or(String::new(), |n| n.to_string_lossy().into_owned()),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct EroscriptsRef {
@@ -125,7 +201,11 @@ pub struct Video {
     pub ext: String,
     pub funscript_path: Option<String>,
     pub fuzzy_matched: bool,
-    pub subtitle_path: Option<String>,
+    /// Every subtitle file named after the video, one per language
+    /// (`<stem>.srt`, `<stem>.en.srt`, `<stem>.ja.vtt`): the one without a
+    /// language first, then English, then by language code.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subtitles: Vec<Subtitle>,
     pub variants: Vec<Variant>,
     /// Axis companions of the video's main script (or of the video's own
     /// name when the scene ships axes only), hand-made and generated.
@@ -449,32 +529,42 @@ pub fn scan_library(sources: &[Source]) -> ScanResult {
         }
     }
 
-    struct Sub {
-        name: String,
-        path: String,
+    // Subtitles by the video name they carry: the whole stem (no language),
+    // and, for `<stem>.<language>` that isn't itself a video's name there,
+    // the stem before the language.
+    struct Sub<'a> {
+        name: &'a str,
+        dir: &'a str,
         used: bool,
     }
     let mut subs: Vec<Sub> = Vec::new();
-    let mut sub_local: HashMap<String, usize> = HashMap::new();
-    let mut sub_global: HashMap<String, usize> = HashMap::new();
+    let mut subs_by_base: HashMap<String, Vec<(usize, Option<&'static str>)>> = HashMap::new();
     for e in &entries {
         let ext = ext_of(e);
         if !SUBTITLE_EXTS.contains(&ext.as_str()) {
             continue;
         }
-        let base = normalize_name(stem(&e.name, &ext));
-        let key = format!("{}\0{}", e.dir, base);
-        if sub_local.contains_key(&key) && sub_global.contains_key(&base) {
-            continue;
+        let st = stem(&e.name, &ext);
+        let base = normalize_name(st);
+        let i = subs.len();
+        if let Some((head, code)) = subtitle_language(st)
+            && !video_base_local.contains(&format!("{}\0{}", e.dir, base))
+        {
+            subs_by_base
+                .entry(normalize_name(head))
+                .or_default()
+                .push((i, Some(code)));
         }
+        subs_by_base.entry(base).or_default().push((i, None));
         subs.push(Sub {
-            name: e.name.clone(),
-            path: e.path(),
+            name: &e.name,
+            dir: &e.dir,
             used: false,
         });
-        let i = subs.len() - 1;
-        sub_local.entry(key).or_insert(i);
-        sub_global.entry(base).or_insert(i);
+    }
+    // Two files of one language: SubRip before WebVTT, then by name.
+    for named in subs_by_base.values_mut() {
+        named.sort_by_key(|&(i, _)| (!subs[i].name.to_lowercase().ends_with(".srt"), subs[i].name));
     }
 
     let mut videos = Vec::new();
@@ -492,13 +582,30 @@ pub fn scan_library(sources: &[Source]) -> ScanResult {
         if let Some(i) = fs_i {
             list[i].used = true;
         }
-        let sub_i = sub_local
-            .get(&key)
-            .or_else(|| sub_global.get(&base))
-            .copied();
-        if let Some(i) = sub_i {
-            subs[i].used = true;
+        // Same folder first, else anywhere; one per language.
+        let mut subtitles: Vec<Subtitle> = Vec::new();
+        if let Some(named) = subs_by_base.get(&base) {
+            let local = named.iter().any(|&(i, _)| subs[i].dir == e.dir);
+            for &(i, lang) in named {
+                if local && subs[i].dir != e.dir {
+                    continue;
+                }
+                subs[i].used = true;
+                if subtitles.iter().any(|s| s.lang.as_deref() == lang) {
+                    continue;
+                }
+                subtitles.push(Subtitle {
+                    path: join(subs[i].dir, subs[i].name),
+                    lang: lang.map(str::to_string),
+                });
+            }
         }
+        let rank = |s: &Subtitle| match s.lang.as_deref() {
+            None => (0, String::new()),
+            Some("en") => (1, String::new()),
+            Some(l) => (2, l.to_string()),
+        };
+        subtitles.sort_by_key(rank);
         let mut variants = Vec::new();
         for f in list.iter_mut() {
             if f.video_base == base && f.axis.is_none() && f.dir == e.dir {
@@ -544,7 +651,7 @@ pub fn scan_library(sources: &[Source]) -> ScanResult {
             ext,
             funscript_path: fs_i.map(|i| list[i].path.clone()),
             fuzzy_matched: false,
-            subtitle_path: sub_i.map(|i| subs[i].path.clone()),
+            subtitles,
             variants,
             axes: Vec::new(),
             manual_axes: Vec::new(),
@@ -654,12 +761,12 @@ pub fn scan_library(sources: &[Source]) -> ScanResult {
         })
         .collect();
     unmatched_funscripts.sort_by(|a, b| name_cmp(&a.name, &b.name));
-    let mut unmatched_subtitles: Vec<NamePath> = sub_global
-        .values()
-        .filter(|&&i| !subs[i].used)
-        .map(|&i| NamePath {
-            name: subs[i].name.clone(),
-            path: subs[i].path.clone(),
+    let mut unmatched_subtitles: Vec<NamePath> = subs
+        .iter()
+        .filter(|s| !s.used)
+        .map(|s| NamePath {
+            name: s.name.to_string(),
+            path: join(s.dir, s.name),
         })
         .collect();
     unmatched_subtitles.sort_by(|a, b| name_cmp(&a.name, &b.name));
@@ -804,6 +911,18 @@ fn attach_sidecars(entries: &[Entry], videos: &mut [Video]) {
             }
             let url = rec.get("url").and_then(|u| u.as_str()).map(str::to_string);
             if *name == SCOUT_SIDECAR {
+                // The scout saves a scene's one subtitle as `<stem>.srt`; its
+                // language is in the sidecar (`subtitles: [{file, lang}]`).
+                for s in v.subtitles.iter_mut().filter(|s| s.lang.is_none()) {
+                    let file = Path::new(&s.path).file_name().map(|n| n.to_string_lossy());
+                    s.lang = rec["subtitles"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .find(|r| r["file"].as_str().map(fold) == file.as_deref().map(fold))
+                        .and_then(|r| language_code(r["lang"].as_str()?))
+                        .map(str::to_string);
+                }
                 if let Some(id) = rec.get("topicId").filter(|i| !i.is_null()) {
                     v.eroscripts = Some(EroscriptsRef {
                         topic_id: id.clone(),
@@ -947,9 +1066,105 @@ mod tests {
         for v in &r.videos {
             // y's script is global fallback for x too.
             assert!(v.funscript_path.as_deref().unwrap().contains("/y/"));
-            assert!(v.subtitle_path.as_deref().unwrap().contains("/x/"));
+            assert!(v.subtitles[0].path.contains("/x/"));
         }
         assert_eq!(r.unmatched_subtitles.len(), 1);
+    }
+
+    fn subtitles_of(v: &Video) -> Vec<(String, Option<&str>, String)> {
+        v.subtitles
+            .iter()
+            .map(|s| {
+                let name = Path::new(&s.path).file_name().unwrap().to_string_lossy();
+                (name.into_owned(), s.lang.as_deref(), s.label())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn subtitles_pair_per_language() {
+        let t = tempfile::tempdir().unwrap();
+        touch(t.path(), "a/Scene.mp4", "");
+        touch(t.path(), "a/Scene.ja.srt", "");
+        touch(t.path(), "a/Scene.ENG.srt", "");
+        touch(t.path(), "a/Scene.srt", "");
+        // A second file of a language already there, and other videos' files.
+        touch(t.path(), "a/Scene.en.vtt", "");
+        touch(t.path(), "a/Scene 2.srt", "");
+        touch(t.path(), "b/Scene.ko.srt", "");
+        // `.en` is this video's own name, not a language of `Clip.mp4`.
+        touch(t.path(), "c/Clip.mp4", "");
+        touch(t.path(), "c/Clip.en.mp4", "");
+        touch(t.path(), "c/Clip.en.srt", "");
+        // Not a language: a subtitle of no video.
+        touch(t.path(), "c/Clip.final.srt", "");
+        let r = scan(t.path());
+        assert_eq!(
+            subtitles_of(by_name(&r, "Scene.mp4")),
+            [
+                ("Scene.srt".to_string(), None, "Scene.srt".to_string()),
+                (
+                    "Scene.ENG.srt".to_string(),
+                    Some("en"),
+                    "English".to_string()
+                ),
+                (
+                    "Scene.ja.srt".to_string(),
+                    Some("ja"),
+                    "Japanese".to_string()
+                ),
+            ]
+        );
+        assert!(by_name(&r, "Clip.mp4").subtitles.is_empty());
+        assert_eq!(
+            subtitles_of(by_name(&r, "Clip.en.mp4")),
+            [("Clip.en.srt".to_string(), None, "Clip.en.srt".to_string())]
+        );
+        let unmatched: Vec<&str> = r
+            .unmatched_subtitles
+            .iter()
+            .map(|s| s.name.as_str())
+            .collect();
+        assert_eq!(unmatched, ["Clip.final.srt", "Scene 2.srt", "Scene.ko.srt"]);
+    }
+
+    #[test]
+    fn a_lone_subtitle_takes_its_language_from_the_scouts_sidecar() {
+        let t = tempfile::tempdir().unwrap();
+        touch(t.path(), "s/Scene.mp4", "");
+        touch(t.path(), "s/Scene.srt", "");
+        touch(
+            t.path(),
+            "s/eroscripts.json",
+            r#"{"topicId": 5, "file": "Scene.mp4", "subtitles": [{"file": "scene.srt", "lang": "ja"}]}"#,
+        );
+        touch(t.path(), "u/Other.mp4", "");
+        touch(t.path(), "u/Other.srt", "");
+        touch(
+            t.path(),
+            "u/eroscripts.json",
+            r#"{"topicId": 6, "file": "Other.mp4", "subtitles": [{"file": "Other.srt", "lang": ""}]}"#,
+        );
+        let r = scan(t.path());
+        assert_eq!(
+            subtitles_of(by_name(&r, "Scene.mp4")),
+            [("Scene.srt".to_string(), Some("ja"), "Japanese".to_string())]
+        );
+        assert_eq!(by_name(&r, "Other.mp4").subtitles[0].lang, None);
+    }
+
+    #[test]
+    fn subtitle_names_of_a_video() {
+        assert!(is_subtitle_of("scene.srt", "scene"));
+        assert!(is_subtitle_of("scene.ja.srt", "scene"));
+        assert!(is_subtitle_of("scene.zh-cn.vtt", "scene"));
+        assert!(!is_subtitle_of("scene 2.srt", "scene"));
+        assert!(!is_subtitle_of("scene.final.srt", "scene"));
+        assert!(!is_subtitle_of("scene.en.funscript", "scene"));
+        assert_eq!(subtitle_language("Scene.EN"), Some(("Scene", "en")));
+        assert_eq!(subtitle_language("Scene.jpn"), Some(("Scene", "ja")));
+        assert_eq!(subtitle_language("Scene.v2"), None);
+        assert_eq!(subtitle_language(".en"), None);
     }
 
     #[test]

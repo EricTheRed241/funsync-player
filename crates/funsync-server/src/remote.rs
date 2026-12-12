@@ -191,7 +191,6 @@ pub fn video_json(lib: &Library, v: &Video, categories: &HashMap<String, Vec<Str
         "name": stem,
         "path": v.path,
         "hasFunscript": v.funscript_path.is_some(),
-        "hasSubtitle": v.subtitle_path.is_some(),
         "duration": duration(lib, &v.path),
         "avgSpeed": speed.and_then(|s| s["avgSpeed"].as_f64()),
         "maxSpeed": speed.and_then(|s| s["maxSpeed"].as_f64()),
@@ -199,7 +198,9 @@ pub fn video_json(lib: &Library, v: &Video, categories: &HashMap<String, Vec<Str
         "sourceName": v.source_name,
         "streamUrl": format!("/api/media/stream/{}", v.id),
         "scriptUrl": v.funscript_path.as_ref().map(|_| format!("/api/media/script/{}", v.id)),
-        "subtitleUrl": v.subtitle_path.as_ref().map(|_| format!("/api/media/subtitle/{}", v.id)),
+        "subtitles": v.subtitles.iter().enumerate().map(|(n, s)| json!({
+            "url": format!("/api/media/subtitle/{}?track={n}", v.id), "label": s.label(), "lang": s.lang,
+        })).collect::<Vec<_>>(),
         "thumbUrl": thumb_url(lib, v),
         "variants": variants,
         "isVR": vr::is_vr(lib, v),
