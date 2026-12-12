@@ -175,14 +175,30 @@ export function isHentaiOnly({ tags = [], title = '' }) {
 }
 
 /**
- * The RANKING part of the score (everything but the tags); higher downloads
- * first. A favourite gets `favouriteScore` (the favourite artist bonus) on top.
+ * The one rule for "hand-made twist", used by the score, the download order
+ * and every count: one of the post's scenes scripts the `twist` axis by hand
+ * (`scenes[].axes`, the scout's axis names). The twist is the device's one
+ * axis besides stroke (FUNSR MINI), so other hand-made axes (roll, pitch,
+ * surge, sway …) don't count: such a post is like a single-axis one. A packed
+ * scene's axes aren't known until it is unpacked (`axes: []`), and a FapTap
+ * candidate has no scenes: no twist.
+ *
+ * @param {{scenes?: {axes?: string[]}[]}} c a saved candidate
  */
-export function scoreCandidate({ vr = false, artistInLibrary = false, multiAxis = false, likes = 0, hentaiOnly = false, favourite = false, favouriteScore = RANKING.favouriteArtist }) {
+export function hasHandmadeTwist(c) {
+  return (c.scenes || []).some((sc) => (sc.axes || []).includes('twist'));
+}
+
+/**
+ * The RANKING part of the score (everything but the tags); higher downloads
+ * first. A favourite gets `favouriteScore` (the favourite artist bonus) on top;
+ * a hand-made twist gets RANKING.multiAxis.
+ */
+export function scoreCandidate({ vr = false, artistInLibrary = false, handmadeTwist = false, likes = 0, hentaiOnly = false, favourite = false, favouriteScore = RANKING.favouriteArtist }) {
   return (vr ? RANKING.vr : 0)
     + (artistInLibrary ? RANKING.artistInLibrary : 0)
     + (favourite ? favouriteScore : 0)
-    + (multiAxis ? RANKING.multiAxis : 0)
+    + (handmadeTwist ? RANKING.multiAxis : 0)
     + Math.min(RANKING.likesMax, likes / RANKING.likesPer)
     - (hentaiOnly ? RANKING.hentaiOnly : 0);
 }
@@ -192,8 +208,10 @@ export function scoreCandidate({ vr = false, artistInLibrary = false, multiAxis 
  * current RANKING, tag scores and favourite artist bonus, from what the list
  * keeps, so a weight change reorders lists saved before it. A favourite
  * (`c.favourite`, a name) counts as an artist in the library plus the bonus.
- * Monster / feet / FFM named outside the tags come from its title or the
- * first-post flags saved with it (`monster`, `feet`, `ffm`). Two decimals.
+ * The hand-made twist comes from its scenes' axes (hasHandmadeTwist), never
+ * from a saved label. Monster / feet / FFM named outside the tags come from
+ * its title or the first-post flags saved with it (`monster`, `feet`, `ffm`).
+ * Two decimals.
  *
  * @param {object} c
  * @param {{tagScores?: Object<string, number>, favouriteScore?: number}} [scoring]
@@ -203,7 +221,7 @@ export function scoreCandidate({ vr = false, artistInLibrary = false, multiAxis 
 export function candidateScore(c, { tagScores, favouriteScore = RANKING.favouriteArtist } = {}) {
   const named = lessPreferred(c);
   return +(scoreCandidate({
-    vr: !!c.vr, artistInLibrary: !!(c.artistInLibrary || c.favourite), multiAxis: c.axisType === 'multi',
+    vr: !!c.vr, artistInLibrary: !!(c.artistInLibrary || c.favourite), handmadeTwist: hasHandmadeTwist(c),
     likes: Number(c.likes) || 0, hentaiOnly: isHentaiOnly(c), favourite: !!c.favourite, favouriteScore,
   }) + tagScoreSum(c.tags, tagScores, {
     monster: named.monster || !!c.monster,

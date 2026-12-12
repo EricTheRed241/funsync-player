@@ -46,7 +46,6 @@ pub struct Topic {
     pub id: u64,
     pub title: String,
     pub free: bool,
-    pub multi_axis: bool,
 }
 
 /// Tag names; Discourse gives strings or `{name}` objects.
@@ -67,15 +66,13 @@ pub fn topic(v: &Value) -> Option<Topic> {
         PAID_CATEGORY => false,
         _ => return None,
     };
-    let tags = tags(&v["tags"]);
-    if tags.iter().any(|t| t == "ai-generated") {
+    if tags(&v["tags"]).iter().any(|t| t == "ai-generated") {
         return None;
     }
     Some(Topic {
         id: v["id"].as_u64()?,
         title: v["title"].as_str()?.to_string(),
         free,
-        multi_axis: tags.iter().any(|t| t == "multi-axis"),
     })
 }
 
@@ -147,7 +144,6 @@ pub fn attach(scenes: &mut [Scene], topics: &[Topic]) {
                 topic_id: t.id,
                 title: t.title.clone(),
                 free: t.free,
-                multi_axis: t.multi_axis,
             };
             if !s.handmade.contains(&h) {
                 s.handmade.push(h);
@@ -453,10 +449,10 @@ mod tests {
         let t = topic(&json!({"id": 1, "title": "A", "category_id": 15,
             "tags": [{"name": "vr"}, {"name": "multi-axis"}]}))
         .unwrap();
-        assert!(!t.free && t.multi_axis);
+        assert!(!t.free);
         let t =
             topic(&json!({"id": 2, "title": "B", "category_id": 14, "tags": ["free"]})).unwrap();
-        assert!(t.free && !t.multi_axis);
+        assert!(t.free);
         assert!(topic(&json!({"id": 3, "title": "C", "category_id": 5})).is_none());
         assert!(
             topic(&json!({"id": 4, "title": "D", "category_id": 14, "tags": ["ai-generated"]}))
@@ -551,7 +547,6 @@ mod tests {
                 topic_id: 317875,
                 title: "Miss Lexa - Latina Milf oiled up & creampied".into(),
                 free: false,
-                multi_axis: false
             }]
         );
         assert!(matches!(
@@ -559,7 +554,6 @@ mod tests {
             [Handmade::Eroscripts {
                 topic_id: 273166,
                 free: true,
-                multi_axis: true,
                 ..
             }]
         ));

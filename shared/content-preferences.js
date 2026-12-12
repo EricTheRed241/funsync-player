@@ -117,11 +117,13 @@ export const SEARCH_FEEDS = { vrbangers: 'vrbangers', slr: 'sexlikereal' };
 export const PMV_TAGS = new Set(['pmv', 'hmv', 'cock-hero', 'fap-hero', 'music-video']);
 /** … or by title. */
 export const PMV_TITLE = /(?<![\p{L}\p{N}])(pmv|hmv|cock ?hero|fap ?hero)(?![\p{L}\p{N}])/iu;
-// Both scouts take single-axis and multi-axis scenes (user, 2026-11-07:
-// hand-made axes are a preference, not a requirement). Single-axis scenes
-// get generated twist / roll / pitch; hand-made beats generated per axis,
-// and multi-axis posts rank RANKING.multiAxis higher and download first.
-// FapTap has no multi-axis scripts, so all of its scenes come in single-axis.
+// Both scouts take scenes whatever their axes (user, 2026-11-07: hand-made
+// axes are a preference, not a requirement). Every scene without a hand-made
+// twist gets a generated one; hand-made beats generated per axis. Only a
+// hand-made twist counts for ranking and download order (user, 2026-12-12:
+// the device plays stroke and twist): such posts rank RANKING.multiAxis
+// higher and download first (hasHandmadeTwist in preference-score.js).
+// FapTap has no multi-axis scripts, so none of its scenes has one.
 /** The library drive's free space rule, in percent of its size: downloads keep `minFreePercent` free, below `warnFreePercent` the swipe page and downloads box warn. */
 export const DISK = data.disk;
 /** FapTap (single-axis only): a video needs at least FAPTAP_FOCUS_MIN of these themes, by tag or title (VR also by FapTap's flag); favourites need none. */
@@ -165,8 +167,10 @@ export const MUSIC_TAGS = new Set(groupTags('Music'));
 /**
  * Candidate score for what isn't a single tag; higher downloads first. Likes
  * add likes / likesPer, up to likesMax; 2D hentai only loses hentaiOnly.
- * multiAxis applies to EroScripts only (FapTap has no multi-axis scripts);
- * in the library's preference score it goes to videos with a hand-made twist.
+ * multiAxis is the hand-made twist bonus (the key keeps its old name): a post
+ * with a scene that scripts the twist by hand gets it, other hand-made axes
+ * don't (EroScripts only: FapTap has no multi-axis scripts); in the library's
+ * preference score it goes to videos with a hand-made twist too.
  * A favourite artist's post counts as artistInLibrary and also gets
  * favouriteArtist on top (the user changes it in the web remote's Artists
  * view: `library.favouriteArtistScore`, same range and steps as a tag score).

@@ -503,7 +503,9 @@ impl Creators {
     /// The creator cards of `stack`: the yes creators' downloadable posts not in the library
     /// (`in_library`: the library's videos per topic id), not `covered` by another card
     /// (`<kind>:<id>` of every waiting post and FapTap scene) and not swiped; and how many of
-    /// those posts of `stack` are swiped want.
+    /// those posts of `stack` are swiped want. creators.json says of a post's script only
+    /// whether the forum tags it multi-axis (`multiAxis`), not which axes, so no creator post
+    /// counts as a hand-made twist: SLR, else VR or Flat by its `vr` tag.
     pub fn cards(
         &self,
         stack: Stack,
@@ -530,7 +532,7 @@ impl Creators {
                         && id
                             .parse()
                             .is_ok_and(|n: u64| in_library.get(&n).is_some_and(|&v| v > 0)))
-                    || Stack::of(on_slr(p), flag(p, "multiAxis"), vr) != stack
+                    || Stack::of(on_slr(p), false, vr) != stack
                     || !seen.insert(key.clone())
                 {
                     continue;
@@ -586,7 +588,6 @@ impl Creators {
                 .collect(),
             script: true,
             creator: Some(who.name.clone()),
-            multi_axis: flag(p, "multiAxis"),
             ..SceneCard::default()
         }
     }

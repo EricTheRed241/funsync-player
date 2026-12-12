@@ -237,7 +237,7 @@ pub fn snapshot(user_data: &Path, stack: Stack) -> Snapshot {
 /// Read every input and build the four download tabs' decks, so the first request finds them
 /// ready (the server does this on its own thread as it starts).
 pub fn warm(user_data: &Path) {
-    for stack in [Stack::Multi, Stack::Vr, Stack::Flat, Stack::Slr] {
+    for stack in [Stack::Twist, Stack::Vr, Stack::Flat, Stack::Slr] {
         snapshot(user_data, stack);
     }
 }

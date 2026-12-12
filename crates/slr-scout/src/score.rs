@@ -16,8 +16,11 @@
 //!   folder in the library or the scene is a favourite's; the favourite
 //!   artist bonus (`library.favouriteArtistScore`, else
 //!   RANKING.favouriteArtist) when a performer or the studio is a favourite;
-//!   `multiAxis` when a hand-made multi-axis script is known (an EroScripts
-//!   post tagged multi-axis); likes: `min(likesMax, favourites /
+//!   `multiAxis` (the hand-made twist bonus; the key keeps its old name)
+//!   when the script is known to have a hand-made twist (`names_twist`:
+//!   PMVHaven's axis companions). Never for an SLR scene: the EroScripts
+//!   posts found for it say only that the forum tags them multi-axis, not
+//!   which axes. Likes: `min(likesMax, favourites /
 //!   popularityPer)`. SLR favourites run ~30× EroScripts likes, so they get
 //!   their own scale under the shared cap: `slrScout.popularityPer` 1500
 //!   puts the median scene (~700 favourites, 742 scenes on 2026-11-13) near
@@ -31,7 +34,7 @@
 
 use crate::library::{self, UserConfig};
 use crate::prefs::{Prefs, TagGroup};
-use crate::store::{Handmade, Scene};
+use crate::store::Scene;
 use crate::text;
 use serde_json::Value;
 use std::cmp::Ordering;
@@ -93,6 +96,13 @@ pub fn scene_tags(categories: &[String], creampie: bool) -> Vec<String> {
     out
 }
 
+/// Whether hand-made axis names (a script's companions) include the twist:
+/// the one axis that counts (scout_report::deck::TWIST; hasHandmadeTwist in
+/// shared/preference-score.js).
+pub fn names_twist(axes: &[String]) -> bool {
+    axes.iter().any(|a| a == scout_report::deck::TWIST)
+}
+
 /// What the shared score looks at (a saved EroScripts candidate's fields).
 #[derive(Debug, Clone, Default)]
 pub struct Candidate<'a> {
@@ -101,7 +111,9 @@ pub struct Candidate<'a> {
     pub vr: bool,
     pub artist_in_library: bool,
     pub favourite: bool,
-    pub multi_axis: bool,
+    /// A hand-made twist is known (`names_twist`); other hand-made axes
+    /// and axes nobody has read don't count.
+    pub handmade_twist: bool,
     pub likes: f64,
 }
 
@@ -285,7 +297,7 @@ impl Scorer {
             r.artist_in_library,
         );
         add("favourite", c.favourite, self.favourite_score);
-        add("multiAxis", c.multi_axis, r.multi_axis);
+        add("multiAxis", c.handmade_twist, r.multi_axis);
         add("likes", true, r.likes_max.min(c.likes / likes_per));
         parts.extend(self.tag_parts(c.tags, c.title));
         parts
@@ -301,22 +313,14 @@ impl Scorer {
     pub fn score(&self, s: &mut Scene) {
         s.tags.retain(|t| !self.prefs.animation_tags.contains(t));
         s.favourite = self.favourite_in(s.actors.iter().chain(&s.studio).map(String::as_str));
-        let multi_axis = s.handmade.iter().any(|h| {
-            matches!(
-                h,
-                Handmade::Eroscripts {
-                    multi_axis: true,
-                    ..
-                }
-            )
-        });
         let c = Candidate {
             tags: &s.tags,
             title: &s.title,
             vr: s.vr,
             artist_in_library: s.actors.iter().any(|a| self.in_library(a)),
             favourite: s.favourite.is_some(),
-            multi_axis,
+            // No script's axes are read at scan time, so no twist is known.
+            handmade_twist: false,
             likes: s.favorites as f64,
         };
         let scout = &self.prefs.slr_scout;
@@ -351,6 +355,7 @@ pub fn sort(scenes: &mut [Scene]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::Handmade;
     use serde_json::json;
 
     fn strings(list: &[&str]) -> Vec<String> {
@@ -408,7 +413,7 @@ mod tests {
                           "cumshot": 0.5, "creampie": "2.2", "feet": -2},
             "favouriteArtistScore": 6.2}});
         let s = scorer(user_scores, &[]);
-        let case = |tags: &[&str], title: &str, vr, ail, fav, multi, likes: f64| {
+        let case = |tags: &[&str], title: &str, vr, ail, fav, twist, likes: f64| {
             let tags = strings(tags);
             s.candidate_score(
                 &Candidate {
@@ -417,7 +422,7 @@ mod tests {
                     vr,
                     artist_in_library: ail,
                     favourite: fav,
-                    multi_axis: multi,
+                    handmade_twist: twist,
                     likes,
                 },
                 20.0,
@@ -520,11 +525,11 @@ mod tests {
             &["lexi luna"],
         );
         let mut sc = scene(json!({}));
+        // An EroScripts post: a hand-made script, its axes unknown (no twist bonus).
         sc.handmade.push(Handmade::Eroscripts {
             topic_id: 7,
             title: "t".into(),
             free: true,
-            multi_axis: true,
         });
         s.score(&mut sc);
         assert_eq!(sc.favourite, None);
@@ -535,14 +540,13 @@ mod tests {
                 ("compilation", 2.0),
                 ("handmadeScript", 4.0),
                 ("likes", 2.0),
-                ("multiAxis", 4.0),
                 ("tag:compilation", 2.0),
                 ("tag:pov", 2.5),
                 ("tag:reverse-cowgirl", 2.0),
                 ("vr", 3.0),
             ]
         );
-        assert_eq!(sc.score, 23.5);
+        assert_eq!(sc.score, 19.5);
         assert_eq!(sc.tag_scores["pov"], 2.5);
         // SLR's 3D (stereoscopic) isn't the deck's 3D animation tag.
         assert_eq!(

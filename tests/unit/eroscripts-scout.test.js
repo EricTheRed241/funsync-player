@@ -11,7 +11,7 @@ import {
   videoPreference, creatorFolder, sceneTitle, retitlePlan, remapPaths, downloadQueue, addLibrarySource, coreName, normName, sameVideo,
   emptyScoutState, normalizeScoutState, seenTopic, markTopic, listFeed, mergeCandidates, RULES_VERSION, needsJudging, pendingTopics, screenPick,
   staleTopicIds, autoFetchPick, feedProgress, notYetHeld, postInfo, topicsMissingInfo, addPostInfo, readSwipes, scoredCandidate,
-  contentRuleBreak, isHentaiOnly, judgeFirstPost, lessPreferred, candidateScore, isBlockedCreator, hasBlockedTag,
+  contentRuleBreak, isHentaiOnly, judgeFirstPost, lessPreferred, candidateScore, hasHandmadeTwist, isBlockedCreator, hasBlockedTag,
   manualDownloads, manualListText, findLocalCopy, archiveScenes, unpackedScenes, isArchiveName, megaKeyOk, sceneNameOf, vrbangersSceneName, leaveOutSlr,
   scriptPreview, mainScriptOf, candidatesMissingPreview, HEAT_BINS, IMAGES_VERSION, creatorWants, nextFetchUnit, HOST_SLOTS,
   megaBandwidthUntil, permanentFailure, pixeldrainFileId, withPixeldrainCaptcha, feedSince, scoutStatus,
@@ -146,7 +146,7 @@ describe('lessPreferred and the monster / feet / FFM penalty', () => {
   });
 
   it('ranks a monster, feet and FFM lower by their tag-score groups, each once, and they add up', () => {
-    const base = { title: 'Tracer rides', tags: ['animation', 'riding'], axisType: 'multi', likes: 20 };
+    const base = { title: 'Tracer rides', tags: ['animation', 'riding'], likes: 20, scenes: [{ axes: ['twist'] }] };
     const plain = candidateScore(base);
     expect([D.monster, D.feet, D.ffm].every((s) => s < 0)).toBe(true);
     expect(candidateScore({ ...base, tags: [...base.tags, 'tentacle'] })).toBe(plain + D.tentacle);
@@ -173,7 +173,7 @@ describe('blocked creators', () => {
   it('keeps blocked posts out of new scans, picks and saved lists', () => {
     expect(screenTopic(topic(['sfm', 'riding'], '[AidenHet] Belle and Zhu Yuan - Movie Night')).reason).toBe('blocked');
     expect(screenPick(topic(['sfm', 'riding'], '[AidenHet] Belle'), {}).reason).toBe('blocked');
-    const c = (id, title, author) => ({ id, title, author, tags: ['sfm', 'riding'], axisType: 'multi', score: 1, scenes: [{ axes: ['twist'] }] });
+    const c = (id, title, author) => ({ id, title, author, tags: ['sfm', 'riding'], score: 1, scenes: [{ axes: ['twist'] }] });
     expect(contentRuleBreak(c(1, 'Mavuika and Xilonen', 'AidenHet'))).toBe('blocked');
     expect(downloadQueue([c(1, '[AidenHet] Mavuika', 'x'), c(2, 'Tracer rides', 'y'), c(3, 'Kafka', 'aidenhet')]).map((x) => x.id)).toEqual([2]);
   });
@@ -190,7 +190,7 @@ describe('blocked tags (MMD)', () => {
   it('keeps MMD posts out of new scans, picks and saved lists', () => {
     expect(screenTopic(topic(['mmd', 'riding'], 'Hu Tao rides')).reason).toBe('blocked');
     expect(screenPick(topic(['3d', 'riding'], 'MMD Hu Tao rides'), {}).reason).toBe('blocked');
-    const c = (id, title, tags) => ({ id, title, author: 'x', tags, axisType: 'multi', score: 1, scenes: [{ axes: ['twist'] }] });
+    const c = (id, title, tags) => ({ id, title, author: 'x', tags, score: 1, scenes: [{ axes: ['twist'] }] });
     expect(downloadQueue([c(1, 'Reine dance sex', ['mmd', 'sex']), c(2, 'Tracer rides', ['sfm', 'riding'])]).map((x) => x.id)).toEqual([2]);
   });
 
@@ -210,7 +210,7 @@ describe('contentRuleBreak', () => {
   });
 
   it('drops a saved flat live music compilation that is not POV from the queue, unless a favourite, VR or picked', () => {
-    const c = (id, extra) => ({ id, title: 'Candy Love PMV', author: 'x', tags: ['real', 'riding'], axisType: 'multi', score: 1, scenes: [{ axes: ['twist'] }], live: true, ...extra });
+    const c = (id, extra) => ({ id, title: 'Candy Love PMV', author: 'x', tags: ['real', 'riding'], score: 1, scenes: [{ axes: ['twist'] }], live: true, ...extra });
     expect(contentRuleBreak(c(1))).toBe('live-not-pov');
     expect(contentRuleBreak(c(2, { vr: true }))).toBeNull();
     expect(contentRuleBreak(c(3, { tags: ['real', 'riding', 'pov'] }))).toBeNull();
@@ -220,7 +220,7 @@ describe('contentRuleBreak', () => {
   });
 
   it('judges a saved candidate by the current favourites: a removed favourite loses the exemption', () => {
-    const c = { id: 1, title: 'TheChillPanda - Aidra Fox PMV', author: 'x', tags: ['real', 'riding'], axisType: 'multi', score: 1, scenes: [{ axes: ['twist'] }], live: true, favourite: 'TheChillPanda' };
+    const c = { id: 1, title: 'TheChillPanda - Aidra Fox PMV', author: 'x', tags: ['real', 'riding'], score: 1, scenes: [{ axes: ['twist'] }], live: true, favourite: 'TheChillPanda' };
     expect(downloadQueue([c], {}, ['TheChillPanda']).map((x) => x.id)).toEqual([1]);
     expect(downloadQueue([c], {}, ['Candy Love'])).toEqual([]);
   });
@@ -273,6 +273,57 @@ describe('scoreCandidate', () => {
   it('ranks a 2D-hentai-only post lower', () => {
     const post = { vr: true, likes: 40 };
     expect(scoreCandidate({ ...post, hentaiOnly: true })).toBe(scoreCandidate(post) - RANKING.hentaiOnly);
+  });
+
+  it('gives the hand-made twist bonus', () => {
+    expect(scoreCandidate({ handmadeTwist: true })).toBe(RANKING.multiAxis);
+    expect(scoreCandidate({})).toBe(0);
+  });
+});
+
+describe('hand-made twist (the one axis that counts)', () => {
+  const post = (scenes, extra = {}) => ({ id: 1, title: 'Tracer rides', tags: ['animation', 'riding'], likes: 20, vr: true, scenes, ...extra });
+  const single = post([{ axes: [] }]);
+
+  it('finds a twist among any scene\'s hand-made axes, and nothing else', () => {
+    expect(hasHandmadeTwist(post([{ axes: [] }, { axes: ['roll', 'twist'] }]))).toBe(true);
+    for (const scenes of [[{ axes: [] }], [{ axes: ['roll', 'pitch', 'surge', 'sway'] }], [{ packed: true, axes: [] }], [{}], []]) {
+      expect(hasHandmadeTwist(post(scenes))).toBe(false);
+    }
+    // A FapTap candidate has no scenes.
+    expect(hasHandmadeTwist({ id: 'x', tags: [] })).toBe(false);
+  });
+
+  it('gives the bonus to a post with a hand-made twist', () => {
+    expect(candidateScore(post([{ axes: ['twist'] }]))).toBe(candidateScore(single) + RANKING.multiAxis);
+    expect(candidateScore(post([{ axes: [] }, { axes: ['twist', 'roll'] }]))).toBe(candidateScore(single) + RANKING.multiAxis);
+  });
+
+  it('scores a multi-axis post without a twist exactly like the same post single-axis', () => {
+    expect(candidateScore(post([{ axes: ['roll', 'pitch'] }]))).toBe(candidateScore(single));
+  });
+
+  it('gives a packed post no bonus: its axes aren\'t known until it is unpacked', () => {
+    expect(candidateScore(post([{ packed: true, axes: [], video: { name: 'a.rar' } }]))).toBe(candidateScore(single));
+  });
+
+  it('judges a list saved under the old label by its axes: a stale "multi" without a twist is no twist', () => {
+    const saved = [
+      post([{ axes: ['roll', 'pitch'], video: { name: 'a.mp4' } }], { id: 1, axisType: 'multi', score: 99 }),
+      post([{ packed: true, axes: [], video: { name: 'b.zip' } }], { id: 2, axisType: 'multi', score: 99 }),
+      post([{ axes: ['twist'], video: { name: 'c.mp4' } }], { id: 3, axisType: 'single', score: 0 }),
+      post([{ axes: [], video: { name: 'd.mp4' } }], { id: 4, axisType: 'single', score: 0 }),
+    ];
+    const merged = mergeCandidates(saved, [], () => false);
+    const by = Object.fromEntries(merged.map((c) => [c.id, c]));
+    expect(by[1].score).toBe(by[4].score);
+    expect(by[2].score).toBe(by[4].score);
+    expect(by[3].score).toBe(by[4].score + RANKING.multiAxis);
+    expect(merged.map((c) => [c.id, hasHandmadeTwist(c)])).toEqual([[3, true], [1, false], [2, false], [4, false]]);
+    // The old label isn't kept: the next list file has no `axisType`.
+    expect(merged.some((c) => 'axisType' in c)).toBe(false);
+    expect(downloadQueue(saved)[0].id).toBe(3);
+    expect(scoutStatus(emptyScoutState(), { candidates: saved }).at(-1)).toMatch(/^Waiting to download: 4 posts \(1 with hand-made twist\); /);
   });
 });
 
@@ -553,20 +604,20 @@ describe('remapPaths', () => {
 });
 
 describe('downloadQueue', () => {
-  it('orders multi-axis posts first, then single-axis, each by score; drops posts without scenes', () => {
+  it('orders posts with a hand-made twist first, then the rest (other axes too), each by score; drops posts without scenes', () => {
     const vrCreampiePmv = { vr: true, tags: ['creampie', 'pmv'], artistInLibrary: true };
-    const c = (id, axisType, likes, scenes = 1) => ({ id, axisType, likes, ...vrCreampiePmv, scenes: Array(scenes).fill({ axes: axisType === 'multi' ? ['twist'] : [] }) });
-    const q = downloadQueue([c(1, 'single', 9), c(2, 'multi', 1), c(3, 'multi', 5), c(4, 'single', 2), c(5, 'multi', 8, 0)]);
-    expect(q.map((x) => x.id)).toEqual([3, 2, 1, 4]);
+    const c = (id, axes, likes, scenes = 1) => ({ id, likes, ...vrCreampiePmv, scenes: Array(scenes).fill({ axes }) });
+    const q = downloadQueue([c(1, [], 9), c(2, ['twist'], 1), c(3, ['roll', 'twist'], 5), c(4, [], 2), c(5, ['twist'], 8, 0), c(6, ['roll', 'pitch'], 60)]);
+    expect(q.map((x) => x.id)).toEqual([3, 2, 6, 1, 4]);
   });
 
   it('keeps every scene of a saved post, single-axis ones too', () => {
-    const q = downloadQueue([{ id: 1, axisType: 'multi', score: 1, tags: ['vaginal'], vr: false, scenes: [{ axes: ['roll'] }, { axes: [] }] }]);
+    const q = downloadQueue([{ id: 1, score: 1, tags: ['vaginal'], vr: false, scenes: [{ axes: ['roll'] }, { axes: [] }] }]);
     expect(q.map((x) => [x.id, x.scenes.length])).toEqual([[1, 2]]);
   });
 
   it('drops saved posts that break the content rules, picks and favourites too; monster and feet posts stay, ranked lower', () => {
-    const c = (id, title, tags, extra = {}) => ({ id, title, tags, axisType: 'multi', score: 1, vr: false, likes: 20, scenes: [{ axes: ['twist'] }], ...extra });
+    const c = (id, title, tags, extra = {}) => ({ id, title, tags, score: 1, vr: false, likes: 20, scenes: [{ axes: ['twist'] }], ...extra });
     const q = downloadQueue([
       c(1, 'Solace2K - Mercy X Horseguy', ['sfm', 'riding']),
       c(2, 'Necromancer steamy footjob', ['animation', 'riding']),
@@ -578,20 +629,20 @@ describe('downloadQueue', () => {
   });
 
   it('keeps a saved post without sex tags or words, ranked below one with the riding bonus', () => {
-    const c = (id, tags) => ({ id, title: 'Silver Streaks', tags: ['animation', ...tags], axisType: 'multi', vr: false, likes: 0, scenes: [{ axes: ['twist'] }] });
+    const c = (id, tags) => ({ id, title: 'Silver Streaks', tags: ['animation', ...tags], vr: false, likes: 0, scenes: [{ axes: ['twist'] }] });
     expect(downloadQueue([c(1, ['straight']), c(2, ['riding'])]).map((x) => x.id)).toEqual([2, 1]);
   });
 
-  it('orders by the user\'s tag scores too, within multi-axis and single-axis', () => {
-    const c = (id, axisType, tags) => ({ id, title: `Scene ${id}`, axisType, tags: ['animation', 'riding', ...tags], vr: false, likes: 0, scenes: [{ axes: axisType === 'multi' ? ['twist'] : [] }] });
-    const list = [c(1, 'multi', ['blowjob']), c(2, 'multi', ['ahegao']), c(3, 'multi', [])];
+  it('orders by the user\'s tag scores too, within the twist posts and the rest', () => {
+    const c = (id, tags) => ({ id, title: `Scene ${id}`, tags: ['animation', 'riding', ...tags], vr: false, likes: 0, scenes: [{ axes: ['twist'] }] });
+    const list = [c(1, ['blowjob']), c(2, ['ahegao']), c(3, [])];
     expect(downloadQueue(list).map((x) => x.id)).toEqual([1, 2, 3]);
     expect(downloadQueue(list, {}).map((x) => x.id)).toEqual([1, 2, 3]);
     expect(downloadQueue(list, { tagScores: { ahegao: 2, blowjob: -1.5 } }).map((x) => x.id)).toEqual([2, 3, 1]);
   });
 
   it('ranks by the current favourites: a removed favourite loses its bonus, an added one gains it', () => {
-    const c = (id, title, author, likes) => ({ id, title, author, axisType: 'multi', tags: ['animation', 'riding'], vr: false, likes, scenes: [{ axes: ['twist'] }], favourite: null });
+    const c = (id, title, author, likes) => ({ id, title, author, tags: ['animation', 'riding'], vr: false, likes, scenes: [{ axes: ['twist'] }], favourite: null });
     const list = [{ ...c(1, 'Scylla rides', 'ScyllaHMV', 0), favourite: 'ScyllaHMV' }, c(2, 'Tracer rides', 'Shayuki', 40), c(3, 'Mercy rides', 'Other', 20)];
     expect(downloadQueue(list).map((x) => x.id)).toEqual([1, 2, 3]);
     const q = downloadQueue(list, {}, ['Shayuki']);
@@ -895,8 +946,8 @@ describe('scan state', () => {
   });
 
   describe('swipes (npm run scout:report deck)', () => {
-    const single = { id: 343669, axisType: 'single', title: 'X', tags: ['vaginal'], likes: 0, scenes: [{ video: { name: 'a.mp4' } }] };
-    const strong = { ...single, id: 2, axisType: 'multi', tags: ['vaginal', 'x-tag', 'y-tag'] };
+    const single = { id: 343669, title: 'X', tags: ['vaginal'], likes: 0, scenes: [{ video: { name: 'a.mp4' } }] };
+    const strong = { ...single, id: 2, tags: ['vaginal', 'x-tag', 'y-tag'], scenes: [{ axes: ['twist'], video: { name: 'a.mp4' } }] };
     const strongScoring = { tagScores: { 'x-tag': 10, 'y-tag': 10 } };
     const swipes = (dirs) => readSwipes({ version: 1, swipes: Object.fromEntries(Object.entries(dirs).map(([id, dir]) => [id, { dir, at: '2026-11-13T15:00:00.000Z' }])) });
 
@@ -922,13 +973,13 @@ describe('scan state', () => {
   });
 
   it('scores a saved list again under the current weights', () => {
-    const saved = { id: 1, title: 'X', tags: ['vaginal'], likes: 0, axisType: 'multi', score: 1, scenes: [{ video: { name: 'a.mp4' } }] };
+    const saved = { id: 1, title: 'X', tags: ['vaginal'], likes: 0, score: 1, scenes: [{ axes: ['twist'], video: { name: 'a.mp4' } }] };
     const [c] = mergeCandidates([saved], [], () => false);
-    expect(c.score).toBe(scoreCandidate({ multiAxis: true }));
+    expect(c.score).toBe(scoreCandidate({ handmadeTwist: true }));
   });
 
   it('scores saved and fresh candidates with the user\'s tag scores', () => {
-    const c = (id, tags) => ({ id, title: `Scene ${id}`, tags: ['vaginal', ...tags], likes: 0, axisType: 'multi', score: 1, scenes: [{ video: { name: `${id}.mp4` } }] });
+    const c = (id, tags) => ({ id, title: `Scene ${id}`, tags: ['vaginal', ...tags], likes: 0, score: 1, scenes: [{ video: { name: `${id}.mp4` } }] });
     const plain = mergeCandidates([c(1, ['pov']), c(2, ['ahegao'])], [c(3, [])], () => false);
     const scored = mergeCandidates([c(1, ['pov']), c(2, ['ahegao'])], [c(3, [])], () => false, new Set(), { tagScores: { ahegao: 3, POV: 1, pov: -2 } });
     const by = (list) => Object.fromEntries(list.map((x) => [x.id, x.score]));
@@ -937,7 +988,7 @@ describe('scan state', () => {
   });
 
   it("saves each candidate's scoring tags and creampie flag, following the user's tag scores", () => {
-    const c = (id, tags, title = `Scene ${id}`) => ({ id, title, tags, likes: 0, axisType: 'multi', scenes: [{ video: { name: `${id}.mp4` } }] });
+    const c = (id, tags, title = `Scene ${id}`) => ({ id, title, tags, likes: 0, scenes: [{ video: { name: `${id}.mp4` } }] });
     const saved = [c(1, ['creampie', 'POV', 'vaginal']), c(2, ['anal-creampie', 'ahegao']), c(3, ['riding'], 'Creampie compilation'), c(4, ['tentacle'])];
     const byId = (list) => Object.fromEntries(list.map((x) => [x.id, x]));
     const plain = byId(mergeCandidates(saved, [], () => false));
@@ -953,14 +1004,14 @@ describe('scan state', () => {
   });
 
   it('re-ranks a saved list when a favourite is removed or added, matching title, tags and author', () => {
-    const c = (id, extra) => ({ id, title: `Scene ${id}`, tags: ['vaginal'], likes: 0, axisType: 'multi', scenes: [{ video: { name: `${id}.mp4` } }], favourite: null, ...extra });
+    const c = (id, extra) => ({ id, title: `Scene ${id}`, tags: ['vaginal'], likes: 0, scenes: [{ axes: ['twist'], video: { name: `${id}.mp4` } }], favourite: null, ...extra });
     const saved = [c(1, { favourite: 'ScyllaHMV', author: 'ScyllaHMV' }), c(2, { likes: 20 }), c(3, { tags: ['vaginal', 'candy-love'] }), c(4, { author: 'shayuki' })];
     const before = mergeCandidates(saved, [], () => false);
     expect(before.map((x) => x.id)).toEqual([1, 2, 3, 4]);
     const after = mergeCandidates(saved, [], () => false, new Set(), {}, ['Candy Love', 'Shayuki']);
     expect(after.map((x) => [x.id, x.favourite])).toEqual([[3, 'Candy Love'], [4, 'Shayuki'], [2, null], [1, null]]);
-    expect(after.find((x) => x.id === 1).score).toBe(scoreCandidate({ multiAxis: true }));
-    expect(after.find((x) => x.id === 3).score).toBe(scoreCandidate({ multiAxis: true, artistInLibrary: true, favourite: true }));
+    expect(after.find((x) => x.id === 1).score).toBe(scoreCandidate({ handmadeTwist: true }));
+    expect(after.find((x) => x.id === 3).score).toBe(scoreCandidate({ handmadeTwist: true, artistInLibrary: true, favourite: true }));
     // Without the favourites the saved ones stand.
     expect(mergeCandidates(saved, [], () => false, new Set(), { favouriteScore: 0 }).map((x) => x.favourite)).toEqual(['ScyllaHMV', null, null, null]);
   });

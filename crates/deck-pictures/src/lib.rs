@@ -1,4 +1,4 @@
-//! `npm run deck:pictures`: look at every picture the swipe deck's download tabs show (Multi,
+//! `npm run deck:pictures`: look at every picture the swipe deck's download tabs show (Twist,
 //! VR, Flat and SLR, every card of every year) and record what each is in
 //! `<userData>/deck-picture-checks.json` (scout_report::picture_checks), which the deck reads
 //! on every deal to leave out the broken, blank, strip and repeated ones. Each picture is
@@ -39,7 +39,7 @@ Options:
                        (default $FUNSYNC_USER_DATA, else ~/Library/Application Support/funsync-player)
   -h, --help           This text
 
-Every picture of every card on the Multi, VR, Flat and SLR tabs is checked once and
+Every picture of every card on the Twist, VR, Flat and SLR tabs is checked once and
 recorded in <userData>/deck-picture-checks.json (scout-report reads it on every deal):
 its size, whether it is broken (the host answered 404 or 410), blank (one colour) and
 its fingerprint. A card leaves out the broken and blank pictures, strips (more than 4
@@ -63,7 +63,7 @@ const SAVE_EVERY: usize = 500;
 /// GIFs run 2–8 MB.
 pub const GIF_BYTES: u64 = 1 << 20;
 /// The stacks whose cards are checked: the download tabs.
-const STACKS: [Stack; 4] = [Stack::Multi, Stack::Vr, Stack::Flat, Stack::Slr];
+const STACKS: [Stack; 4] = [Stack::Twist, Stack::Vr, Stack::Flat, Stack::Slr];
 const USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
 
 #[derive(Debug, PartialEq, Eq)]

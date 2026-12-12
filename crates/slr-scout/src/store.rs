@@ -28,13 +28,12 @@ pub struct Actor {
 pub enum Handmade {
     /// A hand-crafted (not AI) script on SLR itself.
     Slr { author: String },
-    /// An EroScripts post.
+    /// An EroScripts post (found by its title: which axes its script has isn't read).
     #[serde(rename_all = "camelCase")]
     Eroscripts {
         topic_id: u64,
         title: String,
         free: bool,
-        multi_axis: bool,
     },
 }
 
@@ -261,7 +260,6 @@ mod tests {
                     topic_id: 317875,
                     title: "Latina".into(),
                     free: false,
-                    multi_axis: false,
                 },
             ],
             ai_script: true,
@@ -290,7 +288,7 @@ mod tests {
             v["handmade"],
             json!([
                 {"source": "slr", "author": "kimera"},
-                {"source": "eroscripts", "topicId": 317875, "title": "Latina", "free": false, "multiAxis": false}
+                {"source": "eroscripts", "topicId": 317875, "title": "Latina", "free": false}
             ])
         );
         assert_eq!(v["durationS"], 1629);
@@ -395,13 +393,11 @@ mod tests {
             topic_id: 1,
             title: "t".into(),
             free: true,
-            multi_axis: false,
         };
         let paid = Handmade::Eroscripts {
             topic_id: 2,
             title: "t".into(),
             free: false,
-            multi_axis: true,
         };
         let slr = Handmade::Slr {
             author: "kimera".into(),

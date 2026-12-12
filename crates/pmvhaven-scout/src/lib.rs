@@ -1,7 +1,7 @@
 //! `npm run pmvhaven:scout`: PMVHaven videos that have a funscript, screened
 //! and scored the way the other scouts do (shared screening, candidateScore)
 //! and written to `<userData>/pmvhaven-scout.json` for the `scout:report`
-//! swipe deck (Multi / VR / Flat tabs by `script.axes` and `vr`); `--fetch`
+//! swipe deck (Twist / VR / Flat tabs by `script.axes` and `vr`); `--fetch`
 //! downloads the ones swiped right into the library source Other. No login;
 //! never writes config.json.
 
@@ -16,7 +16,7 @@ pub mod script;
 pub mod store;
 
 use slr_scout::http::{self, Http, Pacer};
-use slr_scout::score::Scorer;
+use slr_scout::score::{self, Scorer};
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::Path;
@@ -182,10 +182,13 @@ fn summary(file: &ScoutFile, o: &scan::Outcome, out: &mut dyn Write) -> std::io:
     let count = |f: &dyn Fn(&Scene) -> bool| file.scenes.iter().filter(|s| f(s)).count();
     writeln!(
         out,
-        "Kept {}: {} VR, {} multi-axis, {} in the library, {} with a generated script.",
+        "Kept {}: {} VR, {} with a hand-made twist, {} in the library, {} with a generated script.",
         file.scenes.len(),
         count(&|s| s.vr),
-        count(&|s| s.script.as_ref().is_some_and(|x| !x.axes.is_empty())),
+        count(&|s| s
+            .script
+            .as_ref()
+            .is_some_and(|x| score::names_twist(&x.axes))),
         count(&|s| s.in_library),
         count(&|s| s.script.as_ref().is_some_and(|x| x.generated)),
     )?;

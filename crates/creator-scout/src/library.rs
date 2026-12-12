@@ -138,8 +138,9 @@ impl Scoring {
         }
     }
 
-    /// `candidateScore` of a post by `creator` (flat video: never `vr`),
-    /// two decimals (never `-0`).
+    /// `candidateScore` of a post by `creator` (flat video: never `vr`; no
+    /// hand-made twist bonus: a post's `multi_axis` is the forum's tag, which
+    /// doesn't say which axes), two decimals (never `-0`).
     pub fn score(&self, post: &Post, creator: &str) -> f64 {
         let favourite = self.scorer.favourite_in([creator]).is_some();
         self.scorer.candidate_score(
@@ -149,7 +150,7 @@ impl Scoring {
                 vr: false,
                 artist_in_library: self.scorer.in_library(creator),
                 favourite,
-                multi_axis: post.multi_axis,
+                handmade_twist: false,
                 likes: post.likes as f64,
             },
             self.likes_per,

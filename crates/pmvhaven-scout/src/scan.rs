@@ -126,7 +126,7 @@ pub fn scene(
         vr: !vr_suffix.is_empty(),
         artist_in_library,
         favourite: favourite.is_some(),
-        multi_axis: !script.axes.is_empty(),
+        handmade_twist: score::names_twist(&script.axes),
         likes: v.likes as f64,
     };
     let parts = scorer.shared_parts(&c, own.popularity_per);

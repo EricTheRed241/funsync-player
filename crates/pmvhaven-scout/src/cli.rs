@@ -32,7 +32,7 @@ picks a script: the uploader's own, else the best community script (hand-made be
 auto-generated before ones for other devices such as rotary machines; then most
 likes, then newest). Videos are VR when their frame is two eyes side by side (32:9),
 or 2:1 / 1:1 with a vrWords word in the title or tags. Scores are candidateScore's
-(tag scores, VR, artist in the library, favourite, hand-made axes, likes at
+(tag scores, VR, artist in the library, favourite, a hand-made twist, likes at
 pmvhavenScout.popularityPer a point); pmv / compilation from pmvWords /
 compilationWords add those tags. fetchedAt is kept from the previous file.
 

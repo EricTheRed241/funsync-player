@@ -18,7 +18,7 @@
 //     (liveNotPov, contentRuleBreak `live-not-pov`); favourites (title, tags
 //     or poster; scripts/scout-live.mjs) and picks skip that.
 //   • No sex rule (user, 2026-11-13): posts without sex tags or words come
-//     in too (a multi-axis script can be worth it untagged) and the ranking
+//     in too (a hand-made script can be worth it untagged) and the ranking
 //     orders them (tag scores). Never a post tagged sfw / non-porn
 //     (`excluded`). `--fetch` and every scan drop saved candidates that now
 //     break the content rules (contentRuleBreak).
@@ -28,11 +28,14 @@
 //     more. A left swipe only hides a post from the deck (readSwipes).
 //   • A swiped scene downloads whatever its length (user, 2026-11-23: "once
 //     we swipe, we assume downloaded"); MIN_VIDEO_MS no longer stops one.
-//   • Single-axis and multi-axis scenes alike (user, 2026-11-07: hand-made
-//     axes are a preference, not a requirement); multi-axis posts rank
-//     higher (RANKING.multiAxis) and download first.
+//   • Any axes (user, 2026-11-07: hand-made axes are a preference, not a
+//     requirement). Only a hand-made twist counts (user, 2026-12-12: the
+//     device plays stroke and twist; "a multi axis without a twist is the
+//     same as a single axis"): such posts rank higher (RANKING.multiAxis)
+//     and download first (hasHandmadeTwist); every axis file of a post is
+//     still downloaded.
 //   • Ranking: RANKING weights (VR, library creator, favourite artist,
-//     multi-axis, likes; 2D hentai only ranks lower) plus the tag scores
+//     hand-made twist, likes; 2D hentai only ranks lower) plus the tag scores
 //     (TAG_SCORE_GROUPS: creampie, riding, music, POV up; monster, feet, FFM
 //     down; the user's changes from `library.tagScores`); the favourite
 //     artist bonus and the favourites are the user's too
@@ -53,7 +56,7 @@ import {
   ANIMATION_TAGS, BLOCKED_CREATORS, BLOCKED_TAGS, BLOCKED_TITLE, COMPILATION_TITLE, EXCLUDED_TEXT, FEED_BACKFILL_SINCE, FEED_TAGS, FLAT_MAX_HEIGHT,
   MIN_VIDEO_MS, MUSIC_TAGS, NON_POV_TAGS, PMV_TAGS, PMV_TITLE, POV_TAGS, POV_TITLE, SEARCH_FEEDS, SFW_TAGS, VR_MAX_FPS, VR_MAX_HEIGHT,
 } from '../shared/content-preferences.js';
-import { isHentaiOnly, lessPreferred, candidateScore, inTagGroup, postTagScores } from '../shared/preference-score.js';
+import { isHentaiOnly, lessPreferred, candidateScore, hasHandmadeTwist, inTagGroup, postTagScores } from '../shared/preference-score.js';
 import { canonicalArtist } from '../shared/artist-playlists.js';
 import { computeBins } from '../shared/heatmap-strip.js';
 import { capBytes, durationMatches, PMVHAVEN_HOST, RULE34VIDEO_HOST, rule34videoPosterUrl, safeName, STEM_BYTES } from './stream-hosts.mjs';
@@ -68,7 +71,7 @@ const { postImages } = createRequire(import.meta.url)('../shared/eroscripts-api.
 
 // The ranking (shared/preference-score.js, shared with the app's library
 // score) is part of this module's API for the scouts.
-export { candidateScore, effectiveTagScores, hasFeet, hasMonster, isHentaiOnly, lessPreferred, scoreCandidate } from '../shared/preference-score.js';
+export { candidateScore, effectiveTagScores, hasFeet, hasHandmadeTwist, hasMonster, isHentaiOnly, lessPreferred, scoreCandidate } from '../shared/preference-score.js';
 // So are artist aliases (shared/artist-playlists.js, ARTIST_ALIASES).
 export { canonicalArtist };
 
@@ -1413,9 +1416,11 @@ export function nextFetchUnit(pending, { running = [], parallel = 1, slots = HOS
 /**
  * A candidate scored under `scoring` (candidateScore), with what the scout report's deck shows of it:
  * `tagScores` (its tags that score, postTagScores) and `creampie` (in the Creampie group of
- * TAG_SCORE_GROUPS, as the score counts it).
+ * TAG_SCORE_GROUPS, as the score counts it). Lists saved before 2026-12-12 carry `axisType`
+ * ("multi" for any hand-made axis or a packed archive); nothing reads it (hasHandmadeTwist
+ * looks at the scenes' axes), so it is dropped here.
  */
-export function scoredCandidate(c, scoring = {}) {
+export function scoredCandidate({ axisType: _old, ...c }, scoring = {}) {
   return { ...c, score: candidateScore(c, scoring), tagScores: postTagScores(c.tags, scoring.tagScores), creampie: inTagGroup(c, 'Creampie') };
 }
 
@@ -1484,9 +1489,9 @@ export function scoutStatus(state, { candidates = [], scoring = {}, wanted = new
   if (stale.length) lines.push(`  ${stale.length} judged under rules older than v${rules} (judged again when a feed lists them; --rejudge <verdicts> for the rest): ${count(stale)}`);
   const pending = Object.keys(state.pending || {}).length;
   if (pending) lines.push(`Listed, not judged yet: ${pending} (the next run goes on with them)`);
-  const multi = candidates.filter((c) => c.axisType === 'multi').length;
+  const twist = candidates.filter(hasHandmadeTwist).length;
   const auto = candidates.filter((c) => autoFetchPick(c, wanted)).length;
-  lines.push(`Waiting to download: ${candidates.length} posts (${multi} multi-axis, ${candidates.length - multi} single-axis); --auto takes ${auto} (swiped right or wanted on the Creators site)`);
+  lines.push(`Waiting to download: ${candidates.length} posts (${twist} with hand-made twist); --auto takes ${auto} (swiped right or wanted on the Creators site)`);
   return lines;
 }
 
@@ -1615,7 +1620,7 @@ export async function listFeed(state, tag, listPage, { maxNew, backfill, full = 
 // ── Queue & playlist ────────────────────────────────────────────────────
 
 /**
- * Download order: multi-axis posts first, then single-axis; each by score
+ * Download order: posts with a hand-made twist first (hasHandmadeTwist), then the rest; each by score
  * (candidateScore with the user's tag scores and favourite artist bonus, and
  * each post's favourite under the current favourites, so a list saved under
  * older weights or favourites follows the current ones). Posts a saved list
@@ -1631,7 +1636,7 @@ export function downloadQueue(candidates, scoring = {}, favourites = undefined) 
     .map((c) => withCurrentFavourite(c, favourites))
     .filter((c) => c.scenes.length && !contentRuleBreak(c));
   const byScore = (a, b) => candidateScore(b, scoring) - candidateScore(a, scoring);
-  return [...ok.filter((c) => c.axisType === 'multi').sort(byScore), ...ok.filter((c) => c.axisType !== 'multi').sort(byScore)];
+  return [...ok.filter(hasHandmadeTwist).sort(byScore), ...ok.filter((c) => !hasHandmadeTwist(c)).sort(byScore)];
 }
 
 /**

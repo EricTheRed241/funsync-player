@@ -1,16 +1,16 @@
-//! The swipe deck: three tabs (Stack), each mixing every source. Its cards are the EroScripts
+//! The swipe deck: its tabs (Stack), each mixing every source. Its cards are the EroScripts
 //! waiting list's posts with no video in the library and no swipe yet, and the site scouts'
 //! scenes (crate::scenes: SexLikeReal, VRBangers / VRConk, PMVHaven, FapTap) not downloaded,
 //! not in the library, not swiped and not a video a waiting post brings (the post wins: its
 //! script is free), and the yes creators' posts no other card shows (crate::creators). A
-//! card's tab: multi-axis (a post's `axisType` "multi", a scene's `script.axes`) → Multi,
-//! else VR or Flat by its `vr`.
+//! card's tab: a hand-made twist (`names_twist`: one of a post's `scenes[].axes`, a scene's
+//! `script.axes`) → Twist, else VR or Flat by its `vr`, whatever other axes its script has.
 //!
 //! Ordered by score plus a recency bonus (`swipeDeck.recency` in the shared preferences: newest
 //! posts and scenes up to `maxBonus` points, halving every `halfLifeDays` of age, by a post's
 //! creation date or a scene's release date), so the best and the newest come first; with a
 //! `seed`, each card on a swipe tab is shifted by up to JITTER either way, so the order wanders a
-//! little. Every swipe tab (Multi, VR, Flat, SLR) deals the last DECK_YEARS year(s) first
+//! little. Every swipe tab (Twist, VR, Flat, SLR) deals the last DECK_YEARS year(s) first
 //! and, while that window holds fewer than DECK_MIN cards, goes on with the best of the older
 //! ones, so a tab has DECK_MIN cards to deal as long as it holds that many. A request that
 //! names its window (`years`) gets exactly that window; the deck says what an older window
@@ -31,7 +31,7 @@ use crate::report::{self, id_of, str_of, strings_of};
 use crate::scenes::{self, Covered, SceneCard};
 use crate::swipes::{Dir, Swipes};
 use crate::{cache, frames};
-use serde::{Serialize, Serializer};
+use serde::Serialize;
 use serde_json::Value;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -43,11 +43,11 @@ pub const DEFAULT_LIMIT: usize = 20;
 pub const MAX_LIMIT: usize = 100;
 /// Most cards one deck request may leave out (`exclude`: the cards the page holds).
 pub const MAX_EXCLUDE: usize = 1000;
-/// Score points a seeded deal moves each card of a swipe tab (Multi, VR, Flat, SLR) by, at
+/// Score points a seeded deal moves each card of a swipe tab (Twist, VR, Flat, SLR) by, at
 /// most, either way (user, 2026-12-02: "max jitter of 2 everywhere"; Free space and
 /// Duplicates aren't shuffled).
 pub const JITTER: f64 = 2.0;
-/// Years back the swipe tabs (Multi, VR, Flat, SLR) deal first (`years`; user, 2026-11-26 for
+/// Years back the swipe tabs (Twist, VR, Flat, SLR) deal first (`years`; user, 2026-11-26 for
 /// Flat; every tab since 2026-12-02: "most recent posts first" on VR and SLR too).
 pub const DECK_YEARS: u32 = 1;
 /// Cards a swipe tab has to deal whenever it holds that many: a default window with fewer goes
@@ -66,16 +66,30 @@ const TOP_TAGS: usize = 3;
 /// The source name of a post card (and of its `exclude` entries).
 pub const EROSCRIPTS: &str = "eroscripts";
 
+/// The axis a hand-made script has to have to count, for a post and a scene alike (user,
+/// 2026-12-12: the device plays stroke and twist, so "a multi axis without a twist is the
+/// same as a single axis"). The scouts' axis name, as in shared/preference-score.js
+/// hasHandmadeTwist.
+pub const TWIST: &str = "twist";
+
+/// Whether a list of hand-made axis names (a post scene's `axes`, a scout scene's
+/// `script.axes`) names the twist: the one rule behind the Twist tab and the card's
+/// Hand-made twist chip. Axes nobody knows (a packed archive, a creator post) are none.
+pub fn names_twist(axes: Option<&Value>) -> bool {
+    axes.and_then(Value::as_array)
+        .is_some_and(|a| a.iter().any(|x| x.as_str() == Some(TWIST)))
+}
+
 /// Which cards a deck request deals: anything whose video comes from SexLikeReal (an SLR
 /// scene, a post whose video is on SLR) → Slr, since those downloads cost the account's
-/// quota; else multi-axis scripts (posts and scenes alike), else VR, else flat. `Free` is the
-/// Free space tab: library videos to delete (crate::free_space); `Dupes` the Duplicates tab:
-/// pairs of library videos (crate::duplicates). Neither is ever a post or scene, so `build`
-/// deals them nothing.
+/// quota; else scripts with a hand-made twist (posts and scenes alike) → Twist, else VR, else
+/// flat. `Free` is the Free space tab: library videos to delete (crate::free_space); `Dupes`
+/// the Duplicates tab: pairs of library videos (crate::duplicates). Neither is ever a post or
+/// scene, so `build` deals them nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Stack {
     #[default]
-    Multi,
+    Twist,
     Vr,
     Flat,
     Slr,
@@ -86,7 +100,7 @@ pub enum Stack {
 impl Stack {
     pub fn parse(s: &str) -> Option<Stack> {
         match s {
-            "multi" => Some(Stack::Multi),
+            "twist" => Some(Stack::Twist),
             "vr" => Some(Stack::Vr),
             "flat" => Some(Stack::Flat),
             "slr" => Some(Stack::Slr),
@@ -99,17 +113,17 @@ impl Stack {
     /// Most score points a seeded deal of this stack moves a card, either way.
     fn jitter(self) -> f64 {
         match self {
-            Stack::Multi | Stack::Vr | Stack::Flat | Stack::Slr => JITTER,
+            Stack::Twist | Stack::Vr | Stack::Flat | Stack::Slr => JITTER,
             Stack::Free | Stack::Dupes => 0.0,
         }
     }
 
-    /// The tab a card goes to: SLR first (quota), then multi-axis, then VR or flat.
-    pub fn of(slr: bool, multi: bool, vr: bool) -> Stack {
+    /// The tab a card goes to: SLR first (quota), then a hand-made twist, then VR or flat.
+    pub fn of(slr: bool, twist: bool, vr: bool) -> Stack {
         if slr {
             Stack::Slr
-        } else if multi {
-            Stack::Multi
+        } else if twist {
+            Stack::Twist
         } else if vr {
             Stack::Vr
         } else {
@@ -344,8 +358,8 @@ pub struct Card {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub new_bonus: Option<f64>,
     pub vr: bool,
-    pub axis_type: Option<String>,
-    pub axes: Axes,
+    /// One of its scenes scripts the twist by hand (`handmade_twist`): the Hand-made twist chip.
+    pub handmade_twist: bool,
     /// Scenes (one video each; a packed archive counts as one).
     pub videos: usize,
     pub creampie: bool,
@@ -411,23 +425,6 @@ pub struct SceneInfo {
     pub runtime_ms: Option<u64>,
     /// Axes the scene scripts besides stroke (unknown for a packed archive).
     pub axes: Vec<String>,
-}
-
-/// Axes of the post: 1 (stroke) plus every other axis its scenes script, or
-/// `"packed"` when every scene is still an archive (axes unknown).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Axes {
-    Count(usize),
-    Packed,
-}
-
-impl Serialize for Axes {
-    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        match self {
-            Axes::Count(n) => s.serialize_u64(*n as u64),
-            Axes::Packed => s.serialize_str("packed"),
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -596,7 +593,7 @@ impl Deck {
         let (mut remaining, mut years_used, mut older) = (self.remaining, self.years, None);
         let default_years = matches!(
             deal.stack,
-            Stack::Multi | Stack::Vr | Stack::Flat | Stack::Slr
+            Stack::Twist | Stack::Vr | Stack::Flat | Stack::Slr
         )
         .then_some(DECK_YEARS);
         let window = ages
@@ -713,13 +710,20 @@ fn slr_videos(cand: &Value) -> impl Iterator<Item = &Value> {
         .filter(|v| v.get("host").and_then(Value::as_str) == Some("slr"))
 }
 
+/// Whether a waiting post has a hand-made twist: one of its scenes' `axes` names it
+/// (`names_twist`). Read from the axes every time: lists saved before 2026-12-12 carry an
+/// `axisType` that said "multi" for any hand-made axis and for packed archives.
+pub fn handmade_twist(cand: &Value) -> bool {
+    cand_scenes(cand).iter().any(|s| names_twist(s.get("axes")))
+}
+
 /// A waiting post's tab: its video on SexLikeReal (a scene's `video.host` "slr") → Slr,
-/// else the scout's `axisType` "multi" (packed archives count as multi) → Multi, else VR or
-/// Flat by `vr`.
+/// else a hand-made twist (`handmade_twist`) → Twist, else VR or Flat by `vr` (other
+/// hand-made axes and packed archives, whose axes aren't known, too).
 pub fn post_stack(cand: &Value) -> Stack {
     Stack::of(
         slr_videos(cand).next().is_some(),
-        cand.get("axisType").and_then(Value::as_str) == Some("multi"),
+        handmade_twist(cand),
         cand.get("vr").and_then(Value::as_bool).unwrap_or(false),
     )
 }
@@ -818,8 +822,7 @@ fn card(id: u64, cand: &Value, rec: Option<&Value>, shared: &HashMap<&str, usize
         score: cand.get("score").and_then(Value::as_f64),
         new_bonus: None,
         vr: cand.get("vr").and_then(Value::as_bool).unwrap_or(false),
-        axis_type: str_of(cand, "axisType"),
-        axes: axes(scenes),
+        handmade_twist: handmade_twist(cand),
         videos: scenes.len(),
         creampie: cand
             .get("creampie")
@@ -970,24 +973,6 @@ fn images(rec: &Value, shared: &HashMap<&str, usize>) -> Vec<String> {
     out
 }
 
-fn is_packed(scene: &Value) -> bool {
-    scene.get("packed").and_then(Value::as_bool) == Some(true)
-}
-
-fn axes(scenes: &[Value]) -> Axes {
-    if !scenes.is_empty() && scenes.iter().all(is_packed) {
-        return Axes::Packed;
-    }
-    let extra: BTreeSet<&str> = scenes
-        .iter()
-        .filter(|s| !is_packed(s))
-        .filter_map(|s| s.get("axes").and_then(Value::as_array))
-        .flatten()
-        .filter_map(Value::as_str)
-        .collect();
-    Axes::Count(1 + extra.len())
-}
-
 /// Every tag of the post (`tags`, plus any other `tagScores` key) with its tag score, else 0:
 /// highest first, ties by name.
 pub(crate) fn post_tags(cand: &Value) -> Vec<TagScore> {
@@ -1029,7 +1014,7 @@ mod tests {
 
     fn waiting() -> Value {
         json!({"candidates": [
-            {"id": 10, "title": "Ten", "author": "a", "score": 5.0, "vr": true, "axisType": "multi",
+            {"id": 10, "title": "Ten", "author": "a", "score": 5.0, "vr": true,
              "creampie": true, "likes": 42, "hosts": ["pixeldrain", "MEGA"],
              "tags": ["pov", "vr", "anal", "solo", "", "pov"],
              "tagScores": {"pov": 2, "vr": 1, "anal": -3, "toys": 0.5},
@@ -1037,23 +1022,24 @@ mod tests {
                          "video": {"duration": 9, "name": "Ten.mp4", "host": "pixeldrain", "size": 1_500_000_000u64,
                                    "url": "https://pixeldrain.com/api/file/ten?download"}},
                         {"base": "Ten B", "axes": ["roll", "surge"], "video": {"url": "http://plain/ten-b"}}]},
-            {"id": 11, "title": "Eleven", "score": 5.0, "axisType": "single",
+            {"id": 11, "title": "Eleven", "score": 5.0,
              "scenes": [{"axes": [], "video": {"duration": 91.4}}]},
             {"id": 12, "title": "In library", "score": 99.0},
             {"id": 13, "title": "Wanted", "score": 1.0},
             {"id": 14, "title": "Hidden", "score": 50.0},
             {"id": "15", "title": "No score"},
-            {"id": 16, "title": "Low", "score": -2.5, "scenes": [{"packed": true, "axes": []}]},
+            // A list saved before 2026-12-12: the old label called a packed archive "multi".
+            {"id": 16, "title": "Low", "score": -2.5, "axisType": "multi", "scenes": [{"packed": true, "axes": []}]},
             {"id": "x", "title": "Bad id", "score": 7.0},
-            {"id": 17, "title": "On SLR", "score": 80.0, "axisType": "multi", "vr": true, "tagScores": {"pov": 2},
+            {"id": 17, "title": "On SLR", "score": 80.0, "vr": true, "tagScores": {"pov": 2},
              "scenes": [{"axes": ["twist"], "video": {"name": "A - B (C)_180_LR.mp4", "host": "slr", "slrSceneId": 66249,
                          "slrLabel": "b-66249", "url": "https://www.sexlikereal.com/scenes/b-66249", "size": null, "height": 2880}}]},
-            {"id": 18, "title": "SLR and MEGA", "score": 3.0, "axisType": "single",
+            {"id": 18, "title": "SLR and MEGA", "score": 3.0,
              "scenes": [{"video": {"name": "m.mp4", "host": "MEGA"}},
                         {"video": {"host": "slr", "slrSceneId": "51207", "url": "http://insecure/x"}}]},
             {"id": 19, "title": "SLR in library", "score": 9.0, "vr": true,
              "scenes": [{"video": {"host": "slr", "slrSceneId": 70000}}]},
-            {"id": 20, "title": "VRBangers post", "score": 4.0, "vr": true, "axisType": "single",
+            {"id": 20, "title": "VRBangers post", "score": 4.0, "vr": true,
              "scenes": [{"axes": [], "video": {"host": "vrbangers", "slug": "full-body-massage",
                          "url": "https://vrbangers.com/video/full-body-massage/"}}]}
         ]})
@@ -1084,7 +1070,7 @@ mod tests {
         ]})
     }
 
-    /// vrb-scout.json: a1 comes with post 20 (same slug), a2 has hand-made axes, a3 is in the
+    /// vrb-scout.json: a1 comes with post 20 (same slug), a2 has a hand-made twist, a3 is in the
     /// library, a5 hidden.
     fn vrb() -> Value {
         json!({"version": 1, "generatedAt": "2026-11-17T18:00:00.000Z", "scenes": [
@@ -1183,13 +1169,13 @@ mod tests {
 
     #[test]
     fn every_source_lands_in_its_tab_best_first() {
-        // SLR: whatever downloads from SexLikeReal, whatever its axes or VR: post 17 (multi-axis,
+        // SLR: whatever downloads from SexLikeReal, whatever its axes or VR: post 17 (a twist,
         // its video on SLR) and the SLR scene; post 18 (swiped right) and 902 are its wanted.
         let d = build(&files(), Stack::Slr);
         assert_eq!(keys(&d), ["eroscripts:17", "slr:900"]);
         assert_eq!((d.remaining, d.wanted), (2, 2));
-        // Multi: multi-axis posts and a scene with script axes, none of them on SLR.
-        let d = build(&files(), Stack::Multi);
+        // Twist: posts and scenes with a hand-made twist, none of them on SLR.
+        let d = build(&files(), Stack::Twist);
         assert_eq!(keys(&d), ["vrb:a2", "eroscripts:10"]);
         assert_eq!((d.remaining, d.wanted), (2, 0));
         // VR: single-axis VR posts and VR scenes of every source but SLR.
@@ -1229,7 +1215,7 @@ mod tests {
     fn a_waiting_post_wins_over_its_scene() {
         // SLR 66249 and 51207 come with posts 17 and 18, VRBangers a1 with post 20 (same slug):
         // in no tab, whatever their swipes.
-        for stack in [Stack::Multi, Stack::Vr, Stack::Flat, Stack::Slr] {
+        for stack in [Stack::Twist, Stack::Vr, Stack::Flat, Stack::Slr] {
             let k = keys(&build(&files(), stack));
             for gone in ["slr:66249", "slr:51207", "vrb:a1"] {
                 assert!(!k.contains(&gone.to_string()), "{stack:?} {gone}");
@@ -1246,7 +1232,7 @@ mod tests {
 
     #[test]
     fn fetched_in_library_and_swiped_scenes_stay_hidden() {
-        let all: Vec<String> = [Stack::Multi, Stack::Vr, Stack::Flat, Stack::Slr]
+        let all: Vec<String> = [Stack::Twist, Stack::Vr, Stack::Flat, Stack::Slr]
             .into_iter()
             .flat_map(|s| keys(&build(&files(), s)))
             .collect();
@@ -1302,28 +1288,41 @@ mod tests {
     }
 
     #[test]
-    fn posts_go_by_slr_then_axis_type_then_vr() {
-        let on_slr = json!([{"video": {"host": "MEGA"}}, {"video": {"host": "slr"}}]);
+    fn posts_go_by_slr_then_twist_then_vr() {
+        let on_slr =
+            json!([{"axes": ["twist"], "video": {"host": "MEGA"}}, {"video": {"host": "slr"}}]);
+        let twist = json!([{"axes": []}, {"axes": ["roll", "twist"]}]);
+        let other = json!([{"axes": ["roll", "pitch"]}, {"axes": ["surge", "sway"]}]);
+        let packed = json!([{"packed": true, "axes": []}]);
         for (cand, stack) in [
-            (
-                json!({"axisType": "multi", "vr": true, "scenes": on_slr}),
-                Stack::Slr,
-            ),
-            (json!({"axisType": "single", "scenes": on_slr}), Stack::Slr),
-            (json!({"axisType": "multi", "vr": true}), Stack::Multi),
-            (json!({"axisType": "multi"}), Stack::Multi),
-            (json!({"axisType": "single", "vr": true}), Stack::Vr),
+            (json!({"vr": true, "scenes": on_slr}), Stack::Slr),
+            (json!({"scenes": on_slr}), Stack::Slr),
+            (json!({"vr": true, "scenes": twist}), Stack::Twist),
+            (json!({"scenes": twist}), Stack::Twist),
+            // Other hand-made axes are like none: VR or Flat by `vr`.
+            (json!({"vr": true, "scenes": other}), Stack::Vr),
+            (json!({"scenes": other}), Stack::Flat),
+            // A packed archive's axes aren't known.
+            (json!({"vr": true, "scenes": packed}), Stack::Vr),
+            (json!({"scenes": packed}), Stack::Flat),
+            (json!({"vr": true, "scenes": [{"axes": []}]}), Stack::Vr),
             (json!({"vr": true}), Stack::Vr),
-            (json!({"axisType": "single"}), Stack::Flat),
+            (json!({"scenes": [{"axes": []}]}), Stack::Flat),
             (json!({}), Stack::Flat),
         ] {
             assert_eq!(post_stack(&cand), stack, "{cand}");
+            // The label lists saved before 2026-12-12 carry changes nothing, either way.
+            for old in ["multi", "single"] {
+                let mut cand = cand.clone();
+                cand["axisType"] = json!(old);
+                assert_eq!(post_stack(&cand), stack, "{cand}");
+            }
         }
     }
 
     #[test]
     fn card_fields() {
-        let d = build(&files(), Stack::Multi);
+        let d = build(&files(), Stack::Twist);
         assert_eq!(
             serde_json::to_value(post(&d, 10)).unwrap(),
             json!({
@@ -1331,7 +1330,7 @@ mod tests {
                 "id": 10, "url": "https://discuss.eroscripts.com/t/10", "title": "Ten from state",
                 "author": "a",
                 "images": ["https://x/a.jpg", "https://x/b.jpg", "https://x/c.jpg", "https://x/d.jpg", "https://x/e.jpg"],
-                "score": 5.0, "vr": true, "axisType": "multi", "axes": 4, "videos": 2, "creampie": true,
+                "score": 5.0, "vr": true, "handmadeTwist": true, "videos": 2, "creampie": true,
                 "topTags": [{"tag": "pov", "score": 2.0}, {"tag": "vr", "score": 1.0}, {"tag": "toys", "score": 0.5}],
                 "tags": [{"tag": "pov", "score": 2.0}, {"tag": "vr", "score": 1.0}, {"tag": "toys", "score": 0.5},
                          {"tag": "solo", "score": 0.0}, {"tag": "anal", "score": -3.0}],
@@ -1352,8 +1351,8 @@ mod tests {
         let c = post(&d, 11);
         assert_eq!(c.images, ["https://x/only.jpg"]);
         assert_eq!(
-            (c.axes, c.videos, c.creampie, c.vr),
-            (Axes::Count(1), 1, false, false)
+            (c.handmade_twist, c.videos, c.creampie, c.vr),
+            (false, 1, false, false)
         );
         assert!(c.top_tags.is_empty());
         // No script length: the host's listed length; no heat strip.
@@ -1378,11 +1377,13 @@ mod tests {
         );
         let c = post(&d, 15);
         assert!(c.images.is_empty());
-        assert_eq!((c.axes, c.videos, c.score), (Axes::Count(1), 0, None));
+        assert_eq!((c.handmade_twist, c.videos, c.score), (false, 0, None));
         assert_eq!(c.runtime_ms, None);
         assert!(c.scenes.is_empty() && c.more_scenes == 0);
         let c = serde_json::to_value(post(&d, 16)).unwrap();
-        assert_eq!(c["axes"], "packed");
+        // A packed archive: no twist anyone knows of, and no axis label of any kind.
+        assert_eq!(c["handmadeTwist"], false);
+        assert!(c.get("axisType").is_none() && c.get("axes").is_none());
         assert_eq!(c["images"], json!([]));
     }
 
@@ -1439,7 +1440,7 @@ mod tests {
             .map(|i| {
                 let mut c = json!({"id": i, "score": i as f64});
                 match deal.stack {
-                    Stack::Multi => c["axisType"] = json!("multi"),
+                    Stack::Twist => c["scenes"] = json!([{"axes": ["twist"]}]),
                     Stack::Vr => c["vr"] = json!(true),
                     Stack::Slr => c["scenes"] = json!([{"video": {"host": "slr"}}]),
                     Stack::Flat | Stack::Free | Stack::Dupes => {}
@@ -1454,7 +1455,7 @@ mod tests {
         build(&f, deal.stack).dealt(deal)
     }
 
-    const STACKS: [Stack; 4] = [Stack::Multi, Stack::Vr, Stack::Flat, Stack::Slr];
+    const STACKS: [Stack; 4] = [Stack::Twist, Stack::Vr, Stack::Flat, Stack::Slr];
 
     #[test]
     fn jitter_stays_within_bounds_and_repeats_per_seed() {
@@ -1563,30 +1564,40 @@ mod tests {
 
     #[test]
     fn stacks_parse() {
-        assert_eq!(Stack::parse("multi"), Some(Stack::Multi));
+        assert_eq!(Stack::parse("twist"), Some(Stack::Twist));
         assert_eq!(Stack::parse("vr"), Some(Stack::Vr));
         assert_eq!(Stack::parse("flat"), Some(Stack::Flat));
         assert_eq!(Stack::parse("slr"), Some(Stack::Slr));
-        for bad in ["single", "SLR", "Multi", "VR", "both", ""] {
+        // `multi` was the Twist tab's name until 2026-12-12.
+        for bad in ["multi", "single", "SLR", "Twist", "VR", "both", ""] {
             assert_eq!(Stack::parse(bad), None, "{bad}");
         }
-        assert_eq!(Stack::default(), Stack::Multi);
+        assert_eq!(Stack::default(), Stack::Twist);
     }
 
     #[test]
-    fn axes_skip_packed_scenes() {
-        let s = |v: Value| v.as_array().unwrap().clone();
-        assert_eq!(axes(&[]), Axes::Count(1));
-        assert_eq!(
-            axes(&s(json!([{"packed": true, "axes": []}, {"packed": true}]))),
-            Axes::Packed
-        );
-        assert_eq!(
-            axes(&s(
-                json!([{"packed": true, "axes": ["x"]}, {"axes": ["twist"], "packed": null}])
-            )),
-            Axes::Count(2)
-        );
+    fn only_a_twist_among_the_axes_counts() {
+        assert!(names_twist(Some(&json!(["twist"]))));
+        assert!(names_twist(Some(&json!(["roll", "twist", "pitch"]))));
+        for none in [
+            json!([]),
+            json!(["roll", "pitch", "surge", "sway"]),
+            json!(["Twist"]),
+            json!([""]),
+            json!("twist"),
+            json!(null),
+        ] {
+            assert!(!names_twist(Some(&none)), "{none}");
+        }
+        assert!(!names_twist(None));
+        // A post: any scene's twist; a packed scene has no axes yet.
+        assert!(handmade_twist(
+            &json!({"scenes": [{"axes": []}, {"axes": ["twist"]}]})
+        ));
+        assert!(!handmade_twist(
+            &json!({"axisType": "multi", "scenes": [{"packed": true, "axes": []}, {"axes": ["roll"]}]})
+        ));
+        assert!(!handmade_twist(&json!({"axisType": "multi"})));
     }
 
     #[test]
@@ -1662,7 +1673,7 @@ mod tests {
                 ..Deal::default()
             },
         );
-        // The default Multi tab: post 10 and scene a2 (post 17 is on SLR), both dealt.
+        // The default Twist tab: post 10 and scene a2 (post 17 is on SLR), both dealt.
         assert_eq!(d.remaining, 2);
         assert_eq!(keys(&d), ["vrb:a2", "eroscripts:10"]);
 
@@ -1803,7 +1814,7 @@ mod tests {
             .unwrap();
         assert_eq!((f1.creator.as_deref(), f1.score), (Some("Ann"), Some(8.0)));
         assert_eq!(f1.score_parts["yes creator"], 4.0);
-        // Her post no other card shows comes as a creator card; not the undownloadable one,
+        // Her posts no other card shows come as creator cards; not the undownloadable one,
         // the one in the library (topic 19 has a video), the swiped one, nor anything of Bea
         // (not yes) or Cat (swiped no).
         let mine: Vec<_> = d
@@ -1812,7 +1823,7 @@ mod tests {
             .filter(|c| c.source() == crate::creators::SOURCE)
             .map(DeckCard::key)
             .collect();
-        assert_eq!(mine, ["creators:eroscripts-500"]);
+        assert_eq!(mine, ["creators:eroscripts-500", "creators:eroscripts-503"]);
         let DeckCard::Scene(own) = d.cards.iter().find(|c| c.source() == "creators").unwrap()
         else {
             unreachable!()
@@ -1822,15 +1833,25 @@ mod tests {
         assert_eq!(own.runtime_ms, Some(90_000));
         // Only her post's picture: neither her own pictures nor her other posts'.
         assert_eq!(own.images, ["pictures/ann/es-500.jpg"]);
-        assert_eq!(d.remaining, plain.remaining + 1);
+        assert_eq!(d.remaining, plain.remaining + 2);
         // The swiped want counts until it's in the library.
         assert_eq!(d.wanted, plain.wanted + 1);
         // Higher score, earlier card: the creator card now outranks post 11.
         let at = |k: &str| keys(&d).iter().position(|x| x == k).unwrap();
         assert!(at("creators:eroscripts-500") < at("eroscripts:11"));
-        // A multi-axis post goes to Multi.
-        let multi = build(&with_creators(), Stack::Multi);
-        assert!(keys(&multi).contains(&"creators:eroscripts-503".to_string()));
+        // A post the forum tags multi-axis (`multiAxis`): which axes isn't known, so it stays
+        // on Flat or VR by its `vr`, without a twist chip.
+        assert!(
+            build(&with_creators(), Stack::Twist)
+                .cards
+                .iter()
+                .all(|c| c.source() != crate::creators::SOURCE)
+        );
+        let flagged = d.cards.iter().find(|c| c.id() == "eroscripts-503").unwrap();
+        assert_eq!(
+            serde_json::to_value(flagged).unwrap()["handmadeTwist"],
+            false
+        );
         let v = serde_json::to_value(own).unwrap();
         assert_eq!(
             (&v["source"], &v["creator"]),
@@ -1962,7 +1983,7 @@ mod tests {
         assert_eq!((d.years, &d.older, d.remaining), (None, &None, 6));
         // Every swipe tab's own deal: the last year first, then (two cards being far fewer than
         // DECK_MIN) the older ones in deck order, undated included.
-        for stack in [Stack::Multi, Stack::Vr, Stack::Flat, Stack::Slr] {
+        for stack in [Stack::Twist, Stack::Vr, Stack::Flat, Stack::Slr] {
             let d = tab(stack, None);
             assert_eq!(
                 keys(&d),
@@ -2114,7 +2135,7 @@ mod tests {
             .collect();
         let d = deck_of(cards).dealt(&Deal {
             limit: MAX_LIMIT,
-            stack: Stack::Multi,
+            stack: Stack::Twist,
             today: day_of("2026-11-26"),
             ..Deal::default()
         });
