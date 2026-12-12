@@ -256,36 +256,37 @@ fn full_run_scores_and_writes_the_scenes() {
     );
     let scenes = file["scenes"].as_array().unwrap();
     let ids: Vec<u64> = scenes.iter().map(|s| s["id"].as_u64().unwrap()).collect();
-    // 2: VR 3 + likes 0.2 + creampie 2 + hand-made 4 + multi-axis 4;
     // 3: VR 3 + likes 3 (capped) + creampie 2 + compilation tag 2 + bonus 2;
-    // 1: VR 3 + likes 0.75 + creampie 2 + hand-made 4; 4: VR 3 + likes 3.
+    // 1: VR 3 + likes 0.75 + creampie 2 + hand-made 4;
+    // 2: VR 3 + likes 0.2 + creampie 2 + hand-made 4 (its post is tagged multi-axis: which
+    // axes isn't known, so no hand-made twist bonus); 4: VR 3 + likes 3.
     // The flat scene (5) is left out.
-    assert_eq!(ids, [2, 3, 1, 4]);
-    assert_eq!(scenes[0]["score"], 13.2);
+    assert_eq!(ids, [3, 1, 2, 4]);
+    assert_eq!(scenes[2]["score"], 9.2);
     assert_eq!(
-        scenes[0]["scoreParts"],
-        json!({"handmadeScript": 4, "likes": 0.2, "multiAxis": 4, "tag:creampie": 2, "vr": 3})
+        scenes[2]["scoreParts"],
+        json!({"handmadeScript": 4, "likes": 0.2, "tag:creampie": 2, "vr": 3})
     );
-    assert_eq!(
-        scenes[0]["handmade"],
-        json!([{"source": "eroscripts", "topicId": 273166,
-                "title": "Test Star - Please Creampie Me [SLR]", "free": false, "multiAxis": true}])
-    );
-    // SLR's 3D category means stereoscopic: not the animation tag.
-    assert_eq!(scenes[0]["tags"], json!(["creampie"]));
-    assert_eq!(scenes[0]["tagScores"], json!({"creampie": 2}));
-    // A paid post's script isn't free: SLR's AI script.
-    assert_eq!(scenes[0]["scriptSource"], "slr-ai");
-    assert_eq!(scenes[1]["score"], 12);
-    assert_eq!(scenes[1]["compilation"], true);
-    assert_eq!(scenes[2]["score"], 9.75);
     assert_eq!(
         scenes[2]["handmade"],
+        json!([{"source": "eroscripts", "topicId": 273166,
+                "title": "Test Star - Please Creampie Me [SLR]", "free": false}])
+    );
+    // SLR's 3D category means stereoscopic: not the animation tag.
+    assert_eq!(scenes[2]["tags"], json!(["creampie"]));
+    assert_eq!(scenes[2]["tagScores"], json!({"creampie": 2}));
+    // A paid post's script isn't free: SLR's AI script.
+    assert_eq!(scenes[2]["scriptSource"], "slr-ai");
+    assert_eq!(scenes[0]["score"], 12);
+    assert_eq!(scenes[0]["compilation"], true);
+    assert_eq!(scenes[1]["score"], 9.75);
+    assert_eq!(
+        scenes[1]["handmade"],
         json!([{"source": "slr", "author": "kimera"}])
     );
-    assert_eq!(scenes[2]["scriptSource"], "slr-handcrafted");
-    assert_eq!(scenes[2]["url"], format!("{SITE}/scenes/oiled-1"));
-    assert_eq!(scenes[2]["date"], "2026-04-24");
+    assert_eq!(scenes[1]["scriptSource"], "slr-handcrafted");
+    assert_eq!(scenes[1]["url"], format!("{SITE}/scenes/oiled-1"));
+    assert_eq!(scenes[1]["date"], "2026-04-24");
     assert_eq!(scenes[3]["score"], 6);
     assert_eq!(scenes[3]["tags"], json!([]));
     assert!(scenes.iter().all(|s| s["fetchedAt"].is_null()));
@@ -307,16 +308,16 @@ fn full_run_scores_and_writes_the_scenes() {
             .all(|s| s["frames"].is_null() && s["framesFailed"]["reason"] == "no free trailer")
     );
     assert!(out.contains("Frames: 0 scene(s) got frames, 4 got none."));
-    let failed_at = scenes[0]["framesFailed"]["at"].clone();
+    let failed_at = scenes[2]["framesFailed"]["at"].clone();
 
     // Without the forum or a session: earlier forum matches are kept, the
     // quota too, fetchedAt, frames (while a file is on disk) and failures as
     // well (not tried again within 7 days), and the run exits 3.
     let mut file = read_file(&ud);
-    file["scenes"][2]["fetchedAt"] = json!("2026-11-13T10:00:00.000Z");
+    file["scenes"][1]["fetchedAt"] = json!("2026-11-13T10:00:00.000Z");
     let frames = json!({"at": "2026-11-14T00:00:00.000Z", "source": "slr: 3_1080p.mp4",
                         "files": ["25.jpg", "50.jpg"]});
-    file["scenes"][1]["frames"] = frames.clone();
+    file["scenes"][0]["frames"] = frames.clone();
     let frames_dir = ud.join("scout-frames/slr/3");
     fs::create_dir_all(&frames_dir).unwrap();
     fs::write(frames_dir.join("50.jpg"), b"jpeg").unwrap();
@@ -329,16 +330,15 @@ fn full_run_scores_and_writes_the_scenes() {
     );
     assert_eq!(o.status.code(), Some(3), "{}", stderr(&o));
     let file = read_file(&ud);
-    assert_eq!(file["scenes"][0]["handmade"][0]["topicId"], 273166);
-    assert_eq!(file["scenes"][0]["scoreParts"]["multiAxis"], 4);
+    assert_eq!(file["scenes"][2]["handmade"][0]["topicId"], 273166);
     assert_eq!(file["scenes"].as_array().unwrap().len(), 4);
-    assert_eq!(file["scenes"][2]["id"], 1);
-    assert_eq!(file["scenes"][2]["fetchedAt"], "2026-11-13T10:00:00.000Z");
+    assert_eq!(file["scenes"][1]["id"], 1);
+    assert_eq!(file["scenes"][1]["fetchedAt"], "2026-11-13T10:00:00.000Z");
     assert_eq!(file["quotaError"], "no session");
     assert_eq!(file["quota"]["videos"]["remaining"], 35);
     assert!(stderr(&o).contains("EroScripts not searched (--no-forum)"));
-    assert_eq!(file["scenes"][1]["frames"], frames);
-    assert_eq!(file["scenes"][0]["framesFailed"]["at"], failed_at);
+    assert_eq!(file["scenes"][0]["frames"], frames);
+    assert_eq!(file["scenes"][2]["framesFailed"]["at"], failed_at);
     assert!(stdout(&o).contains("Frames: 0 scene(s) got frames, 0 got none."));
 
     // --frames 0: no frames pass at all.
@@ -464,7 +464,7 @@ fn fetch_setup(tmp: &TempDir, video_quota: i64, held: usize) -> (PathBuf, PathBu
     .unwrap();
     write_session(&ud);
     let free = json!([{"source": "eroscripts", "topicId": 500, "title": "Test Star - A Title",
-                       "free": true, "multiAxis": true}]);
+                       "free": true}]);
     let file = json!({
         "generatedAt": "2026-11-13T00:00:00.000Z", "actors": [], "quota": null, "quotaError": null,
         "scenes": [

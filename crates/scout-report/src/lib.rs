@@ -2,7 +2,7 @@
 //! EroScripts Discovery scout's waiting list (`npm run eroscripts:scout`), the scenes the
 //! site scouts found (SexLikeReal, VRBangers / VRConk, PMVHaven, FapTap) and the posts of the
 //! creators you said yes to on the Creators site (crate::creators), in four tabs:
-//! Multi, VR, Flat and SLR (everything that downloads from SexLikeReal, so costs its quota),
+//! Twist, VR, Flat and SLR (everything that downloads from SexLikeReal, so costs its quota),
 //! a fifth, Free space: library videos to delete when a drive is full (crate::free_space),
 //! and a sixth, Duplicates: pairs of library videos that may be one video, side by side, to
 //! keep one of (crate::duplicates); both through the running app's backend. A bar under the

@@ -68,7 +68,7 @@ describe('eroscripts:scout with other runs going', () => {
         202: rec({ framesFailed: { at: '2026-11-13T00:00:00.000Z', reason: 'rule34video: HTTP 403' } }),
       },
     });
-    const packed = (id) => ({ id, title: `Post ${id}`, author: 'a', tags: [], score: id, axisType: 'multi', scenes: [{ base: `p${id}`, packed: true, video: { name: `p${id}.zip`, host: 'pixeldrain' }, scripts: [], axes: [] }] });
+    const packed = (id) => ({ id, title: `Post ${id}`, author: 'a', tags: [], score: id, scenes: [{ base: `p${id}`, packed: true, video: { name: `p${id}.zip`, host: 'pixeldrain' }, scripts: [], axes: [] }] });
     json('eroscripts-scout.json', { candidates: [packed(101), packed(102), packed(103)] });
     json('eroscripts-scout-swipes.json', { version: 1, swipes: { 102: { dir: 'right', at: 'x' }, 103: { dir: 'left', at: 'x' } } });
     const disk = path.join(ud, 'scout-frames', 'eroscripts', '203');

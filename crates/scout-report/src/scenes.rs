@@ -100,13 +100,18 @@ fn script_axes(s: &Value) -> Vec<String> {
         .collect()
 }
 
+/// Whether the scene's script has a hand-made twist (`deck::names_twist` of `script.axes`).
+/// FapTap scripts are always single-axis.
+fn handmade_twist(source: Source, s: &Value) -> bool {
+    source != Source::Faptap && deck::names_twist(s.get("script").and_then(|sc| sc.get("axes")))
+}
+
 /// The deck tab a scene goes to: SexLikeReal's → Slr (its downloads cost the quota); else a
-/// script with axes besides stroke → Multi, else VR or Flat by `vr`. FapTap scripts are always
-/// single-axis.
+/// script with a hand-made twist → Twist, else VR or Flat by `vr`, whatever other axes it has.
 pub fn stack_of(source: Source, s: &Value) -> Stack {
     Stack::of(
         source == Source::Slr,
-        source != Source::Faptap && !script_axes(s).is_empty(),
+        handmade_twist(source, s),
         flag(s, "vr"),
     )
 }
@@ -232,9 +237,12 @@ pub struct SceneCard {
     pub favourite: Option<String>,
     /// Whether a script comes with a download (SLR: `scriptSource`; FapTap: always).
     pub script: bool,
-    /// Axes the script has besides stroke (`script.axes`; non-empty = the Multi tab).
+    /// Axes the script has besides stroke (`script.axes`).
     pub axes: Vec<String>,
-    /// `{source: "slr", author}` or `{source: "eroscripts", topicId, title, free, multiAxis}`.
+    /// The twist is one of them (`deck::names_twist`): the Twist tab and the Hand-made twist
+    /// chip. Never a creator post: the forum's multi-axis tag doesn't say which axes.
+    pub handmade_twist: bool,
+    /// `{source: "slr", author}` or `{source: "eroscripts", topicId, title, free}`.
     pub handmade: Vec<Value>,
     /// SLR: where a download takes the script from: `eroscripts`, `slr-handcrafted`, `slr-ai`.
     pub script_source: Option<String>,
@@ -246,9 +254,6 @@ pub struct SceneCard {
     /// score includes the creator bonus (`scoreParts` "yes creator").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub creator: Option<String>,
-    /// A creator post's script is multi-axis (axes unknown; `axes` stays empty).
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub multi_axis: bool,
     /// The creators in the scene (crate::creators::Person), at most two, each with her picture.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub people: Vec<crate::creators::Person>,
@@ -360,6 +365,7 @@ pub fn card(source: Source, id: String, s: &Value) -> SceneCard {
         } else {
             script_axes(s)
         },
+        handmade_twist: handmade_twist(source, s),
         handmade: s
             .get("handmade")
             .and_then(Value::as_array)
@@ -370,7 +376,6 @@ pub fn card(source: Source, id: String, s: &Value) -> SceneCard {
         projection: str_of(s, "projection"),
         quality: s.get("quality").and_then(Value::as_u64),
         creator: None,
-        multi_axis: false,
         people: Vec::new(),
     }
 }
@@ -394,22 +399,35 @@ mod tests {
     }
 
     #[test]
-    fn tabs_slr_then_script_axes_then_vr() {
-        let multi = json!({"vr": true, "script": {"url": "https://x/a.funscript", "axes": ["twist", "roll"]}});
+    fn tabs_slr_then_twist_then_vr() {
+        let twist = json!({"vr": true, "script": {"url": "https://x/a.funscript", "axes": ["twist", "roll"]}});
         let vr = json!({"vr": true, "script": {"axes": []}});
         let flat = json!({"vr": false, "script": null});
         for src in [Source::Vrb, Source::Pmvhaven] {
-            assert_eq!(stack_of(src, &multi), Stack::Multi, "{src:?}");
+            assert_eq!(stack_of(src, &twist), Stack::Twist, "{src:?}");
             assert_eq!(stack_of(src, &vr), Stack::Vr, "{src:?}");
             assert_eq!(stack_of(src, &flat), Stack::Flat, "{src:?}");
             assert_eq!(stack_of(src, &json!({"vr": true})), Stack::Vr);
+            // Hand-made axes without a twist are like none: VR or Flat by `vr`.
+            for vr in [true, false] {
+                let other = json!({"vr": vr, "script": {"axes": ["roll", "pitch"]}});
+                let tab = if vr { Stack::Vr } else { Stack::Flat };
+                assert_eq!(stack_of(src, &other), tab, "{src:?}");
+                let c = card(src, "x".into(), &other);
+                assert_eq!(
+                    (c.handmade_twist, &c.axes[..]),
+                    (false, &["roll".to_string(), "pitch".to_string()][..])
+                );
+            }
+            assert!(card(src, "x".into(), &twist).handmade_twist);
         }
         // Every SLR scene costs the quota: the SLR tab, whatever its script or VR.
-        for s in [&multi, &vr, &flat] {
+        for s in [&twist, &vr, &flat] {
             assert_eq!(stack_of(Source::Slr, s), Stack::Slr);
         }
         // FapTap is always single-axis, whatever its list says.
-        assert_eq!(stack_of(Source::Faptap, &multi), Stack::Vr);
+        assert_eq!(stack_of(Source::Faptap, &twist), Stack::Vr);
+        assert!(!card(Source::Faptap, "x".into(), &twist).handmade_twist);
         assert_eq!(stack_of(Source::Faptap, &json!({"vr": false})), Stack::Flat);
         // An axes list of empty names counts as none.
         assert_eq!(
@@ -514,7 +532,7 @@ mod tests {
                 "pmv": false, "compilation": false, "likes": 3233,
                 "tags": [{"tag": "creampie", "score": 2.0}, {"tag": "asian", "score": 0.0}],
                 "topTags": [{"tag": "creampie", "score": 2.0}], "favourite": "Angel Youngs",
-                "script": true, "axes": ["twist"], "handmade": [], "scriptSource": null,
+                "script": true, "axes": ["twist"], "handmadeTwist": true, "handmade": [], "scriptSource": null,
                 "aiScript": false, "projection": null, "quality": null
             })
         );

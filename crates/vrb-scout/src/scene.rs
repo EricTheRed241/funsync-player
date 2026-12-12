@@ -115,7 +115,7 @@ pub fn assess(s: &mut Scene, scorer: &Scorer, prefs: &Prefs, vrb: &VrbScout) -> 
         vr: s.vr,
         artist_in_library: s.actors.iter().any(|a| scorer.in_library(a)),
         favourite: s.favourite.is_some(),
-        multi_axis: false,
+        handmade_twist: false,
         likes: s.likes as f64,
     };
     let mut parts = scorer.shared_parts(&c, vrb.popularity_per(&s.site));

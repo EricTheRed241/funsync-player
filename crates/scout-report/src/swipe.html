@@ -134,8 +134,8 @@ a:hover { text-decoration: underline; }
 .badges, .tags { display: flex; flex-wrap: wrap; gap: 6px; }
 .badge { padding: 1px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap;
   background: color-mix(in srgb, var(--bc, #888) 22%, transparent); border: 1px solid var(--bc, #888); }
-.b-score { --bc: #2f6fdf; } .b-vr { --bc: #a46ad6; } .b-flat { --bc: #8b8b93; } .b-multi { --bc: #14b8a6; }
-.b-single { --bc: #8b8b93; } .b-videos { --bc: #d08b2c; } .b-cream { --bc: #e0529c; } .b-time { --bc: #6b7280; }
+.b-score { --bc: #2f6fdf; } .b-vr { --bc: #a46ad6; } .b-flat { --bc: #8b8b93; } .b-twist { --bc: #14b8a6; }
+.b-videos { --bc: #d08b2c; } .b-cream { --bc: #e0529c; } .b-time { --bc: #6b7280; }
 .b-hand { --bc: #14b8a6; } .b-music { --bc: #d08b2c; } .b-ai { --bc: #8b8b93; } .b-slr { --bc: #e8743b; }
 .b-fav { --bc: #e0529c; }
 .b-src-eroscripts { --bc: #2f6fdf; } .b-src-slr { --bc: #e8743b; } .b-src-vrb { --bc: #d6336c; }
@@ -283,9 +283,9 @@ a.badge { color: var(--fg); }
   </div>
 </header>
 <nav class="stacks" id="stacks" aria-label="Which cards">
-  <button type="button" data-stack="multi" title="Multi-axis scripts from every source: EroScripts posts and scenes with hand-made axes">Multi</button>
-  <button type="button" data-stack="vr" title="Single-axis VR from every source but SLR: EroScripts posts, VRBangers / VRConk, PMVHaven and FapTap scenes">VR</button>
-  <button type="button" data-stack="flat" title="Single-axis flat from every source but SLR: EroScripts posts, PMVHaven and FapTap videos">Flat</button>
+  <button type="button" data-stack="twist" title="Scripts with a hand-made twist, from every source but SLR: EroScripts posts and scenes whose script has a twist made by hand">Twist</button>
+  <button type="button" data-stack="vr" title="VR without a hand-made twist, from every source but SLR: EroScripts posts, VRBangers / VRConk, PMVHaven and FapTap scenes">VR</button>
+  <button type="button" data-stack="flat" title="Flat without a hand-made twist, from every source but SLR: EroScripts posts, PMVHaven and FapTap videos">Flat</button>
   <button type="button" data-stack="slr" title="Everything that downloads from SexLikeReal and so costs the account's quota: SLR scenes, and posts whose video is on SLR">SLR</button>
   <button type="button" data-stack="free" title="Library videos to delete when a drive is full: the most GB per preference-score point first; favourites, 4★ and up, favourite artists and hand-made twist are never shown">Free space</button>
   <button type="button" data-stack="dupes" title="Library videos that may be the same video, side by side, the likeliest first: keep one (← / →) and the other is deleted when you press Delete marked, or ↑ not duplicates">Duplicates</button>
@@ -322,10 +322,11 @@ const REFILL_AT = 5;
 const newSeed = () => Math.floor(Math.random() * 2 ** 32);
 let seed = newSeed();
 let generation = 0;     // bumped by Refresh / Shuffle / a tab change: answers to older deck requests are dropped
-// Which tab is dealt (multi, vr, flat, slr, free, dupes); remembered on this device. Any
-// other stored value (the old single-axis tab) falls back to multi.
-const STACKS = ['multi', 'vr', 'flat', 'slr', 'free', 'dupes'];
-let stack = STACKS.includes(localStorage.getItem('swipeStack')) ? localStorage.getItem('swipeStack') : 'multi';
+// Which tab is dealt (twist, vr, flat, slr, free, dupes); remembered on this device. Any
+// other stored value (the old single-axis tab; `multi`, the Twist tab's name until
+// 2026-12-12) falls back to twist.
+const STACKS = ['twist', 'vr', 'flat', 'slr', 'free', 'dupes'];
+let stack = STACKS.includes(localStorage.getItem('swipeStack')) ? localStorage.getItem('swipeStack') : 'twist';
 // Where a card comes from, and so where its swipe goes: an EroScripts post (source
 // "eroscripts") to /api/swipe and eroscripts-scout-swipes.json, a scout's scene (slr, vrb,
 // pmvhaven, faptap) to /api/scenes/<source>/swipe and that scout's swipes file, a yes
@@ -346,11 +347,11 @@ const marks = (c, dir) => (isLibrary(c) ? dir === 'left' : isPair(c) ? dir === '
 const deletes = (s) => s === 'free' || s === 'dupes';
 // A card's identity across sources (two sources' ids may be equal); also the deck's exclude key.
 const keyOf = (c) => sourceOf(c) + ':' + c.id;
-const STACK_NAMES = { multi: 'Multi', vr: 'VR', flat: 'Flat', slr: 'SLR', free: 'Free space', dupes: 'Duplicates' };
+const STACK_NAMES = { twist: 'Twist', vr: 'VR', flat: 'Flat', slr: 'SLR', free: 'Free space', dupes: 'Duplicates' };
 // The scan jobs (deploy/jobs.json, GET /api/jobs) whose runs fill each tab: an empty tab lists
 // them with their next run and a Scan now button (POST /api/jobs/start).
 const TAB_JOBS = {
-  multi: ['eroscripts-scout', 'vrb-scout', 'pmvhaven-scout', 'creators'],
+  twist: ['eroscripts-scout', 'vrb-scout', 'pmvhaven-scout', 'creators'],
   vr: ['eroscripts-scout', 'vrb-scout', 'pmvhaven-scout', 'faptap-scout', 'creators'],
   flat: ['eroscripts-scout', 'pmvhaven-scout', 'faptap-scout', 'creators'],
   slr: ['slr-downloads', 'eroscripts-scout', 'creators'],
@@ -452,6 +453,10 @@ function clock(ms) {
   return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
 }
 
+// The one axis chip (deck.rs names_twist, the card's `handmadeTwist`): a twist made by hand,
+// the axis the device plays besides stroke. Other hand-made axes get no chip.
+const twistBadge = (title) => el('span', { class: 'badge b-twist', title }, 'Hand-made twist');
+
 function badges(c) {
   const kind = sourceOf(c) === 'creators' ? c.site : sourceOf(c);
   const src = el('span', { class: 'badge b-src-' + kind, title: 'From ' + sourceName(c) }, sourceName(c));
@@ -460,13 +465,7 @@ function badges(c) {
   const out = [src, who, el('span', { class: 'badge b-score', title: 'Score' + newer(c) }, c.score == null ? '★ –' : '★ ' + fmt(c.score))].filter(Boolean);
   if (c.runtimeMs) out.push(el('span', { class: 'badge b-time', title: c.videos > 1 ? 'Length of the first video' : 'Length' }, '⏱ ' + clock(c.runtimeMs)));
   out.push(c.vr ? el('span', { class: 'badge b-vr' }, 'VR') : el('span', { class: 'badge b-flat' }, 'Flat'));
-  const multi = c.axisType ? c.axisType === 'multi' : typeof c.axes === 'number' && c.axes > 1;
-  if (multi) {
-    out.push(el('span', { class: 'badge b-multi' }, c.axes === 'packed' ? 'Multi-axis (packed)'
-      : typeof c.axes === 'number' && c.axes > 1 ? `Multi-axis (${c.axes})` : 'Multi-axis'));
-  } else {
-    out.push(el('span', { class: 'badge b-single' }, c.axes === 'packed' ? 'Single-axis (packed)' : 'Single-axis'));
-  }
+  if (c.handmadeTwist) out.push(twistBadge('A scene of the post has a twist script made by hand'));
   if (c.videos > 1) out.push(el('span', { class: 'badge b-videos' }, `${c.videos} videos`));
   if (c.creampie) out.push(el('span', { class: 'badge b-cream' }, 'Creampie'));
   // The post's video comes from SexLikeReal (the user's account and quota).
@@ -483,9 +482,9 @@ const SCRIPT_SOURCES = { eroscripts: 'EroScripts (free)', 'slr-handcrafted': 'SL
 const scriptLabel = (s) => 'script: ' + (SCRIPT_SOURCES[s] || s || 'none');
 
 /**
- * A scout's scene: score (its parts on hover), length, VR (passthrough, fps) or flat, its
- * script's axes (SLR: where the script comes from), creampie, a favourite, PMV, compilation,
- * FapTap's stream height.
+ * A scout's scene: score (its parts on hover), length, VR (passthrough, fps) or flat, a
+ * hand-made twist, SLR: where the script comes from, no script, creampie, a favourite, PMV,
+ * compilation, FapTap's stream height.
  */
 function sceneBadges(c) {
   const parts = c.scoreParts || {};
@@ -495,18 +494,13 @@ function sceneBadges(c) {
   out.push(c.vr ? el('span', { class: 'badge b-vr' }, c.passthrough ? 'VR · passthrough' : 'VR') : el('span', { class: 'badge b-flat' }, 'Flat'));
   if (c.fps) out.push(el('span', { class: 'badge b-time', title: 'Frame rate' }, fmt(c.fps) + ' fps'));
   if (c.quality) out.push(el('span', { class: 'badge b-time', title: 'Stream height --fetch takes' }, c.quality + 'p'));
-  const axes = c.axes || [];
-  if (axes.length) {
-    out.push(el('span', { class: 'badge b-multi', title: 'Script axes: stroke, ' + axes.join(', ') }, `Multi-axis (${axes.length + 1})`));
-  } else if (c.multiAxis) {
-    out.push(el('span', { class: 'badge b-multi', title: 'Multi-axis script' }, 'Multi-axis'));
-  } else if (c.source === 'slr') {
+  if (c.handmadeTwist) out.push(twistBadge('Script axes: stroke, ' + (c.axes || []).join(', ')));
+  if (c.source === 'slr') {
     const hand = c.handmade || [];
     const scripts = [...hand.map(handLabel), c.aiScript ? 'SLR AI script' : null].filter(Boolean).join('\n');
     out.push(el('span', { class: c.scriptSource ? 'badge b-hand' : 'badge b-ai', title: scripts || 'No script found' }, scriptLabel(c.scriptSource)));
-  } else {
-    out.push(c.script ? el('span', { class: 'badge b-single' }, 'Single-axis')
-      : el('span', { class: 'badge b-ai', title: 'The scout found no script for it' }, 'No script'));
+  } else if (!c.script) {
+    out.push(el('span', { class: 'badge b-ai', title: 'The scout found no script for it' }, 'No script'));
   }
   if (c.creampie) out.push(el('span', { class: 'badge b-cream' }, 'Creampie'));
   if (c.favourite) out.push(el('span', { class: 'badge b-fav', title: 'Favourite' }, '♥ ' + c.favourite));
@@ -518,8 +512,7 @@ function sceneBadges(c) {
 /** Where a hand-made script for a scene is: SLR's own (hand-crafted), or an EroScripts post. */
 function handLabel(h) {
   if (h.source === 'slr') return 'SLR hand-crafted script' + (h.author ? ' by ' + h.author : '');
-  const kind = [h.free ? 'free' : 'paid', h.multiAxis ? 'multi-axis' : null].filter(Boolean).join(', ');
-  return `EroScripts #${h.topicId} (${kind})` + (h.title ? ': ' + h.title : '');
+  return `EroScripts #${h.topicId} (${h.free ? 'free' : 'paid'})` + (h.title ? ': ' + h.title : '');
 }
 
 // The old desktop player's script heatmap colours (speedToColor): black, blue,
@@ -904,10 +897,13 @@ function details(c, best) {
   return out;
 }
 
-/** What a scene's script is: SLR's source, else stroke plus its axes, single-axis or none. */
+/**
+ * What a scene's script is: SLR's source, else stroke plus its axes, single-axis or none.
+ * Nothing for a creator's post: creators.json doesn't list its script's axes.
+ */
 function sceneScript(c) {
   if (c.axes && c.axes.length) return 'stroke, ' + c.axes.join(', ');
-  if (c.multiAxis) return 'multi-axis';
+  if (c.source === 'creators') return null;
   if (c.source === 'slr') return scriptLabel(c.scriptSource).slice('script: '.length);
   return c.script ? 'single-axis' : 'none';
 }
@@ -946,7 +942,7 @@ function sceneDetails(c, best) {
         ? el('a', { class: 'sn', href: 'https://discuss.eroscripts.com/t/' + h.topicId, target: '_blank', rel: 'noopener noreferrer' }, h.title || '#' + h.topicId)
         : el('div', { class: 'sn' }, 'SLR hand-crafted script'),
       el('div', { class: 'sm' }, h.source === 'eroscripts'
-        ? ['EroScripts #' + h.topicId, h.free ? 'free' : 'paid', h.multiAxis ? 'multi-axis' : null].filter(Boolean).join(' · ')
+        ? ['EroScripts #' + h.topicId, h.free ? 'free' : 'paid'].join(' · ')
         : (h.author ? 'by ' + h.author + ' · ' : '') + 'counts against the hand-crafted script quota')))));
   }
   return out;

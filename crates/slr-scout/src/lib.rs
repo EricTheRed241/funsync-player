@@ -514,7 +514,6 @@ mod tests {
                 topic_id: 273166,
                 title: "Please Creampie Me".into(),
                 free: false,
-                multi_axis: false,
             },
         ];
         let previous = ScoutFile {

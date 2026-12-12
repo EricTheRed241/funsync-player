@@ -2,7 +2,7 @@
 //! `GET /` (redirects to the deck page),
 //! `GET /swipe` (the deck page), `GET /downloads` and `GET /api/downloads` (every right swipe:
 //! waiting, downloaded lately or turned down, and the download job, crate::downloads),
-//! `GET /api/deck?stack=multi|vr|flat|slr|free|dupes&limit=N&seed=N&exclude=<source>:<id>,…`
+//! `GET /api/deck?stack=twist|vr|flat|slr|free|dupes&limit=N&seed=N&exclude=<source>:<id>,…`
 //! (the next cards of a tab, every source mixed, crate::deck; `free` is the Free space tab's
 //! library videos, crate::free_space; `dupes` the Duplicates tab's pairs, crate::duplicates),
 //! `GET /api/drive` (the library drive's free space and whether swiping is off, crate::drive),
@@ -255,7 +255,7 @@ pub fn route(method: &str, target: &str, body: &[u8], user_data: &Path) -> Respo
 /// most MAX_EXCLUDE),
 /// `years=N` (only cards dated within N years; 0 = all; default on the swipe tabs: the last
 /// deck::DECK_YEARS, then older cards while that holds fewer than deck::DECK_MIN) and
-/// `stack=multi|vr|flat|slr|free|dupes` (default multi). Today is the server's date
+/// `stack=twist|vr|flat|slr|free|dupes` (default twist). Today is the server's date
 /// (the recency bonus and the years window count from it).
 fn deal(query: &str) -> Result<deck::Deal, String> {
     let mut d = deck::Deal {
@@ -304,7 +304,7 @@ fn deal(query: &str) -> Result<deck::Deal, String> {
             }
             "stack" => {
                 d.stack = deck::Stack::parse(v).ok_or_else(|| {
-                    format!("stack is multi, vr, flat, slr, free or dupes, got {v:?}\n")
+                    format!("stack is twist, vr, flat, slr, free or dupes, got {v:?}\n")
                 })?;
             }
             _ => {}
@@ -821,7 +821,7 @@ mod tests {
         let dir = user_data(name);
         std::fs::write(
             dir.join(report::WAITING_FILE),
-            br#"{"candidates":[{"id":7,"score":1,"axisType":"multi"},{"id":8,"score":3,"axisType":"multi"},{"id":9,"score":2,"axisType":"multi"}]}"#,
+            br#"{"candidates":[{"id":7,"score":1,"scenes":[{"axes":["twist"]}]},{"id":8,"score":3,"scenes":[{"axes":["twist"]}]},{"id":9,"score":2,"scenes":[{"axes":["twist"]}]}]}"#,
         )
         .unwrap();
         dir
@@ -962,6 +962,7 @@ mod tests {
             "/api/deck?exclude=vrb:a%20b",
             "/api/deck?exclude=vrb:a:b",
             "/api/deck?stack=single",
+            "/api/deck?stack=multi",
             "/api/deck?stack=SLR",
             "/api/deck?stack=VR",
             "/api/deck?stack=",
@@ -986,7 +987,7 @@ mod tests {
             Ok((Some(9), 0))
         );
         for (q, stack) in [
-            ("stack=multi", deck::Stack::Multi),
+            ("stack=twist", deck::Stack::Twist),
             ("stack=vr", deck::Stack::Vr),
             ("stack=flat", deck::Stack::Flat),
             ("stack=dupes", deck::Stack::Dupes),
@@ -1130,7 +1131,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// with_waiting's posts (7, 8, 9: multi-axis) plus a scene file per source.
+    /// with_waiting's posts (7, 8, 9: a hand-made twist) plus a scene file per source.
     fn with_scenes(name: &str) -> std::path::PathBuf {
         let dir = with_waiting(name);
         let write = |src: Source, v: Value| {
@@ -1440,8 +1441,8 @@ mod tests {
             write_frame(&dir, rel);
         }
         let waiting = json!({"candidates": [
-            {"id": 7, "score": 1, "axisType": "multi"}, {"id": 8, "score": 3, "axisType": "multi"},
-            {"id": 9, "score": 2, "axisType": "multi"},
+            {"id": 7, "score": 1, "scenes": [{"axes": ["twist"]}]}, {"id": 8, "score": 3, "scenes": [{"axes": ["twist"]}]},
+            {"id": 9, "score": 2, "scenes": [{"axes": ["twist"]}]},
             {"id": 40, "score": 5, "vr": true, "scenes": [{"video": {"host": "slr", "slrSceneId": 66249}}]}
         ]});
         std::fs::write(dir.join(report::WAITING_FILE), waiting.to_string()).unwrap();

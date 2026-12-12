@@ -35,8 +35,9 @@ library, and the scenes of slr-scout.json (npm run slr:scout), vrb-scout.json
 and faptap-scout.json (npm run faptap:scout) not downloaded (fetchedAt) and not in the
 library (inLibrary). Four tabs pick the stack: SLR (everything that downloads from
 SexLikeReal, so costs the account's quota: SLR scenes, posts and creator posts whose video
-is on SLR), Multi (default: multi-axis posts and scenes whose script has axes besides
-stroke), VR (the rest that's VR) and Flat (the rest); no other tab shows SLR videos. A
+is on SLR), Twist (default: posts and scenes whose script has a hand-made twist, the one
+axis besides stroke the device plays), VR (the rest that's VR, other hand-made axes and
+archives not unpacked yet included) and Flat (the rest); no other tab shows SLR videos. A
 scene a waiting post brings (the same SLR scene id, or the same VRBangers page) only shows
 as the post: its script is free. Cards go by score plus a bonus for being new
 (swipeDeck.recency in shared/content-preferences.json: up to 8 points for a post or scene
@@ -64,7 +65,7 @@ Under the tabs a bar shows the library drive's free space in GB and percent (df 
 library sources in config.json; with sources on several drives, the one with the smallest
 share free), with a mark where swiping stops and one where the warning starts.
 Below disk.minFreePercent (5%) of the drive free (shared/content-preferences.json) it counts
-as full: Multi, VR, Flat and SLR take no swipes (the page turns them off, the swipe routes
+as full: Twist, VR, Flat and SLR take no swipes (the page turns them off, the swipe routes
 answer 507) until space is freed; skip, undo and the Free space tab still work. Below
 disk.warnFreePercent (10%) it is low (a warning). The bar rereads /api/drive every minute.
 
@@ -73,7 +74,7 @@ download run (the Downloads page's Waiting tab), how many pixeldrain files wait 
 saved by hand (eroscripts-scout-hosts.json's pixeldrain.captcha) and the drive's free
 share, amber when low, red when full; it links to the Downloads page. On a phone (600 px
 and narrower) the drive bar and Last scanned fold into it; a tap on its drive part opens
-them. An empty Multi, VR, Flat or SLR tab lists the scan jobs that bring its cards
+them. An empty Twist, VR, Flat or SLR tab lists the scan jobs that bring its cards
 (deploy/jobs.json: eroscripts-scout, vrb-scout, pmvhaven-scout, faptap-scout, creators,
 slr-downloads; /api/jobs) with their next run and a Scan now button, which asks the job
 runner's scheduler to run it now (POST /api/jobs/start {job}, as npm run jobs -- start

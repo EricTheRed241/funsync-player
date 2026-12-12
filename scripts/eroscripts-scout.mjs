@@ -123,7 +123,7 @@ Pick:
                          posts the library has or the user turned down, and library duplicates count (the
                          live-not-POV rule doesn't); single-axis scenes get generated axes
 Download:
-  --fetch                download the saved list (multi-axis first) into the EroScripts library folder;
+  --fetch                download the saved list (hand-made twist first) into the EroScripts library folder;
                          any length (a swiped scene is wanted); skips scenes rejected in the app (${prefs.DELETE_AT_OR_BELOW} stars or lower)
                          and waiting posts that break the content rules
   --ids 1,2,3            only these post ids (also with --frames)
@@ -563,11 +563,10 @@ function scoutContext(config, userData, incoming) {
 
 /** A judged post as a saved candidate, scored with the user's tag scores and favourite artist bonus (lib.scoredCandidate). */
 function makeCandidate({ t, s, author, artistInLibrary, favourite, hosts, scenes, first, picked = false }, scoring) {
-  const axisType = scenes.some((sc) => sc.axes.length || sc.packed) ? 'multi' : 'single';
   const c = {
     id: t.id, title: t.title, url: `https://discuss.eroscripts.com/t/${t.id}`, author,
     tags: t.tags, likes: t.likes,
-    vr: s.vr, music: s.music, axisType, artistInLibrary, hosts, live: s.live, favourite,
+    vr: s.vr, music: s.music, artistInLibrary, hosts, live: s.live, favourite,
     ...(first.monster ? { monster: true } : {}), ...(first.feet ? { feet: true } : {}), ...(first.ffm ? { ffm: true } : {}), ...(picked ? { picked } : {}),
     scenes,
   };
@@ -663,16 +662,16 @@ async function scan(opts, { api, userData, config, incoming }) {
   const gb = (c) => c.scenes.reduce((n, sc) => n + (sc.video.size || 0), 0) / 1e9;
   const freshIds = new Set(fresh.map((c) => c.id));
   const tagScore = lib.effectiveTagScores(scoring.tagScores);
-  console.log('\n| # | New | Post | Axis | Tags | Videos | GB | Host |\n|---|---|---|---|---|---|---|---|');
+  console.log('\n| # | New | Post | Twist | Tags | Videos | GB | Host |\n|---|---|---|---|---|---|---|---|');
   candidates.slice(0, opts.top).forEach((c, i) => {
-    const axis = c.axisType !== 'multi' ? 'Single' : c.scenes.every((sc) => sc.packed) ? 'Multi (packed)' : `Multi (${1 + new Set(c.scenes.flatMap((sc) => sc.axes)).size})`;
+    const axis = lib.hasHandmadeTwist(c) ? 'hand-made' : c.scenes.every((sc) => sc.packed) ? 'packed' : '';
     const tags = [c.vr && 'VR', ...(c.tags || []).filter((x) => (tagScore[x] ?? 0) > 0), c.favourite && `favourite: ${c.favourite}`, c.live && 'live action'].filter(Boolean).join(', ');
     console.log(`| ${i + 1} | ${freshIds.has(c.id) ? '✓' : ''} | [${c.title.replace(/[|[\]]/g, ' ').slice(0, 60)}](${c.url}) | ${axis} | ${tags} | ${c.scenes.length} | ${gb(c).toFixed(2)} | ${[...new Set(c.scenes.map((sc) => sc.video.host))].join('+')} |`);
   });
-  const multi = candidates.filter((c) => c.axisType === 'multi').length;
+  const twist = candidates.filter(lib.hasHandmadeTwist).length;
   const backfill = lib.ALL_FEEDS.filter((tag) => prefs.FEED_TAGS.includes(tag) || state.feeds[tag]).map((tag) => `${tag} ${lib.feedProgress(state.feeds[tag], lib.feedSince(tag))}`).join(', ');
   const left = Object.keys(state.pending || {}).length;
-  console.log(`\nListed ${listed} · judged ${judged} · rejected ${JSON.stringify(rejected)} · new ${fresh.length} · waiting to download ${candidates.length} (${multi} multi-axis, ${candidates.length - multi} single-axis), ${candidates.reduce((n, c) => n + c.scenes.length, 0)} videos, ${candidates.reduce((n, c) => n + gb(c), 0).toFixed(1)} GB`);
+  console.log(`\nListed ${listed} · judged ${judged} · rejected ${JSON.stringify(rejected)} · new ${fresh.length} · waiting to download ${candidates.length} (${twist} with hand-made twist), ${candidates.reduce((n, c) => n + c.scenes.length, 0)} videos, ${candidates.reduce((n, c) => n + gb(c), 0).toFixed(1)} GB`);
   console.log(`Backfill: ${backfill} · ${Object.keys(state.topics).length} posts judged so far${left ? ` · ${left} listed, not judged yet (next run goes on with them)` : ''}`);
   console.log(`Saved: ${out}`);
   return 0;
@@ -709,7 +708,7 @@ async function addPicked(opts, { api, userData, config, incoming }) {
       const favourite = s.favourite || live.favouriteIn([author], favourites);
       fresh.push(makeCandidate({ t, s, author, artistInLibrary, favourite, hosts, scenes, first, picked: true }, scoring));
       lib.markTopic(state, id, 'candidate', Date.now(), lib.RULES_VERSION, lib.postInfo(t, data));
-      const kind = scenes.every((sc) => sc.packed) ? 'packed in archives' : scenes.some((sc) => sc.axes.length) ? 'multi-axis' : 'single-axis';
+      const kind = scenes.every((sc) => sc.packed) ? 'packed in archives' : lib.hasHandmadeTwist({ scenes }) ? 'hand-made twist' : 'no hand-made twist';
       const on = [...new Set(scenes.map((sc) => sc.video.host).filter(Boolean))].join('+');
       const replies = lib.replyNote(scenes);
       console.log(`✓ ${id} ${t.title} (${scenes.length} ${scenes.every((sc) => sc.packed) ? 'archive' : 'video'}${scenes.length > 1 ? 's' : ''}, ${kind}${on ? `, ${on}` : ''}${replies && `, ${replies}`})`);
@@ -1277,7 +1276,7 @@ async function fetchAll(opts, { api, userData, config, incoming }) {
   const gb = queue.reduce((n, c) => n + c.scenes.reduce((m, sc) => m + (sc.video.size || 0), 0), 0) / 1e9;
   console.log(`Queue: ${queue.length} posts, ${queue.reduce((n, c) => n + c.scenes.length, 0)} videos, ${gb.toFixed(1)} GB → ${incoming}`);
   if (opts.dryRun) {
-    for (const c of queue) console.log(`  ${c.axisType.padEnd(6)} ${c.id} ${c.title}`);
+    for (const c of queue) console.log(`  ${(lib.hasHandmadeTwist(c) ? 'twist' : '-').padEnd(6)} ${c.id} ${c.title}`);
     const vrb = await probeVrbangers(queue, { userData, incoming });
     const slrExit = await planSlr(queue, { userData, incoming });
     const gofileExit = await planGofile(queue, { userData, incoming });

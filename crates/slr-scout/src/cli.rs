@@ -47,7 +47,7 @@ posts in Free or Paid Scripts whose title contains the scene's title (title sear
 performer with scenes; forum session from config.json, read-only, paced at 4 s).
 Scenes score like the EroScripts deck (candidateScore: tag scores from SLR's
 categories with the Tags view's changes, VR, artist in the library, favourite bonus,
-hand-made multi-axis, likes from SLR favourites at slrScout.popularityPer a point) plus
+a hand-made twist when one is known, likes from SLR favourites at slrScout.popularityPer a point) plus
 the slrScout bonuses (hand-made script, PMV, compilation). scriptSource says where a
 download takes the script from: a free EroScripts post, else SLR's hand-crafted
 script, else its AI script. fetchedAt is kept from the previous file.
