@@ -64,7 +64,7 @@ pub const DOWNLOADS_PAGE: &str = include_str!("downloads.html");
 
 /// This site's name (log lines) and its pages, for the gate.
 pub const NAME: &str = "scout-report";
-pub const PAGES: &[&str] = &["/", "/swipe", "/downloads"];
+pub const PAGES: &[&str] = &["/", "/swipe", "/storage", "/downloads"];
 
 /// Longest request head read before giving up on a request.
 const MAX_HEAD: usize = 16 * 1024;
@@ -155,7 +155,8 @@ pub fn route(method: &str, target: &str, body: &[u8], user_data: &Path) -> Respo
             resp.headers.push(("Location", "/swipe".into()));
             resp
         }
-        ("GET" | "HEAD", "/swipe") => html(&SWIPE_PAGE),
+        // The Storage page (Free space, Duplicates) is the swipe page under another path.
+        ("GET" | "HEAD", "/swipe" | "/storage") => html(&SWIPE_PAGE),
         ("GET" | "HEAD", "/api/drive") => json_ok(&drive::status(user_data)),
         ("GET" | "HEAD", "/downloads") => html(DOWNLOADS_PAGE),
         ("GET" | "HEAD", "/api/downloads") => json_ok(&downloads::load(user_data)),
@@ -874,6 +875,11 @@ mod tests {
             (200, "text/html; charset=utf-8")
         );
         assert_eq!(r.body, SWIPE_PAGE.as_bytes());
+        // The Storage page is the same file; its own script shows the two library tabs there.
+        assert_eq!(
+            route("GET", "/storage", b"", &dir).body,
+            SWIPE_PAGE.as_bytes()
+        );
         // The judgments report is gone.
         assert_eq!(route("GET", "/api/report", b"", &dir).status, 404);
         let _ = std::fs::remove_dir_all(&dir);

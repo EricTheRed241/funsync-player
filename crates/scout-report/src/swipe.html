@@ -325,8 +325,17 @@ let generation = 0;     // bumped by Refresh / Shuffle / a tab change: answers t
 // Which tab is dealt (twist, vr, flat, slr, free, dupes); remembered on this device. Any
 // other stored value (the old single-axis tab; `multi`, the Twist tab's name until
 // 2026-12-12) falls back to twist.
-const STACKS = ['twist', 'vr', 'flat', 'slr', 'free', 'dupes'];
-let stack = STACKS.includes(localStorage.getItem('swipeStack')) ? localStorage.getItem('swipeStack') : 'twist';
+// The same page is the Storage page (/storage; user, 2026-12-12): there it holds the two tabs
+// that delete library videos, here the four that pick downloads. Each remembers its own tab.
+const STORAGE = /\/storage\/?$/.test(location.pathname);
+const STACKS = STORAGE ? ['free', 'dupes'] : ['twist', 'vr', 'flat', 'slr'];
+const STACK_KEY = STORAGE ? 'storageStack' : 'swipeStack';
+let stack = STACKS.includes(localStorage.getItem(STACK_KEY)) ? localStorage.getItem(STACK_KEY) : STACKS[0];
+for (const b of document.querySelectorAll('#stacks button')) if (!STACKS.includes(b.dataset.stack)) b.remove();
+if (STORAGE) {
+  document.title = 'Storage';
+  document.querySelector('header.bar h1').textContent = 'Storage';
+}
 // Where a card comes from, and so where its swipe goes: an EroScripts post (source
 // "eroscripts") to /api/swipe and eroscripts-scout-swipes.json, a scout's scene (slr, vrb,
 // pmvhaven, faptap) to /api/scenes/<source>/swipe and that scout's swipes file, a yes
@@ -1725,7 +1734,7 @@ $('stacks').addEventListener('click', (e) => {
   b.blur();
   if (b.dataset.stack === stack) return;
   stack = b.dataset.stack;
-  localStorage.setItem('swipeStack', stack);
+  localStorage.setItem(STACK_KEY, stack);
   showStack();
   restart(false);
 });
