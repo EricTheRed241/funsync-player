@@ -131,9 +131,12 @@ pub fn json(status: u16, value: &Value) -> Response {
     }
 }
 
-/// `GET /frames/…`: the frame file (crate::frames::file_for), else 404.
+/// `GET /frames/…` and `/thumbs/…`: the frame file (crate::frames::file_for) or the card-sized
+/// copy of a host's picture (crate::thumbs::file_for), else 404.
 fn frame(path: &str, user_data: &Path) -> Response {
-    match frames::file_for(user_data, path).map(std::fs::read) {
+    let file =
+        frames::file_for(user_data, path).or_else(|| crate::thumbs::file_for(user_data, path));
+    match file.map(std::fs::read) {
         Some(Ok(body)) => Response {
             status: 200,
             content_type: "image/jpeg",
@@ -171,7 +174,9 @@ pub fn route(method: &str, target: &str, body: &[u8], user_data: &Path) -> Respo
             Ok(d) => json_ok(&deck::load(user_data, &d)),
             Err(e) => text(400, &e),
         },
-        ("GET" | "HEAD", p) if p.starts_with("/frames/") => frame(p, user_data),
+        ("GET" | "HEAD", p) if p.starts_with("/frames/") || p.starts_with("/thumbs/") => {
+            frame(p, user_data)
+        }
         ("GET" | "HEAD", p) if p.starts_with("/pictures/") => {
             match creator_pictures::file_for(user_data, p)
                 .map(|(file, kind)| (std::fs::read(file), kind))
@@ -1351,7 +1356,7 @@ mod tests {
         let dir = user_data("frames");
         write_frame(&dir, "eroscripts/12/25.jpg");
         write_frame(&dir, "slr/66249/75.jpg");
-        write_frame(&dir, "eroscripts/12/26.jpg");
+        write_frame(&dir, "eroscripts/12/6-50.jpg");
         std::fs::write(dir.join("scout-frames/eroscripts/12/x.json"), b"{}").unwrap();
         for (method, target, body) in [
             (
@@ -1381,7 +1386,7 @@ mod tests {
         assert_eq!(route("GET", "/api/deck", b"", &dir).cache, "no-store");
         for target in [
             "/frames/eroscripts/12/50.jpg",
-            "/frames/eroscripts/12/26.jpg",
+            "/frames/eroscripts/12/6-50.jpg",
             "/frames/eroscripts/12/x.json",
             "/frames/eroscripts/12/../12/25.jpg",
             "/frames/eroscripts/../eroscripts-scout-state.json",
@@ -1408,13 +1413,13 @@ mod tests {
     }
 
     #[test]
-    fn cards_list_frames_after_their_images() {
+    fn cards_list_frames_before_their_images() {
         let dir = with_waiting("frame-cards");
         let frames = |files: &[&str]| json!({"at": "2026-11-14T00:00:00.000Z", "source": "MEGA: a.mp4", "files": files});
         let state = json!({"version": 1, "topics": {
             "7": {"verdict": "candidate", "images": []},
             "8": {"verdict": "candidate", "image": "https://x/8a.jpg",
-                  "images": ["https://x/8a.jpg", "https://x/8b.jpg", "https://x/8c.jpg", "https://x/8d.jpg"]},
+                  "images": [{"url": "https://x/8d.jpg", "from": "reply"}, "https://x/8a.jpg", "https://x/8b.jpg", "https://x/8c.jpg"]},
             // 9 and 41: frames on disk listed only where --frames kept them before
             // eroscripts-scout-frames.json: they don't count.
             "9": {"verdict": "candidate", "image": "https://x/9.jpg", "images": ["https://x/9.jpg"],
@@ -1426,7 +1431,7 @@ mod tests {
         let made = json!({"version": 1, "topics": {
             // 7: no images, three frames listed, two on disk.
             "7": {"frames": frames(&["25.jpg", "50.jpg", "75.jpg"])},
-            // 8: four images and two frames: capped at five.
+            // 8: two frames, then four images: capped at five, the reply's left out.
             "8": {"frames": frames(&["25.jpg", "50.jpg"])},
             // 40: a post on SLR: the eroscripts path, by topic id.
             "40": {"frames": frames(&["50.jpg"])},
@@ -1462,30 +1467,44 @@ mod tests {
             .to_string(),
         )
         .unwrap();
+        // deck:pictures made a card-sized copy of 9's picture: the card lists the copy.
+        let copy = crate::thumbs::file(&dir, "https://x/9.jpg");
+        std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+        std::fs::write(&copy, b"small jpeg").unwrap();
+        let copy_url = format!("thumbs/{}.jpg", crate::thumbs::url_key("https://x/9.jpg"));
 
         let v = get_json("/api/deck", &dir);
         let images = |v: &Value, i: usize| v["cards"][i]["images"].clone();
+        let pic = |url: &str, from: &str| json!({"url": url, "from": from});
         assert_eq!(ids(&v), [8, 9, 7]);
         assert_eq!(
             images(&v, 0),
             json!([
-                "https://x/8a.jpg",
-                "https://x/8b.jpg",
-                "https://x/8c.jpg",
-                "https://x/8d.jpg",
-                "frames/eroscripts/8/25.jpg"
+                pic("frames/eroscripts/8/25.jpg", "frame"),
+                pic("frames/eroscripts/8/50.jpg", "frame"),
+                pic("https://x/8a.jpg", "post"),
+                pic("https://x/8b.jpg", "post"),
+                pic("https://x/8c.jpg", "post")
             ])
         );
-        assert_eq!(images(&v, 1), json!(["https://x/9.jpg"]));
+        assert_eq!(images(&v, 1), json!([pic(&copy_url, "post")]));
+        let r = route("GET", &format!("/{copy_url}"), b"", &dir);
+        assert_eq!((r.status, r.body), (200, b"small jpeg".to_vec()));
         assert_eq!(
             images(&v, 2),
-            json!(["frames/eroscripts/7/25.jpg", "frames/eroscripts/7/75.jpg"])
+            json!([
+                pic("frames/eroscripts/7/25.jpg", "frame"),
+                pic("frames/eroscripts/7/75.jpg", "frame")
+            ])
         );
 
         // The SLR tab: post 40 (its video on SLR) and SLR scenes with their own frames.
         let v = get_json("/api/deck?stack=slr", &dir);
         assert_eq!(v["cards"][0]["id"], 40);
-        assert_eq!(images(&v, 0), json!(["frames/eroscripts/40/50.jpg"]));
+        assert_eq!(
+            images(&v, 0),
+            json!([pic("frames/eroscripts/40/50.jpg", "frame")])
+        );
         assert_eq!(
             (&v["cards"][1]["id"], &v["cards"][1]["source"]),
             (&json!("77"), &json!("slr"))
@@ -1493,9 +1512,9 @@ mod tests {
         assert_eq!(
             images(&v, 1),
             json!([
-                "https://cdn/77.webp",
-                "frames/slr/77/25.jpg",
-                "frames/slr/77/50.jpg"
+                pic("frames/slr/77/25.jpg", "frame"),
+                pic("frames/slr/77/50.jpg", "frame"),
+                pic("https://cdn/77.webp", "scene")
             ])
         );
         // 78's frame isn't on disk.
@@ -1591,7 +1610,10 @@ mod tests {
         assert_eq!(deck["cards"][0]["source"], "creators");
         assert_eq!(deck["cards"][0]["id"], "eroscripts-500");
         assert_eq!(deck["cards"][0]["creator"], "Ann");
-        assert_eq!(deck["cards"][0]["images"][0], "pictures/ann/ig-1.jpg");
+        assert_eq!(
+            deck["cards"][0]["images"][0],
+            json!({"url": "pictures/ann/ig-1.jpg", "from": "creator"})
+        );
         let r = route("GET", "/pictures/ann/ig-1.jpg", b"", &dir);
         assert_eq!(
             (r.status, r.content_type, r.body.as_slice()),
@@ -1679,21 +1701,17 @@ mod tests {
                             "pictureSource": "instagram", "pictureUrl": "https://www.instagram.com/p/A/"});
         let post = &deck["cards"][0];
         assert_eq!(post["people"], json!([person]));
-        assert_eq!(post["images"], json!(["pictures/sweetie/ig-1.jpg"]));
+        let her = json!({"url": "pictures/sweetie/ig-1.jpg", "from": "creator"});
+        assert_eq!(post["images"], json!([her]));
         let scene = &deck["cards"][1];
         assert_eq!(scene["people"], json!([person]));
-        assert_eq!(
-            scene["images"],
-            json!(["https://pmvhaven.test/p1.jpg", "pictures/sweetie/ig-1.jpg"])
-        );
+        let p1 = json!({"url": "https://pmvhaven.test/p1.jpg", "from": "scene"});
+        assert_eq!(scene["images"], json!([p1, her]));
         // Without her picture, nobody: no `people` at all.
         std::fs::remove_file(pics.join("ig-1.jpg")).unwrap();
         let deck = get_json("/api/deck?stack=flat", &dir);
         assert_eq!(deck["cards"][1].get("people"), None);
-        assert_eq!(
-            deck["cards"][1]["images"],
-            json!(["https://pmvhaven.test/p1.jpg"])
-        );
+        assert_eq!(deck["cards"][1]["images"], json!([p1]));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

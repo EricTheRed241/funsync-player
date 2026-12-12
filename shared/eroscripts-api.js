@@ -144,9 +144,55 @@ function externalHostOf(url) {
   return EXTERNAL_HOSTS.find(([h]) => host === h || host.endsWith(`.${h}`))?.[1] || null;
 }
 
+// Never a picture of the scene, whoever posted it: page furniture by its
+// class (emoji, avatars, site icons of link previews, badges) or its address
+// (Discourse's avatars: `/user_avatar/…`, `/letter_avatar/…`,
+// `/letter_avatar_proxy/…`, its avatar CDN; emoji)…
+const NOT_PICTURE_CLASS = /class="[^"]*\b(emoji|site-icon|avatar|badge)\b/i;
+const NOT_PICTURE_URL = /\/(?:user_avatar|letter_avatar|letter_avatar_proxy)\/|\/images\/emoji\/|\/\/avatars\.discourse-cdn\.com\//i;
+// …and, on the forum's own hosts, anything that isn't an upload: its UI
+// images (`/images/…`, `/assets/…`, `/plugins/…`).
+const FORUM_UPLOAD_PATH = /^\/(?:uploads|original|optimized)\//;
+
+/** True for an image on the forum or its upload CDN that isn't an upload. */
+function isForumUiImage(url) {
+  try {
+    const u = new URL(url);
+    return (u.hostname === FORUM_HOST || u.hostname === UPLOAD_CDN_HOST) && !FORUM_UPLOAD_PATH.test(u.pathname);
+  } catch {
+    return true;
+  }
+}
+
 /**
- * The `<img>`s of one post's `cooked` HTML, in order, emoji, site icons and
- * non-image files skipped, as `{url, width, height, alt, original, linked}`:
+ * A post's `cooked` HTML without the posts it quotes (`<aside class="quote">`,
+ * link previews inside them included): a quote's pictures are the quoted
+ * post's, and its header shows the quoted user's avatar.
+ */
+function withoutQuotes(html) {
+  const text = html || '';
+  let out = '';
+  let depth = 0;
+  let at = 0;
+  for (const m of text.matchAll(/<aside\b[^>]*>|<\/aside>/gi)) {
+    const open = m[0][1] !== '/';
+    if (depth === 0) {
+      if (!open || !/\sclass="[^"]*\bquote\b/i.test(m[0])) continue;
+      out += text.slice(at, m.index);
+      depth = 1;
+    } else {
+      depth += open ? 1 : -1;
+      if (depth === 0) at = m.index + m[0].length;
+    }
+  }
+  return depth ? out : out + text.slice(at);
+}
+
+/**
+ * The `<img>`s of one post's `cooked` HTML, in order, as `{url, width,
+ * height, alt, original, linked}`; never emoji, avatars or profile
+ * pictures, site icons, badges, the forum's own UI images
+ * (NOT_PICTURE_CLASS, NOT_PICTURE_URL, isForumUiImage) or non-image files.
  * `url` the image's src (absolute, entities decoded), `width` / `height` its
  * attributes (0 when missing), `alt` its alt text (Discourse puts the
  * upload's file name there), `original` the full-size image a lightbox link
@@ -157,8 +203,8 @@ function cookedImages(html) {
   const out = [];
   for (const m of (html || '').matchAll(/<img[^>]+src="([^"]+)"[^>]*>/gi)) {
     const [tag, src] = m;
-    if (/class="[^"]*\b(emoji|site-icon|avatar)\b/i.test(tag) || src.includes('/images/emoji/')) continue;
-    if (!IMAGE_FILE_RE.test(src)) continue;
+    if (NOT_PICTURE_CLASS.test(tag) || NOT_PICTURE_URL.test(src)) continue;
+    if (!IMAGE_FILE_RE.test(src) || isForumUiImage(absoluteUrl(decodeEntities(src)))) continue;
     // The link the image sits in: the last <a> opened before it and not closed since.
     const before = html.slice(0, m.index);
     const open = before.lastIndexOf('<a ');
@@ -198,43 +244,53 @@ function isGalleryImage(img) {
 }
 
 /**
- * Up to `max` preview images of a topic (`/t/{id}.json` payload), as
- * absolute URLs, fewer (or none) when the topic has fewer worth showing
- * (isGalleryImage): the first post's images, then the author's replies',
- * then other replies' (screenshots people post), in order; the topic's
- * image (`image_url`) leads when it is one of them. A lightbox image comes
- * as its full-size original, not the optimized copy the post shows. The same
- * upload once (by the SHA-1 in its file name), as its original when one is
- * linked. Only the replies the payload carries count (Discourse sends the
- * first 20 posts).
+ * Up to `max` preview images of a topic (`/t/{id}.json` payload), each
+ * `{url, from}`: an absolute URL and where the topic shows it, `'post'` (the
+ * first post) or `'reply'`. Fewer (or none) when the topic has fewer worth
+ * showing (cookedImages, isGalleryImage; quoted posts left out): the first
+ * post's images, then the author's replies', then other replies'
+ * (screenshots people post), in order; the topic's image (`image_url`) leads
+ * when the first post shows it. A lightbox image comes as its full-size
+ * original, not the optimized copy the post shows. The same upload once (by
+ * the SHA-1 in its file name), from where it shows first, as its original
+ * when one is linked.
+ *
+ * `replies`: the topic's replies as api.getTopicReplies read them (the
+ * payload's and the pages after it); without them only the replies the
+ * payload carries count (Discourse sends the first 20 posts).
  *
  * @param {object} data topic payload (api.getTopicData)
  * @param {number} [max]
- * @returns {string[]}
+ * @param {object[]|null} [replies]
+ * @returns {{url: string, from: 'post'|'reply'}[]}
  */
-function postImages(data, max = 5) {
+function postImages(data, max = 5, replies = null) {
   const keyOf = (url) => url.match(/\/([0-9a-f]{40})[^/]*$/i)?.[1]?.toLowerCase() || url;
-  const found = [];  // {key, url}
-  const add = (url, original = false) => {
+  const found = [];  // {key, url, from}
+  const add = (url, from, original) => {
     const key = keyOf(url);
     const seen = found.find((x) => x.key === key);
-    if (!seen) found.push({ key, url });
+    if (!seen) found.push({ key, url, from });
     else if (original) seen.url = url;
   };
   const posts = Array.isArray(data?.post_stream?.posts) ? data.post_stream.posts : [];
   const author = posts[0]?.username;
-  const replies = posts.slice(1);
-  const ordered = [posts[0], ...replies.filter((p) => p?.username === author), ...replies.filter((p) => p?.username !== author)];
-  for (const post of ordered) {
-    for (const img of cookedImages(post?.cooked)) {
-      if (isGalleryImage(img)) add(img.original || img.url, !!img.original);
+  const rest = (Array.isArray(replies) ? replies : posts.slice(1)).filter(Boolean);
+  const ordered = [
+    [posts[0], 'post'],
+    ...rest.filter((p) => p.username === author).map((p) => [p, 'reply']),
+    ...rest.filter((p) => p.username !== author).map((p) => [p, 'reply']),
+  ];
+  for (const [post, from] of ordered) {
+    for (const img of cookedImages(withoutQuotes(post?.cooked))) {
+      if (isGalleryImage(img)) add(img.original || img.url, from, !!img.original);
     }
   }
   if (data?.image_url) {
     const lead = found.findIndex((x) => x.key === keyOf(absoluteUrl(data.image_url)));
-    if (lead > 0) found.unshift(...found.splice(lead, 1));
+    if (lead > 0 && found[lead].from === 'post') found.unshift(...found.splice(lead, 1));
   }
-  return found.slice(0, max).map((x) => x.url);
+  return found.slice(0, max).map(({ url, from }) => ({ url, from }));
 }
 
 /**

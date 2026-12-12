@@ -1,54 +1,95 @@
-// Frames for the swipe deck (npm run scout:report): a waiting post nobody
-// swiped yet whose card shows fewer than FRAMES_WANTED usable images gets up
-// to three JPEG frames of its video, taken at 25, 50 and 75 % of its length,
-// in `<userData>/scout-frames/eroscripts/<topicId>/{25,50,75}.jpg` (the deck
-// serves them as `/frames/eroscripts/<id>/<n>.jpg`), recorded in
+// Frames for the swipe deck (npm run scout:report): every waiting post nobody
+// swiped yet gets JPEG frames of its videos, at least FRAMES_WANTED a post:
+// one video gives three (at 25, 50 and 75 % of its length), a post with more
+// videos one of each (frameShares; at most MAX_FRAMES, the card's pictures),
+// in `<userData>/scout-frames/eroscripts/<topicId>/` as `<point>.jpg` (the
+// first video) and `<n>-<point>.jpg` (the n-th; frameName), which the deck
+// serves as `/frames/eroscripts/<id>/<name>`, recorded in
 // `<userData>/eroscripts-scout-frames.json` (FRAMES_FILE). Run by
-// `npm run eroscripts:scout -- --frames [N]` and `--daily`
-// (scripts/eroscripts-scout.mjs).
+// `npm run eroscripts:scout -- --frames [N]` (scripts/eroscripts-scout.mjs).
 //
 // Only free reads: forum attachments, rule34video (a fresh player link, the
 // lowest quality that still shows the scene), pmvhaven (the public mp4 its
-// API gives), pixeldrain's file API (a 403 is
-// its hotlink protection: the post is marked failed, nothing else), MEGA
-// (ranged megajs downloads; a bandwidth error stops MEGA for the run), the
-// SexLikeReal scene's public trailer encodings (never the account's full
-// download, which uses up the weekly quota) and VRBangers' public scene
-// gallery (stills, no video: its videos need the paid account).
+// API gives), hanime1 and iwara (the direct file yt-dlp finds, the lowest
+// quality that still shows the scene), gofile (the guest account's ranged
+// downloads), pixeldrain's file API (a 403 is its hotlink protection: the
+// post is marked failed, nothing else), MEGA (ranged megajs downloads; a
+// bandwidth error stops MEGA for the run), the SexLikeReal scene's public
+// trailer encodings (never the account's full download, which uses up the
+// weekly quota) and VRBangers' public scene gallery (stills, no video: its
+// videos need the paid account). MEGA and pixeldrain give every address a
+// free allowance the downloads live on, so frames read at most
+// HOST_DAY_BYTES of each a day (kept in the frames file).
 //
 // ffmpeg reads each video through a short-lived HTTP range proxy on
 // 127.0.0.1 (startRangeProxy), so every byte it takes is counted and capped
 // (MAX_POST_BYTES), whatever the host. It seeks before opening the input and
 // takes the keyframe there (`-noaccurate_seek -ss <t> -i …`), so each frame
 // costs the index plus one keyframe: a few MB. Stereo VR keeps one eye
-// (stereoLayout), and frames are at most MAX_FRAME_WIDTH wide. Every file is
-// written through a temporary one and renamed.
+// (stereoLayout), and frames are card-sized: at most MAX_FRAME_WIDTH wide,
+// JPEG quality FRAME_QUALITY. Every file is written through a temporary one
+// and renamed.
 
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { Readable, Transform } from 'node:stream';
-import { isVideoName } from './eroscripts-scout-lib.mjs';
+import { imageUrl, isVideoName } from './eroscripts-scout-lib.mjs';
 import { PMVHAVEN_HOST, RULE34VIDEO_HEADERS, RULE34VIDEO_HOST } from './stream-hosts.mjs';
 import { SLR_HOST, SLR_UA } from './slr-host.mjs';
 import { VRBANGERS_HOST } from './vrbangers-host.mjs';
 import { findScene, nuxtDataOf, reviveNuxt } from './vrbangers-lib.mjs';
+import { HANIME1_HOST, IWARA_HOST } from './ytdlp-hosts.mjs';
+import { GOFILE_HOST } from './gofile-host.mjs';
 
 /** Where the frames go, under userData: `scout-frames/eroscripts/<topicId>/` (the SLR scout writes `scout-frames/slr/<sceneId>/`). */
 export const FRAMES_DIR = 'scout-frames';
-/** Points of the video's length (%) a frame is taken at; each is saved as `<point>.jpg`. */
-export const FRAME_POINTS = [25, 50, 75];
-/** Widest frame saved (px); narrower ones keep their size. */
-export const MAX_FRAME_WIDTH = 1280;
+/** Frames a post's card gets at least: of one video, at 25, 50 and 75 % of its length. */
+export const FRAMES_WANTED = 3;
+/** Frames a post gets at most: one of each video when it has more than FRAMES_WANTED (the card's pictures: crates/scout-report deck.rs MAX_IMAGES). */
+export const MAX_FRAMES = 5;
+/** Points of a video's length (%) `n` frames are taken at, evenly spread: 50; 33, 67; 25, 50, 75. */
+export const framePoints = (n) => Array.from({ length: n }, (_, i) => Math.round(100 * (i + 1) / (n + 1)));
+/** The points of a post with one video (and the names of a stills gallery's files). */
+export const FRAME_POINTS = framePoints(FRAMES_WANTED);
+/**
+ * How many frames each of a post's `videos` gives: one each, and the first ones more until the post has
+ * FRAMES_WANTED: [3]; [2, 1]; [1, 1, 1]; … (callers pass at most MAX_FRAMES videos).
+ */
+export function frameShares(videos) {
+  const shares = Array.from({ length: videos }, () => 1);
+  for (let i = 0, left = FRAMES_WANTED - videos; left > 0; i = (i + 1) % videos, left--) shares[i]++;
+  return shares;
+}
+/** A frame's file: `<point>.jpg` of the first video, `<n>-<point>.jpg` of the n-th (n from 2); crates/scout-report frames.rs serves these names only. */
+export const FRAME_NAME_RE = /^(?:([2-5])-)?(\d{2})\.jpg$/;
+export const frameName = (video, point) => `${video ? `${video + 1}-` : ''}${String(point).padStart(2, '0')}.jpg`;
+/** Which of the post's videos (from 0) a frame file is of; -1 for another name. */
+export const frameVideo = (name) => {
+  const m = FRAME_NAME_RE.exec(String(name));
+  return m ? (m[1] ? Number(m[1]) - 1 : 0) : -1;
+};
+/** Frame files in card order: by video, then by point. */
+export const sortFrames = (names) => [...new Set(names)].filter((n) => FRAME_NAME_RE.test(n)).sort((a, b) => (frameVideo(a) - frameVideo(b)) || a.localeCompare(b));
+/**
+ * Widest frame saved (px); narrower ones keep their size. Card-sized: the deck shows a picture about 375 CSS px
+ * wide on a phone and up to 820 on a desktop, and the streams frames come from are mostly 480p (854 px wide).
+ */
+export const MAX_FRAME_WIDTH = 960;
+/** A frame's JPEG quality as ffmpeg's `-q:v` (2 best … 31): 6 is about quality 75, a third smaller than 3. */
+export const FRAME_QUALITY = 6;
 /** Longest one ffmpeg (or ffprobe) run may take. */
 export const FRAME_TIMEOUT_MS = 60_000;
-/** Most bytes one post's frames may read from its host (index, three keyframes, a probe); the read stops there. */
+/** Most bytes one video's frames may read from its host (index, its keyframes, a probe); the read stops there. */
 export const MAX_POST_BYTES = 96 * 1024 * 1024;
-/** A failed post is tried again after this long. */
+/**
+ * Most bytes a day frames read from a host whose free allowance the downloads need too (MEGA's transfer quota,
+ * pixeldrain's ~6 GB a day before its CAPTCHA): the host is left for the next day once that much is read.
+ */
+export const HOST_DAY_BYTES = Object.freeze({ mega: 2 * 1024 ** 3, pixeldrain: 2 * 1024 ** 3 });
+/** A failed post, and one whose frames came out short, is tried again after this long. */
 export const FAILED_RETRY_MS = 7 * 24 * 3600 * 1000;
-/** Posts whose card shows fewer usable images than this get frames. */
-export const FRAMES_WANTED = 3;
 /** An upload this many judged posts show is branding, not a preview (crates/scout-report deck.rs SHARED_IMAGE_POSTS). */
 export const SHARED_IMAGE_POSTS = 3;
 /** `--frames` without a number: posts per run. */
@@ -107,11 +148,11 @@ export function frameFilter(layout) {
   return `${crop}scale='min(${MAX_FRAME_WIDTH},iw)':-2`;
 }
 
-/** Seconds into a video of `lengthMs` for each FRAME_POINTS frame (ms precision); [] without a length. */
-export function frameTimes(lengthMs) {
+/** Seconds into a video of `lengthMs` for a frame at each of `points` (%; ms precision); [] without a length. */
+export function frameTimes(lengthMs, points = FRAME_POINTS) {
   const ms = Number(lengthMs);
   if (!Number.isFinite(ms) || ms <= 0) return [];
-  return FRAME_POINTS.map((p) => Math.round(ms * p / 100) / 1000);
+  return points.map((p) => Math.round(ms * p / 100) / 1000);
 }
 
 /** `-headers` value: one `Name: value` line per header, CRLF-terminated. */
@@ -129,7 +170,7 @@ export function frameArgs({ input, seekSec, out, layout, http = false, headers =
     ...(headers && Object.keys(headers).length ? ['-headers', headerLines(headers)] : []),
     '-noaccurate_seek', '-ss', String(seekSec), '-i', input,
     '-map', '0:v:0', '-frames:v', '1', '-an', '-sn', '-dn',
-    '-vf', frameFilter(layout), '-q:v', '3', '-c:v', 'mjpeg', '-f', 'mjpeg', out,
+    '-vf', frameFilter(layout), '-q:v', String(FRAME_QUALITY), '-c:v', 'mjpeg', '-f', 'mjpeg', out,
   ];
 }
 
@@ -138,7 +179,7 @@ export function imageArgs({ input, out, headers = null }) {
   return [
     '-hide_banner', '-loglevel', 'error', '-nostdin', '-y',
     ...(headers && Object.keys(headers).length ? ['-headers', headerLines(headers)] : []),
-    '-i', input, '-frames:v', '1', '-vf', frameFilter('flat'), '-q:v', '3', '-c:v', 'mjpeg', '-f', 'mjpeg', out,
+    '-i', input, '-frames:v', '1', '-vf', frameFilter('flat'), '-q:v', String(FRAME_QUALITY), '-c:v', 'mjpeg', '-f', 'mjpeg', out,
   ];
 }
 
@@ -172,9 +213,9 @@ export function imageKey(url) {
   return hex === 40 ? name.slice(0, 40) : String(url);
 }
 
-/** A state record's image URLs: `images`, else its single `image` (records from before images were kept). */
+/** A state record's image URLs: `images` (`{url, from}`, or plain URLs before IMAGES_VERSION 3), else its single `image` (records from before images were kept). */
 export function recordImages(rec) {
-  if (Array.isArray(rec?.images)) return rec.images.filter((u) => typeof u === 'string');
+  if (Array.isArray(rec?.images)) return rec.images.map(imageUrl).filter(Boolean);
   return typeof rec?.image === 'string' ? [rec.image] : [];
 }
 
@@ -205,15 +246,32 @@ export function recentlyFailed(rec, now = Date.now()) {
 }
 
 /**
- * The waiting posts that need frames, in the order `--frames` takes them: on the list, a state record (its
- * images), not in the library (`inLibrary(c)`), not swiped at all (`swiped`: right or left; user,
- * 2026-11-14), fewer than FRAMES_WANTED usable images, and in the frames file (`framesFile`, FRAMES_FILE)
- * no `frames` and no failed try in the last FAILED_RETRY_MS. Posts without any image first, then by score
- * (best first), then newest.
+ * True when a post that has frames (`frames`, its frames file record) should be read again: one of its videos
+ * was never tried (a record from before frames were spread over a post's videos tried the first only), or it
+ * came out short (fewer than FRAMES_WANTED frames, or none of one of its videos) and the last try is
+ * FAILED_RETRY_MS old.
+ */
+export function wantsMoreFrames(c, frames, now = Date.now()) {
+  const videos = frameSources(c).length;
+  if (!videos) return false;
+  if ((Number(frames?.videos) > 0 ? frames.videos : 1) < videos) return true;
+  const files = sortFrames(frames?.files || []);
+  if (files.length >= FRAMES_WANTED && new Set(files.map(frameVideo)).size >= videos) return false;
+  const at = Date.parse(frames?.at);
+  return !(Number.isFinite(at) && now - at < FAILED_RETRY_MS);
+}
+
+/**
+ * The waiting posts that need frames, in the order `--frames` takes them: every post on the list with a state
+ * record (its images), not in the library (`inLibrary(c)`), not swiped at all (`swiped`: right or left; user,
+ * 2026-11-14), and in the frames file (`framesFile`, FRAMES_FILE) no frames (and no failed try in the last
+ * FAILED_RETRY_MS) or frames that want more (`more`: wantsMoreFrames). Posts without frames first: those
+ * whose card has the fewest usable images of its own (none, one, two, then the rest), then by score (best
+ * first), then newest; then the posts that want more, in the same order.
  *
  * @param {object[]} candidates the saved list's candidates
  * @param {{state: object, framesFile?: {topics: object}, swiped?: Set<number>, inLibrary?: (c: object) => boolean, now?: number}} o
- * @returns {{c: object, images: number}[]}
+ * @returns {{c: object, images: number, more: boolean}[]}
  */
 export function framesQueue(candidates, { state, framesFile = emptyFramesFile(), swiped = new Set(), inLibrary = () => false, now = Date.now() }) {
   const counts = imageCounts(state);
@@ -221,36 +279,54 @@ export function framesQueue(candidates, { state, framesFile = emptyFramesFile(),
   for (const c of candidates) {
     const rec = state?.topics?.[c.id];
     const made = framesFile?.topics?.[c.id];
-    if (!rec || swiped.has(c.id) || made?.frames || recentlyFailed(made, now) || inLibrary(c)) continue;
-    const images = usableImages(rec, counts).length;
-    if (images < FRAMES_WANTED) out.push({ c, images });
+    if (!rec || swiped.has(c.id) || recentlyFailed(made, now) || inLibrary(c)) continue;
+    const more = !!made?.frames;
+    if (more && !wantsMoreFrames(c, made.frames, now)) continue;
+    out.push({ c, images: usableImages(rec, counts).length, more });
   }
   const score = (x) => (Number.isFinite(x.c.score) ? x.c.score : -Infinity);
-  return out.sort((a, b) => ((a.images === 0 ? 0 : 1) - (b.images === 0 ? 0 : 1))
+  return out.sort((a, b) => (Number(a.more) - Number(b.more))
+    || (Math.min(a.images, FRAMES_WANTED) - Math.min(b.images, FRAMES_WANTED))
     || (score(b) - score(a))
     || (b.c.id - a.c.id));
 }
 
 // ── Sources ─────────────────────────────────────────────────────────────
 
-/** The scene frames come from: the post's first one with a video (an archive's scenes have none to read). */
+/** Hosts whose videos are pages or pseudo files, not file names (frameScenes takes them by host). */
+const PAGE_HOSTS = [RULE34VIDEO_HOST, PMVHAVEN_HOST, SLR_HOST, VRBANGERS_HOST];
+
+/** The scenes of a post that have a video to read, each video once (an archive's scenes have none to read). */
+export function frameScenes(c) {
+  const seen = new Set();
+  return (c?.scenes || []).filter((sc) => {
+    if (sc.packed || !sc.video || !(isVideoName(sc.video.name) || PAGE_HOSTS.includes(sc.video.host))) return false;
+    const key = `${sc.video.host}\n${sc.video.url}\n${sc.video.name}`;
+    return !seen.has(key) && !!seen.add(key);
+  });
+}
+
+/** The first of frameScenes, or null. */
 export function frameScene(c) {
-  return (c?.scenes || []).find((sc) => !sc.packed && sc.video && (isVideoName(sc.video.name) || [RULE34VIDEO_HOST, PMVHAVEN_HOST, SLR_HOST, VRBANGERS_HOST].includes(sc.video.host))) || null;
+  return frameScenes(c)[0] || null;
 }
 
 /**
- * Where a post's frames come from, free reads only (FrameSource kinds):
+ * Where the frames of a post's video come from (`sc`: one of frameScenes; default the first), free reads only
+ * (FrameSource kinds):
  * - `http`: a forum attachment (`forum: true`, the session goes to the forum host only) or a pixeldrain file (`/api/file/<id>`);
  * - `rule34video`: the page is read again for a fresh player link;
  * - `pmvhaven`: the API is read again for the video's public mp4 (one quality);
+ * - `ytdlp`: a hanime1 or iwara page, read again with yt-dlp for its direct files;
+ * - `gofile`: the file (`file`: the scout's record of it), read in ranges with the guest account;
  * - `mega`: the file, read in ranges;
  * - `slr-trailer`: the scene's public trailer (never the account's download: it uses up the weekly quota);
  * - `vrbangers-gallery`: the public scene page's stills (its videos need the paid account).
- * `{skip: <host>}` for anything else. `layout` is stereoLayout of the video name (null: VR, size decides);
- * `lengthMs` the full video's length when known (an SLR trailer is shorter: probed instead).
+ * `{skip: <host>}` for anything else (Pornhub: its videos are HLS playlists, not a file to read ranges of).
+ * `layout` is stereoLayout of the video name (null: VR, size decides); `lengthMs` the full video's length when
+ * known (an SLR trailer is shorter: probed instead).
  */
-export function frameSource(c) {
-  const sc = frameScene(c);
+export function frameSource(c, sc = frameScene(c)) {
   if (!sc) return { skip: (c?.scenes || []).some((s) => s.packed) ? 'archive' : 'no video' };
   const v = sc.video;
   const base = {
@@ -265,11 +341,18 @@ export function frameSource(c) {
     }
     case RULE34VIDEO_HOST: return { ...base, kind: 'rule34video', url: v.url };
     case PMVHAVEN_HOST: return { ...base, kind: 'pmvhaven', url: v.url, id: v.pmvhavenId || null };
+    case HANIME1_HOST: case IWARA_HOST: return v.url ? { ...base, kind: 'ytdlp', url: v.url } : { skip: v.host };
+    case GOFILE_HOST: return v.gofileFolder ? { ...base, kind: 'gofile', file: v } : { skip: GOFILE_HOST };
     case 'mega': return { ...base, kind: 'mega', url: v.url, remote: v.remote || v.name };
     case SLR_HOST: return Number(v.slrSceneId) > 0 ? { ...base, kind: 'slr-trailer', sceneId: Number(v.slrSceneId), lengthMs: null } : { skip: SLR_HOST };
     case VRBANGERS_HOST: return v.slug || v.url ? { ...base, kind: 'vrbangers-gallery', url: v.url || `https://vrbangers.com/video/${v.slug}/`, slug: v.slug || null } : { skip: VRBANGERS_HOST };
     default: return { skip: v.host || 'unknown' };
   }
+}
+
+/** The sources of a post's frames: frameSource of each of its videos that has a free one, the first MAX_FRAMES. */
+export function frameSources(c) {
+  return frameScenes(c).map((sc) => frameSource(c, sc)).filter((p) => !p.skip).slice(0, MAX_FRAMES);
 }
 
 /** The quality to read: the lowest at least `minHeight` high, else the highest there is; null when none. */
@@ -300,11 +383,11 @@ export function slrTrailer(scene, { minHeight = MIN_STEREO_HEIGHT } = {}) {
 }
 
 /**
- * Up to three stills of a VRBangers scene (`findScene` of its public page): gallery images spread over
- * the gallery (at 25, 50 and 75 % of it), else the poster and slider image; each the largest preview at
- * most MAX_FRAME_WIDTH wide, else the original. Absolute URLs.
+ * Up to `count` stills of a VRBangers scene (`findScene` of its public page): gallery images spread over
+ * the gallery (three: at 25, 50 and 75 % of it), else the poster and slider image; each the largest preview
+ * at most MAX_FRAME_WIDTH wide, else the original. Absolute URLs.
  */
-export function vrbangersGallery(scene) {
+export function vrbangersGallery(scene, count = FRAMES_WANTED) {
   const abs = (p) => (typeof p !== 'string' || !p ? null : /^https?:\/\//.test(p) ? p : `${VRBANGERS_CONTENT}${p.startsWith('/') ? '' : '/'}${p}`);
   const best = (img) => {
     const fits = (Array.isArray(img?.previews) ? img.previews : [])
@@ -313,27 +396,30 @@ export function vrbangersGallery(scene) {
     return abs(fits[0]?.permalink || img?.permalink);
   };
   const gallery = (Array.isArray(scene?.galleryImages) ? scene.galleryImages : []).map(best).filter(Boolean);
-  let picks = gallery.length > FRAME_POINTS.length
-    ? [...new Set(FRAME_POINTS.map((p) => gallery[Math.floor(gallery.length * p / 100)]))]
+  let picks = gallery.length > count
+    ? [...new Set(framePoints(count).map((p) => gallery[Math.floor(gallery.length * p / 100)]))]
     : gallery;
   if (!picks.length) picks = [scene?.poster, scene?.sliderImage].map(best).filter(Boolean);
-  return [...new Set(picks)].slice(0, FRAME_POINTS.length);
+  return [...new Set(picks)].slice(0, count);
 }
 
 /** VRBangers' public scene page (HTML) → its stills (vrbangersGallery); [] when the page has no scene data. */
-export function vrbangersPageImages(html, slug) {
+export function vrbangersPageImages(html, slug, count = FRAMES_WANTED) {
   const flat = nuxtDataOf(html);
   if (!flat) return [];
   const scene = findScene(reviveNuxt(flat), slug);
-  return scene ? vrbangersGallery(scene) : [];
+  return scene ? vrbangersGallery(scene, count) : [];
 }
 
 // ── The frames file ─────────────────────────────────────────────────────
 
 /**
- * What `--frames` did per post, in userData: `{version: 1, topics: {"<id>": {frames: {at, source, files}} |
- * {framesFailed: {at, reason}}}}`. Written (atomically) only by `--frames`, which holds its own run lock,
- * so it runs beside a scan or a download; read by npm run scout:report (crates/scout-report frames.rs).
+ * What `--frames` did per post, in userData: `{version: 1, topics: {"<id>": {frames: {at, source, files,
+ * videos}} | {framesFailed: {at, reason}}}, read: {day, bytes: {"<host>": n}}}`: `files` in card order
+ * (sortFrames), `videos` how many of the post's videos were tried (none: the first only, a record from
+ * before frames were spread over a post's videos); `read` what was read today from the hosts with a daily
+ * share (HOST_DAY_BYTES). Written (atomically) only by `--frames`, which holds its own run lock, so it runs
+ * beside a scan or a download; read by npm run scout:report (crates/scout-report frames.rs).
  * Until 2026-11-14 these records sat on the scan state's records (migrateFrames brings them over).
  */
 export const FRAMES_FILE = 'eroscripts-scout-frames.json';
@@ -345,7 +431,9 @@ export function emptyFramesFile() {
 /** The frames file parsed (`raw`), or an empty one when it's missing or foreign. */
 export function normalizeFramesFile(raw) {
   const topics = raw?.version === 1 ? raw.topics : null;
-  return topics && typeof topics === 'object' && !Array.isArray(topics) ? { version: 1, topics } : emptyFramesFile();
+  if (!topics || typeof topics !== 'object' || Array.isArray(topics)) return emptyFramesFile();
+  const read = raw.read;
+  return typeof read?.day === 'string' && read.bytes && typeof read.bytes === 'object' ? { version: 1, topics, read } : { version: 1, topics };
 }
 
 /** `<userData>/eroscripts-scout-frames.json`, empty when there is none (or it can't be read). */
@@ -361,14 +449,32 @@ export function writeFramesFile(userData, file) {
   fs.renameSync(tmp, target);
 }
 
-/** Frames made for post `id`: its record becomes `{frames: {at, source: '<host>: <video>', files}}` (an earlier failure is forgotten). */
-export function recordFrames(file, id, { source, files, now = Date.now() }) {
-  file.topics[id] = { frames: { at: new Date(now).toISOString(), source, files: [...files] } };
+/**
+ * Frames made for post `id`: its record becomes `{frames: {at, source: '<host>: <video>; …', files, videos}}`
+ * (an earlier failure is forgotten).
+ */
+export function recordFrames(file, id, { source, files, videos = 1, now = Date.now() }) {
+  file.topics[id] = { frames: { at: new Date(now).toISOString(), source, files: [...files], videos } };
 }
 
 /** A failed try on post `id`: its record becomes `{framesFailed: {at, reason}}`; not tried again for FAILED_RETRY_MS. */
 export function recordFramesFailed(file, id, reason, now = Date.now()) {
   file.topics[id] = { framesFailed: { at: new Date(now).toISOString(), reason: String(reason) } };
+}
+
+const dayOf = (now) => new Date(now).toISOString().slice(0, 10);
+
+/** Count `bytes` read from `host` today (UTC) in the frames file; only hosts with a daily share are kept. */
+export function addHostBytes(file, host, bytes, now = Date.now()) {
+  if (!(host in HOST_DAY_BYTES) || !(bytes > 0)) return;
+  if (file.read?.day !== dayOf(now)) file.read = { day: dayOf(now), bytes: {} };
+  file.read.bytes[host] = (Number(file.read.bytes[host]) || 0) + bytes;
+}
+
+/** True when today's share of `host` (HOST_DAY_BYTES) is read; a host without one never is. */
+export function hostShareUsed(file, host, now = Date.now()) {
+  if (!(host in HOST_DAY_BYTES) || file.read?.day !== dayOf(now)) return false;
+  return (Number(file.read.bytes[host]) || 0) >= HOST_DAY_BYTES[host];
 }
 
 /**
@@ -382,14 +488,17 @@ export function framesOnDisk(userData) {
   const out = [];
   for (const name of names) {
     if (!/^[1-9]\d*$/.test(name)) continue;
-    const files = [];
+    let files = [];
     let newest = 0;
-    for (const f of FRAME_POINTS.map((p) => `${p}.jpg`)) {
+    try { files = sortFrames(fs.readdirSync(path.join(root, name))); } catch { /* not a folder */ }
+    files = files.filter((f) => {
       try {
         const st = fs.statSync(path.join(root, name, f));
-        if (st.isFile() && st.size > 0) { files.push(f); newest = Math.max(newest, st.mtimeMs); }
-      } catch { /* not there */ }
-    }
+        if (!st.isFile() || !st.size) return false;
+        newest = Math.max(newest, st.mtimeMs);
+        return true;
+      } catch { return false; }
+    });
     if (files.length) out.push({ id: Number(name), files, at: new Date(newest).toISOString() });
   }
   return out;
@@ -454,7 +563,7 @@ const lastLine = (s) => String(s || '').trim().split('\n').pop() || '';
 function clearFrames(dir) {
   let names = [];
   try { names = fs.readdirSync(dir); } catch { return; }
-  for (const n of names) if (/^\d+\.jpg(?:\.\d+\.tmp)?$/.test(n)) fs.rmSync(path.join(dir, n), { force: true });
+  for (const n of names) if (/^(?:\d-)?\d+\.jpg(?:\.\d+\.tmp)?$/.test(n)) fs.rmSync(path.join(dir, n), { force: true });
 }
 
 /** A JPEG's `{width, height}` from its frame header (SOF0–SOF3); null when there is none. */
@@ -500,18 +609,20 @@ async function writeOne(run, args, tmp, out, timeoutMs, { skipBlank = false } = 
 }
 
 /**
- * The FRAME_POINTS frames of a video into `dir` (`25.jpg`, …), each by its own ffmpeg (frameArgs) with
+ * Frames of a video into `dir`, one at each of `points` (% of its length; `25.jpg`, … for the post's first
+ * video, `2-50.jpg` for its second: frameName of `video`), each by its own ffmpeg (frameArgs) with
  * `timeoutMs`. `lengthMs` sets the times; a blank frame is taken again BLANK_RETRY_SHIFTS % later, then
- * earlier. Returns `{files, errors}`: the files made, in order, and why the others weren't.
+ * earlier. `clear` (default): the folder's earlier frames are removed first. Returns `{files, errors}`: the
+ * files made, in order, and why the others weren't.
  */
-export async function grabFrames({ input, http = false, headers = null, lengthMs, layout, dir, run = spawnRunner, timeoutMs = FRAME_TIMEOUT_MS }) {
+export async function grabFrames({ input, http = false, headers = null, lengthMs, layout, dir, points = FRAME_POINTS, video = 0, clear = true, run = spawnRunner, timeoutMs = FRAME_TIMEOUT_MS }) {
   fs.mkdirSync(dir, { recursive: true });
-  clearFrames(dir);
+  if (clear) clearFrames(dir);
   const files = [];
   const errors = [];
   if (!frameTimes(lengthMs).length) return { files, errors: ['video length unknown'] };
-  for (const point of FRAME_POINTS) {
-    const name = `${point}.jpg`;
+  for (const point of points) {
+    const name = frameName(video, point);
     const out = path.join(dir, name);
     const tmp = `${out}.${process.pid}.tmp`;
     let r;
@@ -525,14 +636,14 @@ export async function grabFrames({ input, http = false, headers = null, lengthMs
   return { files, errors };
 }
 
-/** Still images (`urls`, at most three) saved as the frames of `dir` (imageArgs). Same result as grabFrames. */
-export async function grabImages({ urls, headers = null, dir, run = spawnRunner, timeoutMs = FRAME_TIMEOUT_MS }) {
+/** Still images (`urls`, one per point of `points`) saved as the frames of `dir` (imageArgs). Same parameters and result as grabFrames. */
+export async function grabImages({ urls, headers = null, dir, points = FRAME_POINTS, video = 0, clear = true, run = spawnRunner, timeoutMs = FRAME_TIMEOUT_MS }) {
   fs.mkdirSync(dir, { recursive: true });
-  clearFrames(dir);
+  if (clear) clearFrames(dir);
   const files = [];
   const errors = [];
-  for (const [i, url] of urls.slice(0, FRAME_POINTS.length).entries()) {
-    const name = `${FRAME_POINTS[i]}.jpg`;
+  for (const [i, url] of urls.slice(0, points.length).entries()) {
+    const name = frameName(video, points[i]);
     const out = path.join(dir, name);
     const tmp = `${out}.${process.pid}.tmp`;
     const r = await writeOne(run, imageArgs({ input: url, out: tmp, headers }), tmp, out, timeoutMs);
@@ -693,12 +804,37 @@ export function megaRange(node, start, end) {
   return download.pipe(out);
 }
 
-/** A reader's error as a failure reason: MEGA's bandwidth limit stops MEGA for the run. */
+/**
+ * A gofile file (`file`: the scout's record of it, with its `gofileFolder`) read in ranges: `gofile`
+ * (gofile-host createGofile) lists its folder again (`fresh`: a file that left it is gone) and gives each range
+ * as a download of its guest account (`stream`), at its own pace. `{size, open}`.
+ */
+export async function gofileSource({ file, gofile }) {
+  const { size } = await gofile.fresh(file);
+  if (!(size > 0)) throw new FrameError('gofile: size unknown');
+  return {
+    size,
+    async open(start, end) {
+      const resp = await gofile.stream(file, { range: `bytes=${start}-${end}` });
+      if (resp.status !== 206 && !(resp.status === 200 && start === 0)) {
+        await resp.body?.cancel?.().catch(() => {});
+        throw new FrameError('gofile: no range requests');
+      }
+      return Readable.fromWeb(resp.body);
+    },
+  };
+}
+
+/**
+ * A reader's error as a failure reason (`<host>: <why>`). MEGA's bandwidth limit stops MEGA for the run, and
+ * gofile refusing its listings (or its token generator failing: gofile-host stops itself) gofile.
+ */
 export function readerFailure(host, err) {
   if (err instanceof FrameError) return err;
   const msg = String(err?.message || err);
   if (/bandwidth limit/i.test(msg)) return new FrameError(`mega: bandwidth limit (${msg.replace(/^.*?:\s*/, '')})`, { stopHost: true });
-  return new FrameError(`${host}: ${msg}`);
+  const stopHost = host === GOFILE_HOST && /skipped for this run|token generator/.test(msg);
+  return new FrameError(msg.startsWith(`${host}:`) ? msg : `${host}: ${msg}`, { stopHost });
 }
 
 /**
@@ -713,43 +849,104 @@ export function rule34videoPoster(url) {
 }
 
 /**
- * Frames for one post (frameSource), into `dir`. `deps`: `fetch`, `File` (megajs), `rule34video`
- * (stream-hosts createRule34video: `page(url)`), `pmvhaven` (stream-hosts createPmvhaven: `fresh(file)`), `slr`
- * (slr-host createSlr: `scene(id)`), `forumHeaders`
- * (the session, forum host only), `run` (spawnRunner), `timeoutMs`, `maxBytes`.
- * Resolves `{files, source, bytes}` (files may be fewer than three), `{skip: host}` when the post has no
- * free source; throws FrameError when none came out. A rule34video video whose frames can't be read (its
- * page answers 403 when rate-limited, a dead link) gets its poster instead (rule34videoPoster), as the one
- * frame `25.jpg`; the failure is thrown only when the poster can't be saved either.
+ * Frames for one post, into `dir`: each of its videos with a free source (frameSources) gives its share
+ * (frameShares: three of one video, one each of three or more), and when that leaves the post short of
+ * FRAMES_WANTED (a video that can't be read), the videos that gave theirs give more. `have`: the frame files
+ * the post has already (a post read again, wantsMoreFrames): a video that has its share isn't read, and
+ * nothing is removed; without them the folder's earlier frames are cleared first.
+ *
+ * `deps`: `fetch`, `File` (megajs), `rule34video` (stream-hosts createRule34video: `page(url)`), `pmvhaven`
+ * (stream-hosts createPmvhaven: `fresh(file)`), `ytdlp` (`{hanime1, iwara}`: ytdlp-hosts createYtDlpSite,
+ * `formats(url)`), `gofile` (gofile-host createGofile: `fresh`, `stream`), `slr` (slr-host createSlr:
+ * `scene(id)`), `forumHeaders` (the session, forum host only), `stopped` (hosts not to read now: anything
+ * with `has(host)`), `run` (spawnRunner), `timeoutMs`, `maxBytes`.
+ *
+ * Resolves `{files, source, bytes, read, videos, stopHosts, error}`: every frame file of the post in card
+ * order (sortFrames), what was read now (`source` '' when nothing was; `read` bytes per host), how many of
+ * its videos were tried, the hosts whose allowance ran out, and the first failure (null when none);
+ * `{skip: host}` when the post has no free source. Throws the first FrameError (with `stopHosts`) when the
+ * post has no frame at all. A rule34video video whose frames can't be read (its page answers 403 when
+ * rate-limited, a dead link) gets its poster instead (rule34videoPoster), as one frame; the failure is its
+ * video's only when the poster can't be saved either.
  */
-export async function postFrames(c, dir, deps) {
-  const plan = frameSource(c);
-  if (plan.skip) return { skip: plan.skip };
-  if (plan.kind !== 'rule34video') return videoFrames(plan, dir, deps);
+export async function postFrames(c, dir, deps, { have = [] } = {}) {
+  const plans = frameSources(c);
+  if (!plans.length) return { skip: frameSource(c).skip };
+  fs.mkdirSync(dir, { recursive: true });
+  const had = sortFrames(have);
+  if (!had.length) clearFrames(dir);
+  const shares = frameShares(plans.length);
+  const files = plans.map((_, i) => had.filter((f) => frameVideo(f) === i));
+  const sources = [];
+  const read = {};
+  const stopHosts = new Set();
+  let error = null;
+  let videos = 0;
+  const off = (host) => stopHosts.has(host) || !!deps.stopped?.has(host);
+  const take = async (i, points) => {
+    const plan = plans[i];
+    try {
+      const r = await sourceFrames(plan, dir, deps, { video: i, points });
+      files[i] = sortFrames([...files[i], ...r.files]);
+      sources.push(r.source);
+      if (r.bytes) read[plan.host] = (read[plan.host] || 0) + r.bytes;
+      if (r.stopHost) stopHosts.add(plan.host);
+    } catch (err) {
+      const failure = readerFailure(plan.host, err);
+      error ||= failure;
+      if (failure.stopHost) stopHosts.add(plan.host);
+    }
+  };
+  for (const [i, plan] of plans.entries()) {
+    if (files[i].length < shares[i]) {
+      if (off(plan.host)) continue;
+      await take(i, framePoints(shares[i]));
+    }
+    videos++;
+  }
+  const count = () => files.reduce((n, f) => n + f.length, 0);
+  for (const [i, plan] of plans.entries()) {
+    const short = FRAMES_WANTED - count();
+    if (short <= 0) break;
+    if (files[i].length < shares[i] || off(plan.host)) continue;
+    // The middle first: it's the farthest from the two a video with a share of two gave.
+    const points = [50, 25, 75].filter((p) => !files[i].includes(frameName(i, p))).slice(0, short);
+    if (points.length) await take(i, points);
+  }
+  if (!count()) throw Object.assign(error || new FrameError(`${plans[0].host}: left for a later run`, { stopHost: true }), { stopHosts: [...stopHosts] });
+  return {
+    files: files.flat(), source: sources.join('; '), bytes: Object.values(read).reduce((n, b) => n + b, 0), read, videos,
+    stopHosts: [...stopHosts], error: error ? error.reason : null,
+  };
+}
+
+/** The frames of one source at `at.points`, as the post's video number `at.video`; a rule34video video that can't be read gives its poster. */
+async function sourceFrames(plan, dir, deps, at) {
+  if (plan.kind !== 'rule34video') return videoFrames(plan, dir, deps, at);
   try {
-    return await videoFrames(plan, dir, deps);
+    return await videoFrames(plan, dir, deps, at);
   } catch (err) {
     const poster = rule34videoPoster(plan.url);
     if (!poster) throw err;
     const { run = spawnRunner, timeoutMs = FRAME_TIMEOUT_MS } = deps;
-    const r = await grabImages({ urls: [poster], headers: { ...RULE34VIDEO_HEADERS }, dir, run, timeoutMs });
+    const r = await grabImages({ urls: [poster], headers: { ...RULE34VIDEO_HEADERS }, dir, points: at.points.slice(0, 1), video: at.video, clear: false, run, timeoutMs });
     if (!r.files.length) throw err;
     const why = err instanceof FrameError ? err.reason : String(err?.message || err);
     return { files: r.files, source: `${plan.host}: ${plan.name} (poster; frames failed: ${why})`, bytes: null };
   }
 }
 
-/** postFrames for a planned source (frameSource, not skipped). */
-async function videoFrames(plan, dir, deps) {
+/** sourceFrames for a planned source (frameSource, not skipped). */
+async function videoFrames(plan, dir, deps, { video, points }) {
   const { fetch = globalThis.fetch, run = spawnRunner, timeoutMs = FRAME_TIMEOUT_MS, maxBytes = MAX_POST_BYTES } = deps;
   let source = `${plan.host}: ${plan.name}`;
   if (plan.kind === 'vrbangers-gallery') {
     const resp = await fetch(plan.url, { headers: { 'User-Agent': UA, Accept: 'text/html' }, signal: AbortSignal.timeout(timeoutMs) });
     if (!resp.ok) { await resp.body?.cancel?.().catch(() => {}); throw new FrameError(`vrbangers: HTTP ${resp.status} for the scene page`); }
     const slug = plan.slug || /\/video\/([^/?#]+)/.exec(plan.url)?.[1] || '';
-    const urls = vrbangersPageImages(await resp.text(), slug);
+    const urls = vrbangersPageImages(await resp.text(), slug, points.length);
     if (!urls.length) throw new FrameError('vrbangers: no gallery images on the scene page');
-    const r = await grabImages({ urls, headers: { 'User-Agent': UA }, dir, run, timeoutMs });
+    const r = await grabImages({ urls, headers: { 'User-Agent': UA }, dir, points, video, clear: false, run, timeoutMs });
     if (!r.files.length) throw new FrameError(`vrbangers: ${r.errors[0] || 'no image saved'}`);
     return { files: r.files, source: `${source} (scene page stills)`, bytes: null };
   }
@@ -769,6 +966,15 @@ async function videoFrames(plan, dir, deps) {
       const v = await deps.pmvhaven.fresh({ url: plan.url, pmvhavenId: plan.id });
       if (v.durationSec) lengthMs = Math.round(v.durationSec * 1000);
       reader = await httpSource({ url: v.direct, host: plan.host, headers: { 'User-Agent': UA }, fetch });
+    } else if (plan.kind === 'ytdlp') {
+      // The lowest quality that names a height worth reading; else the first file (iwara's `Source`, the upload).
+      const formats = await deps.ytdlp[plan.host].formats(plan.url);
+      const f = pickVariant(formats, { minHeight: minHeightFor(plan.layout) }) || formats[0];
+      if (!f) throw new FrameError(`${plan.host}: no direct video file on the page`);
+      if (f.height) source += ` (${f.height}p)`;
+      reader = await httpSource({ url: f.url, host: plan.host, headers: f.headers, fetch });
+    } else if (plan.kind === 'gofile') {
+      reader = await gofileSource({ file: plan.file, gofile: deps.gofile });
     } else if (plan.kind === 'mega') {
       reader = await megaSource({ url: plan.url, remote: plan.remote, File: deps.File });
     } else if (plan.kind === 'slr-trailer') {
@@ -791,7 +997,7 @@ async function videoFrames(plan, dir, deps) {
       layout ||= p.width && p.height ? layoutFromSize(p.width, p.height) : 'mono';
     }
     if (!lengthMs) throw proxy.error() ? readerFailure(plan.host, proxy.error()) : new FrameError(`${plan.host}: video length unknown`);
-    const r = await grabFrames({ input: proxy.url, http: true, lengthMs, layout, dir, run, timeoutMs });
+    const r = await grabFrames({ input: proxy.url, http: true, lengthMs, layout, dir, points, video, clear: false, run, timeoutMs });
     if (!r.files.length) {
       if (proxy.error()) throw readerFailure(plan.host, proxy.error());
       if (proxy.capped()) throw new FrameError(`${plan.host}: read cap (${Math.round(maxBytes / 1048576)} MB) reached`);

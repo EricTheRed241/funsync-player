@@ -230,7 +230,7 @@ fn swipes_through_the_deck() {
     assert_eq!(
         deck["cards"][0],
         json!({"source": "eroscripts", "id": 31, "url": "https://discuss.eroscripts.com/t/31", "title": "Thirty-one", "author": null,
-               "images": ["https://x/31.jpg", "https://x/31b.jpg"], "score": 9.5, "vr": true,
+               "images": [{"url": "https://x/31.jpg", "from": "post"}, {"url": "https://x/31b.jpg", "from": "post"}], "score": 9.5, "vr": true,
                "handmadeTwist": true, "videos": 1, "creampie": true,
                "topTags": [{"tag": "pov", "score": 3.0}],
                "tags": [{"tag": "pov", "score": 3.0}, {"tag": "anal", "score": -2.0}],
@@ -385,7 +385,7 @@ fn every_source_deals_into_the_tabs_and_swipes_into_its_own_file() {
     assert_eq!(cards(&twist), ["eroscripts:31", "vrb:7b"]);
     assert_eq!(
         twist["cards"][1]["images"],
-        json!(["https://content/7b.jpg", "https://content/7b-2.jpg"])
+        json!([{"url": "https://content/7b.jpg", "from": "scene"}, {"url": "https://content/7b-2.jpg", "from": "scene"}])
     );
     assert_eq!(twist["cards"][1]["axes"], json!(["twist", "roll"]));
     // The page's Hand-made twist chip: the card's own flag, on posts and scenes.

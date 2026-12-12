@@ -191,6 +191,9 @@ export function siteFile(host, url, info) {
  *   size, formatId, json}`, the best direct file whose probed height is within
  *   `cap` (`json`: yt-dlp's metadata, for the download). Errors: siteError; no
  *   direct file within the cap: `status` 404.
+ * - `formats(url)`: the video's direct files as yt-dlp lists them now
+ *   (directFormats, any height: `[{id, url, headers, height}]`), nothing
+ *   probed: what the swipe deck's frames are read from (scripts/scout-frames.mjs).
  * - `files(url, {cap})`: its pseudo file (siteFile) in a one-item list.
  * - `download(file, tmp, {cap, scriptMs, videoSeconds})`: the video read
  *   again (gone or login → error; length not the script's → error), then
@@ -204,12 +207,17 @@ export function createYtDlpSite(host, { run = runYtDlp, probe = probeDirect, now
   const site = SITES[host];
   if (!site) throw new Error(`unknown yt-dlp site ${host}`);
   const pacer = createPacer({ intervalMs, now, sleep });
-  async function info(url, cap) {
+  /** The page read now with yt-dlp: `{meta, json}` (its metadata, parsed and as text). */
+  async function read(url) {
     await pacer.wait();
     const r = await run(infoArgs(url));
     if (r.code !== 0) throw siteError(host, r.stderr, url);
     const meta = JSON.parse(r.stdout);
     if (!meta || meta._type === 'playlist' || meta.is_live) throw Object.assign(new Error(`${host}: not a single video (${url})`), { status: 404 });
+    return { meta, json: r.stdout };
+  }
+  async function info(url, cap) {
+    const { meta, json } = await read(url);
     for (const f of directFormats(meta, cap)) {
       await pacer.wait();
       const p = await probe(f.url, f.headers);
@@ -217,13 +225,16 @@ export function createYtDlpSite(host, { run = runYtDlp, probe = probeDirect, now
       if (p.height > cap) continue;
       return {
         title: site.title(String(meta.title || '')).trim(), durationSec: p.durationSec || Number(meta.duration) || null,
-        height: p.height, size: p.size, formatId: f.id, json: r.stdout,
+        height: p.height, size: p.size, formatId: f.id, json,
       };
     }
     throw Object.assign(new Error(`${host}: no direct video file up to ${cap}p (${url})`), { status: 404 });
   }
   return {
     info,
+    async formats(url) {
+      return directFormats((await read(url)).meta, Infinity);
+    },
     async files(url, { cap }) {
       return [siteFile(host, url, await info(url, cap))];
     },

@@ -209,9 +209,10 @@ pub struct SceneCard {
     /// The studio, uploader or FapTap author: shown where a post shows its author.
     pub author: Option<String>,
     pub actors: Vec<String>,
-    /// The https thumbnail, then the scene's other https stills, then (SLR) its preview frames
-    /// on disk (`/frames/slr/…`), at most deck::MAX_IMAGES.
-    pub images: Vec<String>,
+    /// Up to deck::MAX_IMAGES (deck::card_images): (SLR) its preview frames on disk
+    /// (`frames/slr/…`), then the https thumbnail and the scene's other https stills (the site's
+    /// own, `scene`), then the creators' pictures; each with where it comes from.
+    pub images: Vec<deck::Image>,
     pub score: Option<f64>,
     pub score_parts: Value,
     /// The recency bonus a deal ranked it with (deck::Recency; not part of `score`).
@@ -289,18 +290,18 @@ fn scene_tags(s: &Value) -> (Vec<SceneTag>, Vec<TagScore>) {
     (tags, Vec::new())
 }
 
-/// The scene's https pictures: `thumbnail` (FapTap's older lists: `thumbnailUrl`), then
-/// `images`, each once, at most deck::MAX_IMAGES.
-fn scene_images(s: &Value) -> Vec<String> {
+/// The scene's https pictures, the site's own stills: `thumbnail` (FapTap's older lists:
+/// `thumbnailUrl`), then `images`, each once, at most deck::MAX_IMAGES.
+fn scene_images(s: &Value) -> Vec<deck::Image> {
     let thumb = https(str_of(s, "thumbnail").or_else(|| str_of(s, "thumbnailUrl")));
     let rest = strings_of(s, "images").unwrap_or_default();
-    let mut out: Vec<String> = Vec::new();
+    let mut out: Vec<deck::Image> = Vec::new();
     for url in thumb.into_iter().chain(rest) {
         if out.len() == deck::MAX_IMAGES {
             break;
         }
-        if url.starts_with("https://") && !out.contains(&url) {
-            out.push(url);
+        if url.starts_with("https://") && !out.iter().any(|i| i.url == url) {
+            out.push(deck::Image::new(url, deck::Origin::Scene));
         }
     }
     out
@@ -526,7 +527,7 @@ mod tests {
                 "source": "vrb", "site": "vrconk", "id": "6accfc2cff316f0c39086f52",
                 "url": "https://vrconk.com/video/wet-and-wild/", "title": "Wet & Wild",
                 "author": "VRConk", "actors": ["Angel Youngs"],
-                "images": ["https://c/t.jpg", "https://c/1.jpg", "https://c/3.jpg", "https://c/4.jpg", "https://c/5.jpg"],
+                "images": (["t", "1", "3", "4", "5"].map(|n| json!({"url": format!("https://c/{n}.jpg"), "from": "scene"}))),
                 "score": 7.5, "scoreParts": {"vr": 3, "tag:creampie": 2}, "vr": true, "creampie": true,
                 "runtimeMs": 4_041_000, "date": "2026-10-14", "fps": 60.0, "passthrough": true,
                 "pmv": false, "compilation": false, "likes": 3233,
@@ -572,7 +573,13 @@ mod tests {
             (Some(41), Some(4.5), Some(1080))
         );
         assert_eq!(c.projection.as_deref(), Some("MONO_FLAT"));
-        assert_eq!(c.images, ["https://faptap.net/api/assets/t.jpg"]);
+        assert_eq!(
+            c.images,
+            [deck::Image::new(
+                "https://faptap.net/api/assets/t.jpg",
+                deck::Origin::Scene
+            )]
+        );
         assert!(c.script && c.axes.is_empty() && !c.vr);
         assert_eq!(c.top_tags[0].tag, "riding");
         assert_eq!(stack_of(Source::Faptap, &cand), Stack::Flat);
@@ -582,7 +589,7 @@ mod tests {
             "7".into(),
             &json!({"thumbnailUrl": "https://faptap.net/t.jpg", "vr": true}),
         );
-        assert_eq!(c.images, ["https://faptap.net/t.jpg"]);
+        assert_eq!(c.images[0].url, "https://faptap.net/t.jpg");
         assert_eq!(c.url.as_deref(), Some("https://faptap.net/v/7"));
         // The file's list is `candidates`, ids strings or numbers.
         let file = json!({"candidates": [cand, {"id": 12, "title": "n"}, {"id": "a:b"}, {"title": "no id"}],

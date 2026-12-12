@@ -350,9 +350,10 @@ pub struct Card {
     pub url: String,
     pub title: Option<String>,
     pub author: Option<String>,
-    /// Up to MAX_IMAGES: the state's https `images` (else its `image`), then the post's preview
-    /// frames on disk (`/frames/eroscripts/…`, crate::frames).
-    pub images: Vec<String>,
+    /// Up to MAX_IMAGES (card_images): the post's preview frames on disk (`frames/eroscripts/…`,
+    /// crate::frames), then the state's https `images` (else its `image`), the first post's
+    /// before the replies', then the creators' pictures; each with where it comes from.
+    pub images: Vec<Image>,
     pub score: Option<f64>,
     /// The recency bonus this deal ranked it with (Recency; not part of `score`).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -460,28 +461,38 @@ impl Files {
     }
 }
 
-/// Deal the cards `deal` asks for from the files (crate::cache). Every dealt card leaves out
-/// the pictures deck:pictures found useless or repeated (crate::picture_checks), then posts get
-/// their frames (the post's record in frames::EROSCRIPTS_FILE) and SLR scenes theirs (the
-/// scene's `frames` in slr-scout.json) after their images, checked the same way, then every
-/// dealt card the creators in it (`people`) and their pictures, and every dealt post its
-/// videos' download states (`download`).
+/// Deal the cards `deal` asks for from the files (crate::cache). Every dealt card's pictures are
+/// its frames first (a post's record in frames::EROSCRIPTS_FILE, an SLR scene's `frames` in
+/// slr-scout.json), then its own, less those deck:pictures found useless or repeated
+/// (crate::picture_checks; card_images), then every dealt card names the creators in it
+/// (`people`) and adds their pictures, and every dealt post gets its videos' download states
+/// (`download`).
 pub fn load(user_data: &Path, deal: &Deal) -> Deck {
     let snap = cache::snapshot(user_data, deal.stack);
-    load_from(user_data, &snap, deal, &snap.checks)
+    load_from(user_data, &snap, deal, &snap.checks, true)
 }
 
-/// `load` with these picture checks (deck:pictures passes none, to see every picture).
+/// `load` with these picture checks and the hosts' URLs of every picture, not their card-sized
+/// copies (deck:pictures passes no checks, to see every picture).
 pub fn load_with(user_data: &Path, deal: &Deal, checks: &Checks) -> Deck {
     load_from(
         user_data,
         &cache::snapshot(user_data, deal.stack),
         deal,
         checks,
+        false,
     )
 }
 
-fn load_from(user_data: &Path, snap: &cache::Snapshot, deal: &Deal, checks: &Checks) -> Deck {
+/// The dealt cards (see load); `copies`: a host's picture with a card-sized copy is listed as
+/// that copy (crate::thumbs).
+fn load_from(
+    user_data: &Path,
+    snap: &cache::Snapshot,
+    deal: &Deal,
+    checks: &Checks,
+    copies: bool,
+) -> Deck {
     let mut deck = snap.deck.dealt(deal);
     let files = &snap.files;
     let slr = files.scene_file(scenes::Source::Slr);
@@ -529,10 +540,17 @@ fn load_from(user_data: &Path, snap: &cache::Snapshot, deal: &Deal, checks: &Che
                 (&mut s.images, slr_frames)
             }
         };
-        checks.keep(images);
-        if !made_frames.is_empty() {
-            frames::append(images, made_frames);
-            checks.keep(images);
+        let made_frames = made_frames
+            .into_iter()
+            .map(|url| Image::new(url, Origin::Frame))
+            .collect();
+        card_images(made_frames, images, checks);
+        if copies {
+            for img in images.iter_mut() {
+                if let Some(local) = crate::thumbs::served(user_data, &img.url) {
+                    img.url = local;
+                }
+            }
         }
         files.creators.add_people(user_data, card);
     }
@@ -914,6 +932,57 @@ fn heat(scene: &Value) -> Vec<u32> {
 /// banner, host logo, signature), not a scene preview: the deck leaves it out.
 pub const SHARED_IMAGE_POSTS: usize = 3;
 
+/// Where a card's picture comes from: the page draws its icon in a corner of the picture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Origin {
+    /// A frame the scouts took of the video (crate::frames).
+    Frame,
+    /// The post's first post (an EroScripts post, a creator's post).
+    Post,
+    /// A reply in the post's topic.
+    Reply,
+    /// The site's own still of a scene (SLR, VRBangers, PMVHaven, FapTap).
+    Scene,
+    /// A creator's picture (crate::creators::Person).
+    Creator,
+}
+
+/// One picture of a card: `{url, from}`, the URL the page loads (a host's https picture, or a
+/// relative `frames/…`, `pictures/…` or `thumbs/…` one) and where it comes from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Image {
+    pub url: String,
+    pub from: Origin,
+}
+
+impl Image {
+    pub fn new(url: impl Into<String>, from: Origin) -> Image {
+        Image {
+            url: url.into(),
+            from,
+        }
+    }
+}
+
+impl AsRef<str> for Image {
+    fn as_ref(&self) -> &str {
+        &self.url
+    }
+}
+
+/// A card's pictures in the order it shows them: `frames` first (a card's pictures are mostly
+/// its video's), then `own` (a post's first post's, then its replies'; a scene's stills), less
+/// what `checks` (crate::picture_checks) found useless or repeated, at most MAX_IMAGES. The
+/// creators' pictures come last (crate::creators::Creators::add_people makes room for them).
+pub fn card_images(frames: Vec<Image>, own: &mut Vec<Image>, checks: &Checks) {
+    let mut all = frames;
+    all.append(own);
+    checks.keep(&mut all);
+    all.truncate(MAX_IMAGES);
+    *own = all;
+}
+
 /// An upload's identity: the SHA-1 Discourse puts in its file name (the original and its
 /// optimized copies share it), else the whole URL.
 fn image_key(url: &str) -> &str {
@@ -922,20 +991,36 @@ fn image_key(url: &str) -> &str {
     if hex == 40 { &name[..40] } else { url }
 }
 
-/// The image URLs a state record lists: `images`, else (records from before images were
-/// kept) its single `image`.
-fn record_images(rec: &Value) -> Vec<&str> {
+/// The images a state record lists, with where the topic shows each: `images` (since
+/// eroscripts:scout's IMAGES_VERSION 3 `{url, from: "post" | "reply"}`; before, plain URLs,
+/// all the first post's), else (records from before images were kept) its single `image`.
+pub fn record_images(rec: &Value) -> Vec<(&str, Origin)> {
     match rec.get("images").and_then(Value::as_array) {
-        Some(list) => list.iter().filter_map(Value::as_str).collect(),
+        Some(list) => list
+            .iter()
+            .filter_map(|v| match v {
+                Value::String(url) => Some((url.as_str(), Origin::Post)),
+                Value::Object(o) => Some((
+                    o.get("url")?.as_str()?,
+                    if o.get("from").and_then(Value::as_str) == Some("reply") {
+                        Origin::Reply
+                    } else {
+                        Origin::Post
+                    },
+                )),
+                _ => None,
+            })
+            .collect(),
         None => rec
             .get("image")
             .and_then(Value::as_str)
+            .map(|url| (url, Origin::Post))
             .into_iter()
             .collect(),
     }
 }
 
-/// How many judged posts show each upload (image_key).
+/// How many judged posts show each upload (image_key), first post or reply alike.
 fn image_counts(state: &Value) -> HashMap<&str, usize> {
     let mut counts = HashMap::new();
     for rec in state
@@ -944,7 +1029,10 @@ fn image_counts(state: &Value) -> HashMap<&str, usize> {
         .into_iter()
         .flat_map(|t| t.values())
     {
-        let keys: BTreeSet<&str> = record_images(rec).into_iter().map(image_key).collect();
+        let keys: BTreeSet<&str> = record_images(rec)
+            .into_iter()
+            .map(|(url, _)| image_key(url))
+            .collect();
         for key in keys {
             *counts.entry(key).or_insert(0) += 1;
         }
@@ -953,22 +1041,24 @@ fn image_counts(state: &Value) -> HashMap<&str, usize> {
 }
 
 /// The record's images (record_images): https only, deduped, without uploads that
-/// SHARED_IMAGE_POSTS or more posts show, at most MAX_IMAGES. An empty `images` stays
-/// empty: the scout found nothing worth showing.
-fn images(rec: &Value, shared: &HashMap<&str, usize>) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for url in record_images(rec) {
+/// SHARED_IMAGE_POSTS or more posts show, the first post's before the replies', at most
+/// MAX_IMAGES. An empty `images` stays empty: the scout found nothing worth showing.
+fn images(rec: &Value, shared: &HashMap<&str, usize>) -> Vec<Image> {
+    let mut found = record_images(rec);
+    found.sort_by_key(|(_, from)| *from);
+    let mut out: Vec<Image> = Vec::new();
+    for (url, from) in found {
         if out.len() == MAX_IMAGES {
             break;
         }
         let key = image_key(url);
         if !url.starts_with("https://")
             || shared.get(key).is_some_and(|&n| n >= SHARED_IMAGE_POSTS)
-            || out.iter().any(|u| image_key(u) == key)
+            || out.iter().any(|u| image_key(&u.url) == key)
         {
             continue;
         }
-        out.push(url.to_string());
+        out.push(Image::new(url, from));
     }
     out
 }
@@ -1329,7 +1419,7 @@ mod tests {
                 "source": "eroscripts",
                 "id": 10, "url": "https://discuss.eroscripts.com/t/10", "title": "Ten from state",
                 "author": "a",
-                "images": ["https://x/a.jpg", "https://x/b.jpg", "https://x/c.jpg", "https://x/d.jpg", "https://x/e.jpg"],
+                "images": (["a", "b", "c", "d", "e"].map(|n| json!({"url": format!("https://x/{n}.jpg"), "from": "post"}))),
                 "score": 5.0, "vr": true, "handmadeTwist": true, "videos": 2, "creampie": true,
                 "topTags": [{"tag": "pov", "score": 2.0}, {"tag": "vr", "score": 1.0}, {"tag": "toys", "score": 0.5}],
                 "tags": [{"tag": "pov", "score": 2.0}, {"tag": "vr", "score": 1.0}, {"tag": "toys", "score": 0.5},
@@ -1349,7 +1439,7 @@ mod tests {
         let d = build(&files(), Stack::Flat);
         // Older lists: no tagScores / creampie / images; the single image stands in.
         let c = post(&d, 11);
-        assert_eq!(c.images, ["https://x/only.jpg"]);
+        assert_eq!(c.images, [Image::new("https://x/only.jpg", Origin::Post)]);
         assert_eq!(
             (c.handmade_twist, c.videos, c.creampie, c.vr),
             (false, 1, false, false)
@@ -1418,7 +1508,10 @@ mod tests {
         // The preview stays (once), the logo too; the banner goes.
         assert_eq!(
             images(rec("1"), &shared),
-            [format!("{up}/{preview}.gif"), format!("{up}/{logo}.png")]
+            [
+                Image::new(format!("{up}/{preview}.gif"), Origin::Post),
+                Image::new(format!("{up}/{logo}.png"), Origin::Post)
+            ]
         );
         // Records from before images were kept show their one image unless it's shared;
         // an empty list means the scout found nothing worth showing.
@@ -1427,6 +1520,75 @@ mod tests {
         assert_eq!(
             image_key("https://cdn/x/plain.png"),
             "https://cdn/x/plain.png"
+        );
+        // A reply's banner counts like a first post's: shared by three posts, it goes too.
+        let state = json!({"topics": {
+            "1": {"images": [{"url": format!("{up}/{preview}.gif"), "from": "post"}, {"url": format!("{up}/{banner}.png"), "from": "reply"}]},
+            "2": {"images": [{"url": format!("{up}/{banner}.png"), "from": "reply"}]},
+            "3": {"images": [format!("{up}/{banner}.png")]}
+        }});
+        let shared = image_counts(&state);
+        assert_eq!(
+            images(state.pointer("/topics/1").unwrap(), &shared),
+            [Image::new(format!("{up}/{preview}.gif"), Origin::Post)]
+        );
+    }
+
+    #[test]
+    fn a_card_shows_frames_then_the_first_post_then_replies_then_creators() {
+        // A record since IMAGES_VERSION 3 says where each image is; the first post's come
+        // before the replies' whatever the order saved, and one from before reads as the
+        // first post's.
+        let rec = json!({"images": [
+            {"url": "https://x/r1.jpg", "from": "reply"},
+            {"url": "https://x/p1.jpg", "from": "post"},
+            "https://x/old.jpg",
+            {"url": "http://x/insecure.jpg", "from": "post"},
+            {"url": "https://x/r2.jpg", "from": "reply"},
+            {"from": "post"}, 7
+        ]});
+        let mut own = images(&rec, &HashMap::new());
+        let urls = |v: &[Image]| {
+            v.iter()
+                .map(|i| (i.url.clone(), i.from))
+                .collect::<Vec<_>>()
+        };
+        let p = |u: &str, o| (u.to_string(), o);
+        assert_eq!(
+            urls(&own),
+            [
+                p("https://x/p1.jpg", Origin::Post),
+                p("https://x/old.jpg", Origin::Post),
+                p("https://x/r1.jpg", Origin::Reply),
+                p("https://x/r2.jpg", Origin::Reply)
+            ]
+        );
+        let frames: Vec<Image> = ["25", "50", "75"]
+            .map(|n| Image::new(format!("frames/eroscripts/1/{n}.jpg"), Origin::Frame))
+            .to_vec();
+        let mut checks = Checks::default();
+        checks.pictures.insert(
+            "https://x/p1.jpg".into(),
+            crate::picture_checks::Check {
+                broken: Some("http 404".into()),
+                ..Default::default()
+            },
+        );
+        card_images(frames, &mut own, &checks);
+        // Frames first; the broken one left out; capped at MAX_IMAGES.
+        assert_eq!(
+            urls(&own),
+            [
+                p("frames/eroscripts/1/25.jpg", Origin::Frame),
+                p("frames/eroscripts/1/50.jpg", Origin::Frame),
+                p("frames/eroscripts/1/75.jpg", Origin::Frame),
+                p("https://x/old.jpg", Origin::Post),
+                p("https://x/r1.jpg", Origin::Reply)
+            ]
+        );
+        assert_eq!(
+            serde_json::to_value(&own[3]).unwrap(),
+            json!({"url": "https://x/old.jpg", "from": "post"})
         );
     }
 
@@ -1832,7 +1994,10 @@ mod tests {
         assert_eq!(own.site, "eroscripts");
         assert_eq!(own.runtime_ms, Some(90_000));
         // Only her post's picture: neither her own pictures nor her other posts'.
-        assert_eq!(own.images, ["pictures/ann/es-500.jpg"]);
+        assert_eq!(
+            own.images,
+            [Image::new("pictures/ann/es-500.jpg", Origin::Post)]
+        );
         assert_eq!(d.remaining, plain.remaining + 2);
         // The swiped want counts until it's in the library.
         assert_eq!(d.wanted, plain.wanted + 1);

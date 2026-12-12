@@ -20,6 +20,7 @@ import {
   recordFrames, recordFramesFailed, recentlyFailed, postFramesDir, grabFrames, grabImages, startRangeProxy, httpSource, megaSource, megaRange,
   readerFailure, postFrames, rule34videoPoster, FrameError, FRAME_POINTS, FAILED_RETRY_MS, MAX_FRAME_WIDTH, SHARED_IMAGE_POSTS, FRAMES_WANTED,
   jpegSize, isBlankFrame, FRAMES_FILE, emptyFramesFile, normalizeFramesFile, readFramesFile, writeFramesFile, framesOnDisk, migrateFrames,
+  framePoints, frameShares, frameName, frameVideo, sortFrames, frameSources, wantsMoreFrames, MAX_FRAMES, HOST_DAY_BYTES, addHostBytes, hostShareUsed,
 } from '../../scripts/scout-frames.mjs';
 import { markTopic, emptyScoutState, dropFrameRecords } from '../../scripts/eroscripts-scout-lib.mjs';
 
@@ -151,14 +152,51 @@ describe('frameSource: free sources only', () => {
     const p = frameSource(post({ name: 'VRBANGERS_q_8K_180x180_3dh.mp4', host: 'vrbangers', url: 'https://vrbangers.com/video/queen-of-sticks/', slug: 'queen-of-sticks' }));
     expect(p).toMatchObject({ kind: 'vrbangers-gallery', slug: 'queen-of-sticks' });
   });
-  it('skips archives, posts without a video and unknown hosts', () => {
+  it('hanime1 and iwara: the page, read again with yt-dlp; gofile: the file in its folder', () => {
+    expect(frameSource(post({ name: 'Eve 1080p.mp4', host: 'hanime1', url: 'https://hanime1.me/watch?v=114600', duration: 113.92 })))
+      .toMatchObject({ kind: 'ytdlp', host: 'hanime1', url: 'https://hanime1.me/watch?v=114600', lengthMs: 113_920, layout: 'flat' });
+    expect(frameSource(post({ name: 'Mari 1080p.mp4', host: 'iwara', url: 'https://www.iwara.tv/video/QzR6/mari' })))
+      .toMatchObject({ kind: 'ytdlp', host: 'iwara', lengthMs: 120_000 });
+    const file = { name: 'ivy_SBS_180.mp4', host: 'gofile', url: 'https://store9.gofile.io/download/web/x/ivy_SBS_180.mp4', gofileFolder: '2H8Rlkp4', size: 456 };
+    expect(frameSource({ ...post(file), vr: true })).toMatchObject({ kind: 'gofile', host: 'gofile', file, layout: 'sbs' });
+  });
+  it('skips archives, posts without a video and hosts without a file to read', () => {
     expect(frameSource({ id: 3, scenes: [{ packed: true, video: { name: 'pack.rar', host: 'pixeldrain' } }] })).toEqual({ skip: 'archive' });
     expect(frameSource({ id: 3, scenes: [] })).toEqual({ skip: 'no video' });
+    expect(frameSource(post({ name: 'x 1080p.mp4', host: 'pornhub', url: 'https://www.pornhub.com/view_video.php?viewkey=ph1' }))).toEqual({ skip: 'pornhub' });
     expect(frameSource(post({ name: 'x.mp4', host: 'gofile', url: 'https://gofile.io/d/x' }))).toEqual({ skip: 'gofile' });
   });
   it('the first scene with a video', () => {
     const c = { scenes: [{ packed: true, video: { name: 'a.rar', host: 'mega' } }, { video: { name: 'b.mp4', host: 'mega' } }, { video: { name: 'c.mp4', host: 'mega' } }] };
     expect(frameScene(c).video.name).toBe('b.mp4');
+  });
+  it('every video of a post once, those without a free source left out, at most five', () => {
+    const mega = (name) => ({ video: { name, host: 'mega', url: 'https://mega.nz/folder/X#k' } });
+    const c = { scenes: [
+      mega('a.mp4'), { ...mega('a.mp4'), base: 'the same video for a second script' },
+      { video: { name: 'p 1080p.mp4', host: 'pornhub', url: 'https://www.pornhub.com/view_video.php?viewkey=ph1' } },
+      { packed: true, video: { name: 'pack.rar', host: 'mega' } },
+      mega('b.mp4'), mega('c.mp4'), mega('d.mp4'), mega('e.mp4'), mega('f.mp4'),
+    ] };
+    expect(MAX_FRAMES).toBe(5);
+    expect(frameSources(c).map((p) => p.name)).toEqual(['a.mp4', 'b.mp4', 'c.mp4', 'd.mp4', 'e.mp4']);
+    // The first video can't be read: the post's frames come from the next.
+    expect(frameSources({ scenes: [c.scenes[2], mega('b.mp4')] }).map((p) => p.name)).toEqual(['b.mp4']);
+    expect(frameSources({ scenes: [c.scenes[2]] })).toEqual([]);
+  });
+});
+
+describe('how many frames each video gives', () => {
+  it('three of one video, one of each of three or more, never fewer than three a post', () => {
+    expect(FRAMES_WANTED).toBe(3);
+    expect([1, 2, 3, 4, 5].map(frameShares)).toEqual([[3], [2, 1], [1, 1, 1], [1, 1, 1, 1], [1, 1, 1, 1, 1]]);
+    expect([1, 2, 3].map(framePoints)).toEqual([[50], [33, 67], [25, 50, 75]]);
+    expect(FRAME_POINTS).toEqual([25, 50, 75]);
+  });
+  it('a frame file names its video and its point', () => {
+    expect([frameName(0, 25), frameName(1, 50), frameName(4, 33)]).toEqual(['25.jpg', '2-50.jpg', '5-33.jpg']);
+    expect(['25.jpg', '2-50.jpg', '5-33.jpg', '6-50.jpg', '1-50.jpg', '250.jpg', 'x.jpg', '../25.jpg'].map(frameVideo)).toEqual([0, 1, 4, -1, -1, -1, -1, -1]);
+    expect(sortFrames(['2-50.jpg', '75.jpg', 'notes.txt', '25.jpg', '75.jpg', '3-50.jpg'])).toEqual(['25.jpg', '75.jpg', '2-50.jpg', '3-50.jpg']);
   });
 });
 
@@ -199,11 +237,13 @@ describe('quality choice', () => {
 describe('vrbangersGallery', () => {
   const img = (n) => ({
     permalink: `/uploads/${n}.jpg`,
-    previews: [{ sizeAlias: 'XL', width: 2000, permalink: `/uploads/${n}_XL.jpg` }, { sizeAlias: 'L', width: 1400, permalink: `/uploads/${n}_L.jpg` }, { sizeAlias: 'M', width: 1000, permalink: `/uploads/${n}_M.jpg` }],
+    previews: [{ sizeAlias: 'XL', width: 2000, permalink: `/uploads/${n}_XL.jpg` }, { sizeAlias: 'L', width: 1400, permalink: `/uploads/${n}_L.jpg` }, { sizeAlias: 'M', width: 900, permalink: `/uploads/${n}_M.jpg` }],
   });
   it('three stills spread over the gallery, the largest preview that fits', () => {
+    expect(MAX_FRAME_WIDTH).toBe(960);
     const urls = vrbangersGallery({ galleryImages: Array.from({ length: 12 }, (_, i) => img(i)) });
     expect(urls).toEqual([3, 6, 9].map((n) => `https://content.vrbangers.com/uploads/${n}_M.jpg`));
+    expect(vrbangersGallery({ galleryImages: Array.from({ length: 12 }, (_, i) => img(i)) }, 1)).toEqual(['https://content.vrbangers.com/uploads/6_M.jpg']);
   });
   it('a short gallery whole; without one, the poster', () => {
     expect(vrbangersGallery({ galleryImages: [img(0), img(1)] })).toHaveLength(2);
@@ -257,15 +297,61 @@ describe('which posts get frames', () => {
     expect(usableImages(s.topics[5], counts)).toEqual([up(sha('f'))]);
     expect(usableImages(s.topics[6], counts)).toEqual([up(sha('g'))]);
     expect(imageKey('https://cdn/x/notasha.png')).toBe('https://cdn/x/notasha.png');
+    // Records since IMAGES_VERSION 3 say where each image comes from; a reply's picture three posts show is branding like any other.
+    const named = { topics: {
+      1: { images: [{ url: up(sha('a')), from: 'post' }, { url: up(sha('b')), from: 'reply' }, { url: up(sha('c')), from: 'reply' }] },
+      2: { images: [{ url: up(sha('b')), from: 'reply' }] },
+      3: { images: [up(sha('b'))] },
+    } };
+    expect(usableImages(named.topics[1], imageCounts(named))).toEqual([up(sha('a')), up(sha('c'))]);
   });
 
-  it('picks unswiped posts with fewer than 3 images, no frames, no recent failure, not in the library', () => {
-    expect(FRAMES_WANTED).toBe(3);
+  it('picks every unswiped post without frames or a recent failure, not in the library, however many images it shows', () => {
     const candidates = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].map((id) => cand(id, id));
     const q = framesQueue(candidates, { state: state(), framesFile: framesFile(), swiped: new Set([10, 13]), inLibrary: (c) => c.id === 11, now: NOW });
-    const ids = q.map((x) => x.c.id);
-    // 3: 3 usable images; 7: has frames; 8: failed within 7 days; 10, 13: swiped (left or right); 11: in the library; 12: no state record.
-    expect(ids.sort((a, b) => a - b)).toEqual([1, 2, 4, 5, 6, 9]);
+    // 3: three usable images, frames all the same; 7: one frame, made 13 days ago: read again; 8: failed within 7 days;
+    // 10, 13: swiped (left or right); 11: in the library; 12: no state record.
+    expect(q.map((x) => x.c.id).sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7, 9]);
+    expect(q.filter((x) => x.more).map((x) => x.c.id)).toEqual([7]);
+  });
+
+  it('a post with frames is read again for a video never tried, or weekly while it is short', () => {
+    const one = cand(1, 1);
+    const two = cand(2, 1, { scenes: [{ video: { name: 'a.mp4', host: 'mega' } }, { video: { name: 'b.mp4', host: 'mega' } }] });
+    const at = new Date(NOW - 3600_000).toISOString();
+    const old = new Date(NOW - FAILED_RETRY_MS).toISOString();
+    const three = ['25.jpg', '50.jpg', '75.jpg'];
+    expect(wantsMoreFrames(one, { at: old, files: three }, NOW)).toBe(false);
+    // Short (a poster, a blank frame): again after a week, not before.
+    expect(wantsMoreFrames(one, { at, files: ['25.jpg'] }, NOW)).toBe(false);
+    expect(wantsMoreFrames(one, { at: old, files: ['25.jpg'] }, NOW)).toBe(true);
+    // A record from before frames were spread over a post's videos tried the first only.
+    expect(wantsMoreFrames(two, { at, files: three }, NOW)).toBe(true);
+    expect(wantsMoreFrames(two, { at, files: three, videos: 1 }, NOW)).toBe(true);
+    // Both tried, the second gave none: weekly.
+    expect(wantsMoreFrames(two, { at, files: three, videos: 2 }, NOW)).toBe(false);
+    expect(wantsMoreFrames(two, { at: old, files: three, videos: 2 }, NOW)).toBe(true);
+    expect(wantsMoreFrames(two, { at: old, files: ['33.jpg', '67.jpg', '2-50.jpg'], videos: 2 }, NOW)).toBe(false);
+    // No free source any more: nothing to read.
+    expect(wantsMoreFrames(cand(3, 1, { scenes: [] }), { at: old, files: ['25.jpg'] }, NOW)).toBe(false);
+  });
+
+  it('MEGA and pixeldrain have a share of the day; other hosts none', () => {
+    const file = emptyFramesFile();
+    expect(Object.keys(HOST_DAY_BYTES).sort()).toEqual(['mega', 'pixeldrain']);
+    addHostBytes(file, 'mega', HOST_DAY_BYTES.mega - 1, NOW);
+    addHostBytes(file, 'rule34video', 5e9, NOW);
+    expect(hostShareUsed(file, 'mega', NOW)).toBe(false);
+    addHostBytes(file, 'mega', 1, NOW);
+    expect(hostShareUsed(file, 'mega', NOW)).toBe(true);
+    expect(hostShareUsed(file, 'pixeldrain', NOW)).toBe(false);
+    expect(hostShareUsed(file, 'rule34video', NOW)).toBe(false);
+    expect(file.read).toEqual({ day: '2026-11-14', bytes: { mega: HOST_DAY_BYTES.mega } });
+    // The next day starts at nothing, and the file keeps the count across runs.
+    expect(hostShareUsed(normalizeFramesFile(JSON.parse(JSON.stringify(file))), 'mega', NOW)).toBe(true);
+    expect(hostShareUsed(file, 'mega', NOW + 24 * 3600_000)).toBe(false);
+    addHostBytes(file, 'pixeldrain', 7, NOW + 24 * 3600_000);
+    expect(file.read).toEqual({ day: '2026-11-15', bytes: { pixeldrain: 7 } });
   });
 
   it('a post swiped either way gets none; one not swiped does', () => {
@@ -280,11 +366,12 @@ describe('which posts get frames', () => {
     expect(q.map((x) => x.c.id).sort((a, b) => a - b)).toEqual([7, 8, 9]);
   });
 
-  it('order: no images at all first, then score, then newest; a swipe right no longer goes first', () => {
-    const candidates = [cand(1, 50), cand(2, 1), cand(4, 10), cand(5, 99), cand(6, 99), cand(9, 10)];
+  it('order: the fewest images of its own first, then score, then newest; posts read again last', () => {
+    const candidates = [cand(1, 50), cand(2, 1), cand(3, 100), cand(4, 10), cand(5, 99), cand(6, 99), cand(7, 1000), cand(9, 10)];
     const q = framesQueue(candidates, { state: state(), framesFile: framesFile(), now: NOW });
-    // No images (1, 4, 9: score 50, 10, 10 → 9 newer than 4); then 5, 6 and 2 (score 99, 99, 1; newest first).
-    expect(q.map((x) => x.c.id)).toEqual([1, 9, 4, 6, 5, 2]);
+    // No images (1, 4, 9: score 50, 10, 10 → 9 newer than 4); one image (6, 5, 2: score 99, 99, 1; newest first);
+    // three (3); then 7, which has a frame already.
+    expect(q.map((x) => x.c.id)).toEqual([1, 9, 4, 6, 5, 2, 3, 7]);
     expect(q.find((x) => x.c.id === 5).images).toBe(1);
   });
 
@@ -304,7 +391,7 @@ describe('the frames file', () => {
     expect(recentlyFailed(file.topics[5], t + FAILED_RETRY_MS - 1)).toBe(true);
     expect(recentlyFailed(file.topics[5], t + FAILED_RETRY_MS)).toBe(false);
     recordFrames(file, 5, { source: 'mega: x.mp4', files: ['25.jpg', '75.jpg'], now: t + 1000 });
-    expect(file).toEqual({ version: 1, topics: { 5: { frames: { at: '2026-11-14T00:00:01.000Z', source: 'mega: x.mp4', files: ['25.jpg', '75.jpg'] } } } });
+    expect(file).toEqual({ version: 1, topics: { 5: { frames: { at: '2026-11-14T00:00:01.000Z', source: 'mega: x.mp4', files: ['25.jpg', '75.jpg'], videos: 1 } } } });
     recordFramesFailed(file, 5, 'mega: gone', t + 2000);
     expect(file.topics[5]).toEqual({ framesFailed: { at: '2026-11-14T00:00:02.000Z', reason: 'mega: gone' } });
   });
@@ -539,10 +626,65 @@ describe('paid and quota-counted hosts are never read', () => {
     const r = await postFrames(c, dir, { fetch, run });
     expect(fetched).toEqual(['https://vrbangers.com/video/queen-of-sticks/']);
     expect(inputs).toEqual(['https://content.vrbangers.com/uploads/a.jpg']);
-    expect(r).toMatchObject({ files: ['25.jpg'], source: 'vrbangers: VRBANGERS_q_8K_180x180_3dh.mp4 (scene page stills)', bytes: null });
+    expect(r).toMatchObject({ files: ['25.jpg'], source: 'vrbangers: VRBANGERS_q_8K_180x180_3dh.mp4 (scene page stills)', bytes: 0, videos: 1 });
   });
   it('posts on other hosts are skipped', async () => {
-    expect(await postFrames({ id: 1, scenes: [{ video: { name: 'x.mp4', host: 'gofile' } }] }, tempDir(), {})).toEqual({ skip: 'gofile' });
+    expect(await postFrames({ id: 1, scenes: [{ video: { name: 'x 720p.mp4', host: 'pornhub' } }] }, tempDir(), {})).toEqual({ skip: 'pornhub' });
+  });
+});
+
+describe('frames spread over a post\'s videos (fake runner)', () => {
+  const pd = (id) => ({ video: { name: `${id}.mp4`, host: 'pixeldrain', url: `https://pixeldrain.com/api/file/${id}?download` }, durationMs: 100_000 });
+  /** pixeldrain serving every file but `gone` (HTTP 404), and a runner that writes each frame asked for. */
+  const fakes = (gone = []) => {
+    const any = path.join(tempDir(), 'bytes');
+    fs.writeFileSync(any, Buffer.alloc(4096));
+    const serve = fileFetch(any);
+    const seeks = [];
+    return {
+      seeks,
+      fetch: (url, init) => (gone.some((id) => url.endsWith(`/${id}`)) ? Promise.resolve(new Response(null, { status: 404 })) : serve(url, init)),
+      run: async (cmd, args) => { seeks.push(Number(args[args.indexOf('-ss') + 1])); fs.writeFileSync(args.at(-1), 'jpeg'); return { code: 0 }; },
+    };
+  };
+
+  it('two videos: two frames of the first, one of the second; four videos: one each', async () => {
+    const dir = tempDir();
+    const f = fakes();
+    const r = await postFrames({ id: 1, scenes: [pd('a'), pd('b')] }, dir, f);
+    expect(r).toMatchObject({ files: ['33.jpg', '67.jpg', '2-50.jpg'], source: 'pixeldrain: a.mp4; pixeldrain: b.mp4', videos: 2, error: null, stopHosts: [] });
+    expect(f.seeks).toEqual([33, 67, 50]);
+    expect(fs.readdirSync(dir).sort()).toEqual(['2-50.jpg', '33.jpg', '67.jpg']);
+    const four = await postFrames({ id: 2, scenes: [pd('a'), pd('b'), pd('c'), pd('d')] }, tempDir(), fakes());
+    expect(four.files).toEqual(['50.jpg', '2-50.jpg', '3-50.jpg', '4-50.jpg']);
+  });
+
+  it('a video that can\'t be read: the others give more, so the post still has three', async () => {
+    const f = fakes(['b']);
+    const r = await postFrames({ id: 1, scenes: [pd('a'), pd('b')] }, tempDir(), f);
+    expect(r).toMatchObject({ files: ['33.jpg', '50.jpg', '67.jpg'], videos: 2, error: 'pixeldrain: HTTP 404' });
+    const first = await postFrames({ id: 1, scenes: [pd('a'), pd('b'), pd('c')] }, tempDir(), fakes(['a', 'c']));
+    expect(first.files).toEqual(['2-25.jpg', '2-50.jpg', '2-75.jpg']);
+    // None can: the failure is the post's.
+    await expect(postFrames({ id: 1, scenes: [pd('a'), pd('b')] }, tempDir(), fakes(['a', 'b']))).rejects.toMatchObject({ reason: 'pixeldrain: HTTP 404', stopHosts: [] });
+  });
+
+  it('a post read again keeps what it has and reads only the videos that lack theirs', async () => {
+    const dir = tempDir();
+    for (const n of ['25.jpg', '50.jpg', '75.jpg']) fs.writeFileSync(path.join(dir, n), 'old');
+    const f = fakes();
+    const r = await postFrames({ id: 1, scenes: [pd('a'), pd('b')] }, dir, f, { have: ['25.jpg', '50.jpg', '75.jpg'] });
+    expect(r).toMatchObject({ files: ['25.jpg', '50.jpg', '75.jpg', '2-50.jpg'], source: 'pixeldrain: b.mp4', videos: 2 });
+    expect(f.seeks).toEqual([50]);
+    expect(fs.readFileSync(path.join(dir, '25.jpg'), 'utf8')).toBe('old');
+  });
+
+  it('a host that is stopped isn\'t read: its video waits, the post isn\'t done', async () => {
+    const mega = { video: { name: 'm.mp4', host: 'mega', url: 'https://mega.nz/file/x#k' }, durationMs: 100_000 };
+    const File = { fromURL: () => { throw new Error('MEGA must not be read'); } };
+    const r = await postFrames({ id: 1, scenes: [pd('a'), mega] }, tempDir(), { ...fakes(), File, stopped: new Map([['mega', 'today\'s share is read']]) });
+    expect(r).toMatchObject({ files: ['33.jpg', '50.jpg', '67.jpg'], videos: 1 });
+    await expect(postFrames({ id: 2, scenes: [mega] }, tempDir(), { File, stopped: new Set(['mega']) })).rejects.toMatchObject({ stopHost: true });
   });
 });
 
@@ -565,13 +707,16 @@ describe('rule34video poster when its frames fail', () => {
     expect(calls).toHaveLength(1);
     expect(calls[0][calls[0].indexOf('-i') + 1]).toBe('https://rule34video.com/contents/videos_screenshots/4104000/4104690/preview.jpg');
     expect(calls[0][calls[0].indexOf('-headers') + 1]).toContain('Referer: https://rule34video.com/');
-    expect(r).toEqual({ files: ['25.jpg'], source: 'rule34video: Lara 360p.mp4 (poster; frames failed: rule34video: rule34video: HTTP 403 for https://rule34video.com/video/4104690/lara-croft-doggy/)', bytes: null });
+    expect(r).toEqual({
+      files: ['25.jpg'], source: 'rule34video: Lara 360p.mp4 (poster; frames failed: rule34video: HTTP 403 for https://rule34video.com/video/4104690/lara-croft-doggy/)',
+      bytes: 0, read: {}, videos: 1, stopHosts: [], error: null,
+    });
     expect(fs.readdirSync(dir)).toEqual(['25.jpg']);
   });
   it('the poster failing too: the frames failure is thrown', async () => {
     const run = async () => ({ code: 1, stdout: '', stderr: 'HTTP error 404 Not Found\n', timedOut: false });
     await expect(postFrames(c, tempDir(), { rule34video: page403, run }))
-      .rejects.toMatchObject({ reason: 'rule34video: rule34video: HTTP 403 for https://rule34video.com/video/4104690/lara-croft-doggy/' });
+      .rejects.toMatchObject({ reason: 'rule34video: HTTP 403 for https://rule34video.com/video/4104690/lara-croft-doggy/' });
   });
 });
 
@@ -661,6 +806,66 @@ describe.skipIf(!hasFfmpeg)('real ffmpeg on a generated video', () => {
     }
     await expect(megaSource({ url: 'u', remote: 'gone.mp4', File: { fromURL: () => ({ directory: true, children: [], loadAttributes: async () => {} }) } }))
       .rejects.toMatchObject({ reason: 'mega: gone.mp4 is gone' });
+  });
+
+  it('hanime1 and iwara: the lowest quality worth reading of the files yt-dlp finds, with its headers', async () => {
+    const referer = { Referer: 'https://hanime1.me/', 'User-Agent': 'yt-dlp' };
+    const asked = [];
+    const ytdlp = {
+      hanime1: { formats: async (url) => { asked.push(url); return [
+        { id: '2', url: 'https://vdownload.hembed.com/1-1080p.mp4', headers: referer, height: 1080 },
+        { id: '0', url: 'https://vdownload.hembed.com/1-720p.mp4', headers: referer, height: 720 },
+        { id: '1', url: 'https://vdownload.hembed.com/1-480p.mp4', headers: referer, height: 480 },
+      ]; } },
+      // iwara's upload names no height: the named ones are tried first.
+      iwara: { formats: async () => [
+        { id: 'Source', url: 'https://hime.iwara.tv/source.mp4', headers: {}, height: 0 },
+        { id: '540', url: 'https://hime.iwara.tv/540.mp4', headers: {}, height: 540 },
+        { id: '360', url: 'https://hime.iwara.tv/360.mp4', headers: {}, height: 360 },
+      ] },
+    };
+    const log = [];
+    const deps = { ytdlp, fetch: fileFetch(video, { log }) };
+    const h = { id: 20, vr: false, scenes: [{ video: { name: 'Eve 1080p.mp4', host: 'hanime1', url: 'https://hanime1.me/watch?v=114600', duration: 10 } }] };
+    const r = await postFrames(h, path.join(work, 'hanime1'), deps);
+    expect(r).toMatchObject({ files: ['25.jpg', '50.jpg', '75.jpg'], source: 'hanime1: Eve 1080p.mp4 (480p)', videos: 1, error: null });
+    expect(r.read.hanime1).toBeGreaterThan(0);
+    expect(asked).toEqual(['https://hanime1.me/watch?v=114600']);
+    expect(log.every((l) => l.url === 'https://vdownload.hembed.com/1-480p.mp4' && l.headers.Referer === 'https://hanime1.me/')).toBe(true);
+    expect(look(path.join(work, 'hanime1', '50.jpg')).width).toBe(640);
+    log.length = 0;
+    const i = { id: 21, vr: false, scenes: [{ video: { name: 'Mari 1080p.mp4', host: 'iwara', url: 'https://www.iwara.tv/video/QzR6/mari' }, durationMs: 10_000 }] };
+    const ri = await postFrames(i, path.join(work, 'iwara'), deps);
+    expect(ri).toMatchObject({ files: ['25.jpg', '50.jpg', '75.jpg'], source: 'iwara: Mari 1080p.mp4 (540p)' });
+    expect(new Set(log.map((l) => l.url))).toEqual(new Set(['https://hime.iwara.tv/540.mp4']));
+    // A video that needs a login (ytdlp-hosts siteError) is the post's failure.
+    const login = { iwara: { formats: async () => { throw Object.assign(new Error('iwara: needs a login (private video): https://www.iwara.tv/video/QzR6/mari'), { status: 401 }); } } };
+    await expect(postFrames(i, path.join(work, 'iwara-login'), { ytdlp: login })).rejects.toMatchObject({ reason: 'iwara: needs a login (private video): https://www.iwara.tv/video/QzR6/mari', stopHost: false });
+  });
+
+  it('gofile: the file listed again, then ranges of the guest account\'s download', async () => {
+    const size = fs.statSync(video).size;
+    const file = { name: 'clip_180_LR.mp4', host: 'gofile', url: 'https://store9.gofile.io/download/web/x/clip_180_LR.mp4', gofileFolder: 'F0lder', size };
+    const ranges = [];
+    const listed = [];
+    const serve = fileFetch(video);
+    const gofile = {
+      fresh: async (f) => { listed.push(f.gofileFolder); return { ...f }; },
+      stream: async (f, { range }) => { ranges.push(range); return serve(f.url, { headers: { Range: range } }); },
+    };
+    const c = { id: 22, vr: true, scenes: [{ video: file, durationMs: 10_000 }] };
+    const r = await postFrames(c, path.join(work, 'gofile'), { gofile, fetch: () => { throw new Error('gofile is read through its host only'); } });
+    expect(r).toMatchObject({ files: ['25.jpg', '50.jpg', '75.jpg'], source: 'gofile: clip_180_LR.mp4', videos: 1 });
+    expect(listed).toEqual(['F0lder']);
+    expect(ranges.length).toBeGreaterThan(0);
+    expect(ranges.every((x) => /^bytes=\d+-\d+$/.test(x))).toBe(true);
+    // One eye of the side-by-side picture.
+    expect(look(path.join(work, 'gofile', '50.jpg')).width).toBe(320);
+    // The file left its folder: the post's failure. gofile refusing its listings: gofile is left for the run.
+    const gone = { fresh: async () => { throw Object.assign(new Error('gofile: clip_180_LR.mp4 is gone from F0lder'), { status: 404 }); } };
+    await expect(postFrames(c, path.join(work, 'gofile-gone'), { gofile: gone })).rejects.toMatchObject({ reason: 'gofile: clip_180_LR.mp4 is gone from F0lder', stopHost: false });
+    const refused = { fresh: async () => { throw new Error('gofile: listing refused (HTTP 403); gofile skipped for this run'); } };
+    await expect(postFrames(c, path.join(work, 'gofile-refused'), { gofile: refused })).rejects.toMatchObject({ stopHost: true, stopHosts: ['gofile'] });
   });
 });
 

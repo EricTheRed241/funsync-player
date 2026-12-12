@@ -98,10 +98,11 @@ impl Checks {
         }
     }
 
-    /// Leave out of a card's `images` the useless ones and those the same as one kept before.
-    pub fn keep(&self, images: &mut Vec<String>) {
+    /// Leave out of a card's `images` (URLs, or anything that is one: crate::deck::Image) the
+    /// useless ones and those the same as one kept before.
+    pub fn keep<T: AsRef<str>>(&self, images: &mut Vec<T>) {
         let mut kept: Vec<&Check> = Vec::new();
-        images.retain(|url| match self.pictures.get(url) {
+        images.retain(|url| match self.pictures.get(url.as_ref()) {
             None => true,
             Some(c) if c.useless() || kept.iter().any(|k| same_picture(k, c)) => false,
             Some(c) => {

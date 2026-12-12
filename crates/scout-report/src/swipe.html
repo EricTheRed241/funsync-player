@@ -79,6 +79,12 @@ a:hover { text-decoration: underline; }
 .dots { position: absolute; top: 8px; left: 10px; right: 10px; display: flex; gap: 4px; }
 .dots span { flex: 1; height: 3px; border-radius: 2px; background: rgba(255,255,255,.35); box-shadow: 0 0 2px rgba(0,0,0,.5); }
 .dots span.on { background: #fff; }
+/* Where the shown picture comes from (the deck's `images[].from`): a small badge in its top-right corner, under the
+   dots, away from the creators' chips (bottom-left); its title names the source. */
+.from { position: absolute; top: 16px; right: 10px; z-index: 2; width: 28px; height: 28px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.55); color: #fff;
+  box-shadow: 0 1px 4px rgba(0,0,0,.4); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
+.from svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 /* The creators in a card: her picture as a round portrait and her name, over the image's bottom-left corner; a tap
    shows that picture in the gallery. */
 .people { position: absolute; left: 10px; bottom: 10px; max-width: calc(100% - 20px); z-index: 2; display: flex;
@@ -554,7 +560,7 @@ function heatStrip(heat) {
 function libraryCardNode(c, isTop) {
   const media = el('div', { class: 'media' });
   if (c.images && c.images.length) {
-    const img = el('img', { alt: '', draggable: 'false', decoding: 'async', src: c.images[0] });
+    const img = el('img', { alt: '', draggable: 'false', decoding: 'async', src: c.images[0].url });
     img.addEventListener('error', () => { media.classList.remove('loading'); media.classList.add('broken'); });
     img.addEventListener('load', () => media.classList.remove('loading', 'broken'));
     if (!img.complete) media.classList.add('loading');
@@ -700,14 +706,42 @@ function showSideImage(sideEl, s, delta) {
   preload(imgs[(s.shown + 1) % imgs.length]);
 }
 
+// A picture's source (`images[].from`, deck.rs Origin): its icon (inline SVG, 24 × 24 grid) and what its tooltip says.
+const PICTURE_FROM = {
+  frame: ['<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 9.5h4M3 14.5h4M17 9.5h4M17 14.5h4"/>', () => 'Frame of the video'],
+  post: ['<path d="M6 3h8l4 4v14H6z"/><path d="M9 11h6M9 15h6"/>', () => "From the post"],
+  reply: ['<path d="M4 5h16v11H10l-5 4v-4H4z"/><path d="M8 9h8M8 12h5"/>', () => 'From a reply in the topic'],
+  scene: ['<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-8 8"/>', (c) => `${sourceName(c)}'s own still`],
+  creator: ['<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/>', () => "Creator's picture"],
+};
+
+/** The badge naming where picture `pic` of card `c` comes from, or null (unknown source). */
+function fromNode(c, pic) {
+  const known = pic && PICTURE_FROM[pic.from];
+  if (!known) return null;
+  const label = known[1](c);
+  const n = el('span', { class: 'from', title: label, 'aria-label': label, role: 'img' });
+  n.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${known[0]}</svg>`;
+  return n;
+}
+
+/** Show picture `pic` of card `c` in `media` (its <img> and source badge). */
+function showPicture(c, media, img, pic) {
+  img.src = pic.url;
+  media.querySelector(':scope > .from')?.remove();
+  const badge = fromNode(c, pic);
+  if (badge) media.append(badge);
+}
+
 /** A card's creators (`people`): a chip each, her picture and name; a tap shows her picture (see drag). */
 function peopleChips(c, isTop) {
   const imgs = c.images || [];
   const people = c.people || [];
   if (!people.length) return null;
+  const at = (p) => imgs.findIndex((x) => x.url === p.picture);
   return el('div', { class: 'people' }, people.map((p) => el('div', {
-    class: isTop && imgs[image] === p.picture ? 'person on' : 'person',
-    'data-image': imgs.indexOf(p.picture),
+    class: isTop && at(p) === image ? 'person on' : 'person',
+    'data-image': at(p),
     title: p.name + ' · ' + p.pictureSource,
   }, el('img', { alt: '', draggable: 'false', decoding: 'async', src: p.picture }), el('span', {}, p.name))));
 }
@@ -727,7 +761,7 @@ function dotsNode(n, on) {
  *  is left. deck:pictures (picture_checks.rs) takes the ones it finds broken off the deal. */
 function dropPicture(c, media, img, isTop) {
   const imgs = c.images || [];
-  const i = imgs.indexOf(img.getAttribute('src'));
+  const i = imgs.findIndex((x) => x.url === img.getAttribute('src'));
   if (i < 0 || imgs.length < 2) {
     media.classList.remove('loading');
     media.classList.add('broken');
@@ -736,12 +770,12 @@ function dropPicture(c, media, img, isTop) {
   imgs.splice(i, 1);
   const shown = isTop ? (image > i ? image - 1 : image) % imgs.length : 0;
   if (isTop) image = shown;
-  img.src = imgs[shown];
+  showPicture(c, media, img, imgs[shown]);
   media.classList.toggle('loading', !img.complete);
   media.querySelector(':scope > .dots')?.remove();
   if (imgs.length > 1) media.append(dotsNode(imgs.length, shown));
   for (const p of media.querySelectorAll('.person')) {
-    p.dataset.image = imgs.indexOf(p.querySelector('img').getAttribute('src'));
+    p.dataset.image = imgs.findIndex((x) => x.url === p.querySelector('img').getAttribute('src'));
     p.classList.toggle('on', isTop && Number(p.dataset.image) === shown);
   }
 }
@@ -753,11 +787,14 @@ function cardNode(c, isTop) {
   const media = el('div', { class: 'media' });
   if (imgs.length) {
     // The shown picture outranks the lookahead's (set before src, so the fetch starts with it).
-    const img = el('img', { alt: '', draggable: 'false', decoding: 'async', fetchpriority: isTop ? 'high' : null, src: imgs[isTop ? image : 0] });
+    const pic = imgs[isTop ? image : 0];
+    const img = el('img', { alt: '', draggable: 'false', decoding: 'async', fetchpriority: isTop ? 'high' : null, src: pic.url });
     img.addEventListener('error', () => dropPicture(c, media, img, isTop));
     img.addEventListener('load', () => media.classList.remove('loading', 'broken'));
     if (!img.complete) media.classList.add('loading');
     media.append(img);
+    const badge = fromNode(c, pic);
+    if (badge) media.append(badge);
     if (imgs.length > 1) media.append(dotsNode(imgs.length, isTop ? image : 0));
   } else {
     media.append(el('div', { class: 'none' }, 'No image'));
@@ -1046,16 +1083,25 @@ function renderQuota(d) {
 
 // @preload.js
 
-// The lookahead (picturePreloader above): the top card's next picture, then the first picture
-// of each of the next PRELOAD_CARDS cards, PRELOAD_PARALLEL at a time.
-const PRELOAD_CARDS = 5;
-const PRELOAD_PARALLEL = 2;
+// The lookahead (picturePreloader above), PRELOAD_PARALLEL at a time: the top card's next
+// picture, the first picture of each of the next PRELOAD_CARDS cards, then the second picture
+// of the next PRELOAD_SECOND. Cards' pictures are card-sized (frames and deck:pictures' copies
+// of the hosts' pictures, `frames/…`, `thumbs/…`: median 30–50 KB, so 12 cards ahead is about
+// 0.6 MB); a host's picture without a copy yet is the original (GIFs run 2–8 MB) and is
+// fetched only PRELOAD_FULL_CARDS cards ahead, so a phone never pulls more than ~30 MB ahead.
+const PRELOAD_CARDS = 12;
+const PRELOAD_SECOND = 4;
+const PRELOAD_FULL_CARDS = 3;
+const PRELOAD_PARALLEL = 3;
 const preloader = picturePreloader(PRELOAD_PARALLEL);
+/** A host's picture at full size (no card-sized copy yet): an absolute URL. */
+const isFullSize = (url) => /^https?:/i.test(url || '');
 
-/** A card's first pictures: a duplicate pair's two sides', else its own first. */
-function firstImages(c) {
-  if (isPair(c)) return [c.left, c.right].map((s) => s.image || (s.frames || [])[0]);
-  return [(c.images || [])[0]];
+/** A card's `n`-th pictures (0: first): a duplicate pair's two sides' first ones, else its own. */
+function cardPictures(c, n = 0) {
+  if (isPair(c)) return n ? [] : [c.left, c.right].map((s) => s.image || (s.frames || [])[0]);
+  const pic = (c.images || [])[n];
+  return pic ? [pic.url] : [];
 }
 
 /** Fetch `url` next (the picture a tap shows next). */
@@ -1066,8 +1112,10 @@ function preload(url) {
 /** Line up the lookahead for the queue as it is now. */
 function planPreload() {
   const urls = [];
-  if (queue[0] && !isPair(queue[0])) urls.push((queue[0].images || [])[image + 1]);
-  for (const c of queue.slice(1, 1 + PRELOAD_CARDS)) urls.push(...firstImages(c));
+  if (queue[0] && !isPair(queue[0])) urls.push(((queue[0].images || [])[image + 1] || {}).url);
+  const next = queue.slice(1, 1 + PRELOAD_CARDS);
+  next.forEach((c, i) => urls.push(...cardPictures(c).filter((u) => i < PRELOAD_FULL_CARDS || !isFullSize(u))));
+  next.slice(0, PRELOAD_SECOND).forEach((c, i) => urls.push(...cardPictures(c, 1).filter((u) => i < PRELOAD_FULL_CARDS || !isFullSize(u))));
   preloader.plan(urls);
 }
 
@@ -1341,12 +1389,12 @@ function showImage(i) {
   if (!node) return;
   const media = node.querySelector('.media');
   const img = media.querySelector(':scope > img');
-  img.src = imgs[image];
+  showPicture(c, media, img, imgs[image]);
   media.classList.remove('broken');
   media.classList.toggle('loading', !img.complete);
   node.querySelectorAll('.dots span').forEach((d, j) => d.classList.toggle('on', j === image));
   node.querySelectorAll('.person').forEach((p) => p.classList.toggle('on', Number(p.dataset.image) === image));
-  preload(imgs[(image + 1) % imgs.length]);
+  preload(imgs[(image + 1) % imgs.length].url);
 }
 
 function threshold() {
@@ -1629,7 +1677,8 @@ function more() {
     // Free space: thumbnails come from the app's backend, on the host this page was reached on.
     if (d.backendPort) backendPort = d.backendPort;
     for (const c of d.cards) {
-      if (isLibrary(c)) c.images = c.thumb && backendPort ? [`${location.protocol}//${location.hostname}:${backendPort}${c.thumb}`] : [];
+      // A library video's own thumbnail, in the deck's picture shape (no source badge: it's the video's).
+      if (isLibrary(c)) c.images = c.thumb && backendPort ? [{ url: `${location.protocol}//${location.hostname}:${backendPort}${c.thumb}`, from: 'library' }] : [];
       if (isPair(c)) {
         for (const s of [c.left, c.right]) s.image = s.thumb && backendPort ? `${location.protocol}//${location.hostname}:${backendPort}${s.thumb}` : null;
       }

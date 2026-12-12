@@ -685,8 +685,10 @@ export async function judgePost(t, data, { vr = false, libraryVideos = [], linke
   const planning = { scripts: own.files.filter((f) => /\.funscript$/i.test(f.name)), vr, libraryVideos, scriptMs };
   let plan = await planWithStreams({ ...planning, videos: own.files.filter((f) => isVideoName(f.name)) });
   const packed = plan.scenes.length ? [] : archiveScenes(own.files);
+  let loaded = null;
   if (plan.open.length && !packed.length && !hostDown) {
-    const replies = replyLinkPosts(await loadReplies(), { author, firstHtml: cooked });
+    loaded = await loadReplies();
+    const replies = replyLinkPosts(loaded, { author, firstHtml: cooked });
     for (const mine of [true, false]) {
       if (!plan.open.length) break;
       const videos = [];
@@ -699,7 +701,7 @@ export async function judgePost(t, data, { vr = false, libraryVideos = [], linke
       if (videos.length) plan = await fillFromReplies(plan, { ...planning, videos, unnamed: mine, title: t.title });
     }
   }
-  return { ok: true, first, author, scenes: plan.scenes.length ? plan.scenes : packed, inLibrary: plan.inLibrary, dropped: plan.dropped, hosts: [...hosts], hostDown };
+  return { ok: true, first, author, scenes: plan.scenes.length ? plan.scenes : packed, inLibrary: plan.inLibrary, dropped: plan.dropped, hosts: [...hosts], hostDown, replies: loaded };
 }
 
 /** For logs: `video from reply #4 by Mira` / `videos from replies #4 by Mira, #9 by Rook`; '' when every scene's video is the first post's. */
@@ -1101,11 +1103,20 @@ export function needsJudging(state, topic, rules = RULES_VERSION) {
 export const POST_INFO_KEYS = ['title', 'author', 'created', 'bumped', 'image', 'images', 'imagesVersion'];
 
 /**
- * How post images are picked (postImages in shared/eroscripts-api.js): records with
- * another `imagesVersion` are read again by `--titles`. 2 (2026-11-13): no linked
+ * How post images are picked (postImages in shared/eroscripts-api.js): waiting posts' records
+ * with another `imagesVersion` are read again by `--titles`. 2 (2026-11-13): no linked
  * buttons, banners, heatmaps or stickers; replies' images too; up to GALLERY_KEEP kept.
+ * 3 (2026-12-12): each image says where the topic shows it (`{url, from: 'post' | 'reply'}`;
+ * before, a plain URL, read as the first post's: imageUrl, imageFrom), replies after the first
+ * post's; no avatars, forum UI images or quoted posts' pictures; the reply pages a scan reads
+ * for video links count too.
  */
-export const IMAGES_VERSION = 2;
+export const IMAGES_VERSION = 3;
+
+/** A state record image's URL: `{url, from}`, or the plain URL of records from before IMAGES_VERSION 3. */
+export const imageUrl = (img) => (typeof img === 'string' ? img : typeof img?.url === 'string' ? img.url : null);
+/** Where the topic shows a state record's image: `'post'` (also every image of an older record) or `'reply'`. */
+export const imageFrom = (img) => (img?.from === 'reply' ? 'reply' : 'post');
 /**
  * Images kept per post: more than the deck shows (5), so it can still fill a card after
  * leaving out uploads that many posts share (signatures, logos; crates/scout-report deck.rs).
@@ -1146,11 +1157,13 @@ export function markTopic(state, id, verdict, now = Date.now(), rules = RULES_VE
 /**
  * A post's title, author (the first post's), creation and last-activity dates and
  * image (absolute URL), from what a feed lists (`t`) and its topic payload (`data`,
- * api.getTopicData), whichever has each; `images` (up to GALLERY_KEEP absolute URLs:
- * postImages in shared/eroscripts-api.js) and `imagesVersion` only from the payload,
- * `images` `[]` when it has none worth showing, both null without a payload.
+ * api.getTopicData), whichever has each; `images` (up to GALLERY_KEEP `{url, from}`:
+ * postImages in shared/eroscripts-api.js, the first post's before the replies') and
+ * `imagesVersion` only from the payload, `images` `[]` when it has none worth showing, both
+ * null without a payload. `replies`: the topic's replies when the scan read them
+ * (judgePost's `replies`), so pictures on the pages after the payload count too.
  */
-export function postInfo(t, data = null) {
+export function postInfo(t, data = null, replies = null) {
   const image = t?.image || data?.image_url || null;
   return {
     title: t?.title || data?.title || null,
@@ -1158,23 +1171,25 @@ export function postInfo(t, data = null) {
     created: t?.created || data?.created_at || null,
     bumped: t?.bumped || data?.bumped_at || null,
     image: image && !/^https?:\/\//.test(image) ? `https://discuss.eroscripts.com${image}` : image,
-    images: data ? postImages(data, GALLERY_KEEP) : null,
+    images: data ? postImages(data, GALLERY_KEEP, replies) : null,
     imagesVersion: data ? IMAGES_VERSION : null,
   };
 }
 
 /**
  * Judged posts `--titles` reads again: those without a title (judged before verdicts kept
- * one) or without `images` picked the current way (IMAGES_VERSION); posts found gone are
- * left out. The `first` ids (the waiting candidates, in their order) come first, the rest
+ * one) or without `images`, and of the `first` ids (the waiting candidates, in their order:
+ * the posts whose pictures show) also those whose images weren't picked the current way
+ * (IMAGES_VERSION); posts found gone are left out. The `first` ids come first, the rest
  * newest first.
  *
  * @param {object} state scan state
  * @param {number[]} [first]
  */
 export function topicsMissingInfo(state, first = []) {
-  const missing = (t) => t && !t.gone && (!t.title || !Array.isArray(t.images) || t.imagesVersion !== IMAGES_VERSION);
-  const lead = [...new Set(first)].filter((id) => missing(state.topics[id]));
+  const missing = (t) => t && !t.gone && (!t.title || !Array.isArray(t.images));
+  const stale = (t) => t && !t.gone && t.imagesVersion !== IMAGES_VERSION;
+  const lead = [...new Set(first)].filter((id) => missing(state.topics[id]) || stale(state.topics[id]));
   const leadSet = new Set(lead);
   const rest = Object.entries(state.topics)
     .filter(([id, t]) => missing(t) && !leadSet.has(Number(id)))

@@ -19,7 +19,9 @@
 //! (the deck keeps them parsed between requests and reads one again when it changes,
 //! crate::cache; the Duplicates tab also reads `scene-frame-cache.json`, `scene-probe-cache.json`,
 //! `vr-dims-cache.json` and `eroscripts-links.json`), and serves the scouts' preview frames
-//! (`scout-frames/`) and the creators' pictures (`creator-pictures/`, crate::creator_pictures).
+//! (`scout-frames/`), the creators' pictures (`creator-pictures/`, crate::creator_pictures) and
+//! the card-sized copies of the hosts' pictures deck:pictures makes (`deck-thumbs/`,
+//! crate::thumbs).
 //! The only files it writes are the deck's swipes, one per source:
 //! `eroscripts-scout-swipes.json`, `slr-scout-swipes.json`, `vrb-scout-swipes.json`,
 //! `pmvhaven-scout-swipes.json` and `faptap-scout-swipes.json` (which the scouts' `--fetch`
@@ -51,6 +53,7 @@ pub mod server;
 pub mod slr_queue;
 pub mod summary;
 pub mod swipes;
+pub mod thumbs;
 
 use std::ffi::OsString;
 use std::io::Write;
