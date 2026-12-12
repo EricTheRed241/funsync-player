@@ -634,10 +634,11 @@ mod tests {
         lib.blocking_write().lib_mut("customThumbnails")[&path] =
             json!({"type": "image", "imagePath": wrong, "source": "eroscripts"});
         lib.blocking_write().lib_mut("scriptTags")[&path] = json!({"topicId": 2});
-        let video: Video = serde_json::from_value(json!({"id": "x", "name": "v", "path": path, "ext": ".mp4",
-            "funscriptPath": null, "fuzzyMatched": false, "subtitlePath": null, "variants": [], "axes": [],
+        let video: Video =
+            serde_json::from_value(json!({"id": "x", "name": "v", "path": path, "ext": ".mp4",
+            "funscriptPath": null, "fuzzyMatched": false, "variants": [], "axes": [],
             "sourceName": "s", "dateAdded": 0.0, "size": 0}))
-        .unwrap();
+            .unwrap();
         let summary = batch(
             &lib,
             std::slice::from_ref(&video),

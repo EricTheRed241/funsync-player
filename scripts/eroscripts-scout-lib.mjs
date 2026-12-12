@@ -47,6 +47,10 @@
 //     within its cap. Previews and trailers never.
 //   • Single-axis scenes get generated twist / roll / pitch companions after
 //     download (scripts/upgrade-multi-axis.mjs); hand-made axes always win.
+//   • Subtitle files a post offers (.srt, .vtt, .ass, .ssa) pair with their
+//     scene by name (pairSubtitles) and download with it, under the names
+//     the library reads (subtitleTargets); a post with subtitles gets back
+//     what its JAV tags cost (subtitleScore).
 
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -54,9 +58,10 @@ import { currentFavourite, favouriteIn } from './scout-live.mjs';
 import { fold as foldName, isDistinctive, isNoiseWord, titleWords, titlesMatch } from './scene-dedupe-lib.mjs';
 import {
   ANIMATION_TAGS, BLOCKED_CREATORS, BLOCKED_TAGS, BLOCKED_TITLE, COMPILATION_TITLE, EXCLUDED_TEXT, FEED_BACKFILL_SINCE, FEED_TAGS, FLAT_MAX_HEIGHT,
-  MIN_VIDEO_MS, MUSIC_TAGS, NON_POV_TAGS, PMV_TAGS, PMV_TITLE, POV_TAGS, POV_TITLE, SEARCH_FEEDS, SFW_TAGS, VR_MAX_FPS, VR_MAX_HEIGHT,
+  MIN_VIDEO_MS, MUSIC_TAGS, NON_POV_TAGS, PMV_TAGS, PMV_TITLE, POV_TAGS, POV_TITLE, SEARCH_FEEDS, SFW_TAGS, SUBTITLE_LANGUAGES, VR_MAX_FPS,
+  VR_MAX_HEIGHT,
 } from '../shared/content-preferences.js';
-import { isHentaiOnly, lessPreferred, candidateScore, hasHandmadeTwist, inTagGroup, postTagScores } from '../shared/preference-score.js';
+import { isHentaiOnly, lessPreferred, candidateScore, hasHandmadeTwist, hasSubtitles, inTagGroup, postTagScores, subtitleScore } from '../shared/preference-score.js';
 import { canonicalArtist } from '../shared/artist-playlists.js';
 import { computeBins } from '../shared/heatmap-strip.js';
 import { capBytes, durationMatches, PMVHAVEN_HOST, RULE34VIDEO_HOST, rule34videoPosterUrl, safeName, STEM_BYTES } from './stream-hosts.mjs';
@@ -71,7 +76,9 @@ const { postImages } = createRequire(import.meta.url)('../shared/eroscripts-api.
 
 // The ranking (shared/preference-score.js, shared with the app's library
 // score) is part of this module's API for the scouts.
-export { candidateScore, effectiveTagScores, hasFeet, hasHandmadeTwist, hasMonster, isHentaiOnly, lessPreferred, scoreCandidate } from '../shared/preference-score.js';
+export {
+  candidateScore, effectiveTagScores, hasFeet, hasHandmadeTwist, hasMonster, hasSubtitles, isHentaiOnly, lessPreferred, scoreCandidate, subtitleScore,
+} from '../shared/preference-score.js';
 // So are artist aliases (shared/artist-playlists.js, ARTIST_ALIASES).
 export { canonicalArtist };
 
@@ -298,7 +305,7 @@ export function archiveScenes(files) {
 /**
  * The scenes in an unpacked archive (`files`: every file in it, `{name,
  * path, size}`), planned like a post's files (planScenes): scripts paired
- * with videos, axes from their names.
+ * with videos, axes from their names, subtitle files on their scenes.
  *
  * @param {{name: string, path: string, size?: number}[]} files
  * @param {{vr?: boolean}} [o]
@@ -308,6 +315,7 @@ export function unpackedScenes(files, { vr = false } = {}) {
   return planScenes({
     scripts: local.filter((f) => /\.funscript$/i.test(f.name)),
     videos: local.filter((f) => isVideoName(f.name)),
+    subtitles: local.filter((f) => isSubtitleName(f.name)),
     vr,
   }).scenes;
 }
@@ -397,6 +405,159 @@ export function videoPreference(name, size, vr) {
   return score + Math.min((size || 0) / 1e10, 1);
 }
 
+// ── Subtitles ───────────────────────────────────────────────────────────
+
+/** Subtitle files the scout takes: SubRip and WebVTT as they are, ASS / SSA converted to SubRip at the fetch. */
+export const SUBTITLE_EXT_RE = /\.(srt|vtt|ass|ssa)$/i;
+export const isSubtitleName = (name) => SUBTITLE_EXT_RE.test(String(name || ''));
+
+/** Every spelling of a language (SUBTITLE_LANGUAGES: code and aliases, lower case) → its code. */
+const LANGUAGE_OF = new Map(SUBTITLE_LANGUAGES.flatMap((l) => [l.code, ...l.aliases].map((a) => [a.toLowerCase(), l.code])));
+const spellings = (min) => [...LANGUAGE_OF.keys()].filter((a) => a.length >= min).sort((a, b) => b.length - a.length).join('|');
+const SUB_WORD = '(?:[ _-]?sub(?:s|bed|titles?)?)?';
+// `Scene.en`, `Scene [ENG]`, `Scene (English subs)`; three letters or more also after `_` or `-` (`Scene_eng`), a
+// spelled-out language also as a last word (`Scene - Japanese`; never `Day Spa` as Spanish).
+const LANGUAGE_TAIL = new RegExp(`^(.+?)(?:\\.(${spellings(2)})|[ _.-]*[\\[(](${spellings(2)})${SUB_WORD}[\\])]|[_-](${spellings(3)})${SUB_WORD}|[ _-]+(${spellings(4)})${SUB_WORD})$`, 'i');
+// `ENG Sub Scene`, `[JP] Subtitles - Scene`.
+const LANGUAGE_HEAD = new RegExp(`^[\\[(]?(${spellings(2)})[\\])]?[ _.-]*sub(?:s|titles?)?[\\])]?[ _.-]+(.+)$`, 'i');
+
+// A post's words before a subtitle link that name its language: `ENG Sub`, `English subtitles`, `Subtitles (JP)`.
+const LABEL_LANGUAGE = new RegExp(`(?:^|[^\\p{L}\\p{N}])(?:(${spellings(2)})[ _-]*sub(?:s|bed|titles?)?|sub(?:s|titles?)?[ :_-]*[\\[(]?(${spellings(2)}))(?![\\p{L}\\p{N}])`, 'iu');
+
+/** The language a post's words before a subtitle link name (`label`: `KR Sub`), else ''. */
+export function labelLanguage(label) {
+  const m = String(label || '').match(LABEL_LANGUAGE);
+  return m ? LANGUAGE_OF.get((m[1] || m[2]).toLowerCase()) : '';
+}
+
+/** A language code's name (`en` → `English`); null for an unknown or missing code. */
+export function languageName(code) {
+  return SUBTITLE_LANGUAGES.find((l) => l.code === code)?.name ?? null;
+}
+
+/**
+ * `Scene.en.srt` → `{ base: 'Scene', lang: 'en', ext: 'srt' }`: a subtitle file's scene name, its
+ * language code (SUBTITLE_LANGUAGES; '' when the name gives none) and its type. The language is a
+ * dot suffix (`.en`, `.eng`, `.zh-cn`), a bracketed or trailing word (`[ENG]`, `_eng`,
+ * ` - Japanese subs`) or a leading `ENG Sub …`. A video extension left inside the base is dropped.
+ * null for anything that isn't a subtitle file.
+ */
+export function subtitleParts(name) {
+  const m = String(name || '').match(/^(.*)\.(srt|vtt|ass|ssa)$/i);
+  if (!m) return null;
+  const ext = m[2].toLowerCase();
+  const clean = (s) => s.replace(VIDEO_EXT_RE, '').trim();
+  const tail = m[1].match(LANGUAGE_TAIL);
+  if (tail) return { base: clean(tail[1]), lang: LANGUAGE_OF.get((tail[2] || tail[3] || tail[4] || tail[5]).toLowerCase()), ext };
+  const head = m[1].match(LANGUAGE_HEAD);
+  if (head) return { base: clean(head[2]), lang: LANGUAGE_OF.get(head[1].toLowerCase()), ext };
+  return { base: clean(m[1]), lang: '', ext };
+}
+
+/** Which of two subtitle files of one language to keep: SubRip, then WebVTT, then the ones to convert. */
+const SUBTITLE_TYPES = ['srt', 'vtt', 'ass', 'ssa'];
+
+/**
+ * `scenes` with each of the post's subtitle `files` on its scene (`subtitles`: the file plus
+ * `lang`, its language code or ''), paired by name the way scripts are (matchScore against the
+ * scene's video and its script base, the best scene winning). The language is the name's
+ * (subtitleParts), else the post's words before its link (`label`, labelLanguage); a name that is
+ * the scene's whole name has none of its own (`Hot Japanese.srt` beside `Hot Japanese.mp4`). `lone`: the post has one
+ * scene and nothing else, so it takes subtitles whose names say nothing (`subs.srt`). Per scene one
+ * file per language, SubRip before WebVTT before ASS / SSA, then the first listed (list the
+ * author's uploads first); the scene's subtitles come in language order, the unnamed one first.
+ * Packed scenes take none: theirs are inside the archive (unpackedScenes).
+ *
+ * @param {object[]} scenes planScenes' scenes
+ * @param {{name: string}[]} files the post's subtitle files
+ * @param {{lone?: boolean}} [o]
+ */
+export function pairSubtitles(scenes, files, { lone = false } = {}) {
+  const open = scenes.filter((sc) => !sc.packed);
+  const found = new Map();
+  const score = (sc, base) => Math.max(matchScore(base, sc.video.name), matchScore(base, sc.base));
+  for (const f of files) {
+    const p = subtitleParts(f.name);
+    if (!p) continue;
+    const whole = f.name.replace(SUBTITLE_EXT_RE, '');
+    let { lang } = p;
+    let scene = open.find((sc) => score(sc, whole) === 1);
+    if (scene) lang = '';
+    else {
+      let top = 0;
+      for (const sc of open) {
+        const m = score(sc, p.base);
+        if (m > top) { top = m; scene = sc; }
+      }
+      if (!scene && lone && open.length === 1) [scene] = open;
+    }
+    if (!scene) continue;
+    lang ||= labelLanguage(f.label);
+    const byLang = found.get(scene) || new Map();
+    const had = byLang.get(lang);
+    if (!had || SUBTITLE_TYPES.indexOf(p.ext) < SUBTITLE_TYPES.indexOf(subtitleParts(had.name).ext)) byLang.set(lang, { ...f, lang });
+    found.set(scene, byLang);
+  }
+  return scenes.map((sc) => (found.has(sc)
+    ? { ...sc, subtitles: [...found.get(sc).values()].sort((a, b) => a.lang.localeCompare(b.lang)) }
+    : sc));
+}
+
+/**
+ * Where a scene's subtitles go next to its video `<stem>.<ext>`, under the names the library scan
+ * pairs: one subtitle is `<stem>.srt`; several keep their language, `<stem>.<lang>.srt` (the one
+ * without a language `<stem>.srt`). WebVTT keeps `.vtt`; ASS / SSA become `.srt` (`convert` true:
+ * saved as `raw` first, then converted).
+ *
+ * @param {string} stem the video's name on disk without its extension
+ * @param {{name: string, lang?: string}[]} [subtitles] the scene's `subtitles` (pairSubtitles)
+ * @returns {{file: object, lang: string, name: string, convert: boolean, raw: string}[]}
+ */
+export function subtitleTargets(stem, subtitles = []) {
+  return subtitles.map((file) => {
+    const ext = subtitleParts(file.name)?.ext || 'srt';
+    const lang = file.lang || '';
+    const base = subtitles.length > 1 && lang ? `${stem}.${lang}` : stem;
+    const convert = ext === 'ass' || ext === 'ssa';
+    return { file, lang, name: `${base}.${ext === 'vtt' ? 'vtt' : 'srt'}`, convert, raw: `${base}.${ext}` };
+  });
+}
+
+/**
+ * Save a fetched scene's subtitles into its folder `dir` (`targets`: subtitleTargets), one after
+ * another: `download(file, dest)` brings a file, `convert(src, dest)` turns ASS / SSA into SubRip
+ * (ffmpeg) and `remove(path)` deletes the converted original. A subtitle that can't be
+ * downloaded or converted is left out and reported; it never fails the scene.
+ *
+ * @returns {Promise<{saved: {file: string, lang: string}[], failed: {name: string, error: string}[]}>}
+ */
+export async function saveSubtitles(targets, dir, { download, convert, remove }) {
+  const saved = [];
+  const failed = [];
+  for (const t of targets) {
+    try {
+      if (t.convert) {
+        const raw = path.join(dir, t.raw);
+        await download(t.file, raw);
+        try { await convert(raw, path.join(dir, t.name)); } finally { await remove(raw); }
+      } else {
+        await download(t.file, path.join(dir, t.name));
+      }
+      saved.push({ file: t.name, lang: t.lang });
+    } catch (err) {
+      failed.push({ name: t.file.name, error: String(err?.message || err) });
+    }
+  }
+  return { saved, failed };
+}
+
+/** For the fetch log: ` + subtitles (en, ja)`, ` + subtitles`, ` (subtitle X.ass failed: why)`; '' for a scene without any. */
+export function subtitleNote({ saved, failed }) {
+  const langs = saved.map((s) => s.lang).filter(Boolean);
+  return (saved.length ? ` + subtitles${langs.length ? ` (${langs.join(', ')})` : ''}` : '')
+    + failed.map((f) => ` (subtitle ${f.name} failed: ${f.error})`).join('');
+}
+
 // ── Scene plan ──────────────────────────────────────────────────────────
 
 /**
@@ -414,17 +575,20 @@ export function videoPreference(name, size, vr) {
  * that names the post (`title`).
  * Handy-only scripts are ignored. `open` lists the sets (by base) left
  * without a video: no scene, and not in the library either.
+ * `subtitles` (the post's subtitle files) go on their scenes (pairSubtitles;
+ * a post that is one script set and one scene takes unnamed ones too).
  *
  * @param {object} o
  * @param {{name: string}[]} o.scripts
  * @param {{name: string, size?: number}[]} o.videos
+ * @param {{name: string}[]} [o.subtitles]
  * @param {boolean} [o.vr]
  * @param {string[]} [o.libraryVideos] coreName of every library video
  * @param {boolean} [o.unnamed]
  * @param {string} [o.title] the post's title
  * @returns {{scenes: {base, axes: string[], scripts: object[], video: object, match: number}[], inLibrary: number, open: string[]}}
  */
-export function planScenes({ scripts, videos, vr = false, libraryVideos = [], unnamed = true, title = '' }) {
+export function planScenes({ scripts, videos, subtitles = [], vr = false, libraryVideos = [], unnamed = true, title = '' }) {
   const groups = new Map();
   for (const f of scripts) {
     const p = scriptParts(f.name);
@@ -473,7 +637,11 @@ export function planScenes({ scripts, videos, vr = false, libraryVideos = [], un
     const axes = [...new Set(g.files.map((f) => f.axis).filter(Boolean))].sort();
     scenes.push({ base: g.base, axes, scripts: g.files, video, match: top });
   }
-  return { scenes, inLibrary, open: withMain.filter((g) => !taken.has(g)).map((g) => g.base) };
+  return {
+    scenes: subtitles.length ? pairSubtitles(scenes, subtitles, { lone: withMain.length === 1 && scenes.length === 1 }) : scenes,
+    inLibrary,
+    open: withMain.filter((g) => !taken.has(g)).map((g) => g.base),
+  };
 }
 
 /** Hosts whose "files" are a streaming site's video page in one quality (scripts/stream-hosts.mjs, scripts/vrbangers-host.mjs, scripts/slr-host.mjs, scripts/pornhub-host.mjs, scripts/ytdlp-hosts.mjs). */
@@ -660,6 +828,8 @@ export async function topicReplies(api, pacer, topicId, data) {
  * everyone else's, whose video must name the script set (or, when the post has one set, the post's title) or,
  * a streaming page, fit its length. Scripts never come from replies, and a reply video that fails the checks
  * is ignored. A reply's video carries `fromReply` (post number) and `replyBy` (poster), its scene `fromReply`.
+ * Subtitle files (isSubtitleName) among the first post's files and the files of the replies read go on their
+ * scenes (pairSubtitles; a reply's with `fromReply`), the first post's before a reply's of the same language.
  *
  * @param {{tags?: string[], title?: string}} t the listed post
  * @param {object} data topic payload (api.getTopicData), first post present
@@ -685,6 +855,7 @@ export async function judgePost(t, data, { vr = false, libraryVideos = [], linke
   const planning = { scripts: own.files.filter((f) => /\.funscript$/i.test(f.name)), vr, libraryVideos, scriptMs };
   let plan = await planWithStreams({ ...planning, videos: own.files.filter((f) => isVideoName(f.name)) });
   const packed = plan.scenes.length ? [] : archiveScenes(own.files);
+  const subtitles = own.files.filter((f) => isSubtitleName(f.name));
   if (plan.open.length && !packed.length && !hostDown) {
     const replies = replyLinkPosts(await loadReplies(), { author, firstHtml: cooked });
     for (const mine of [true, false]) {
@@ -694,12 +865,16 @@ export async function judgePost(t, data, { vr = false, libraryVideos = [], linke
         const got = await linkedFiles(reply.html, reply);
         for (const h of got.hosts) hosts.add(h);
         hostDown ||= got.hostDown;
-        for (const f of got.files) if (isVideoName(f.name)) videos.push({ ...f, fromReply: reply.number, replyBy: reply.by });
+        for (const f of got.files) {
+          if (isVideoName(f.name)) videos.push({ ...f, fromReply: reply.number, replyBy: reply.by });
+          else if (isSubtitleName(f.name)) subtitles.push({ ...f, fromReply: reply.number, replyBy: reply.by });
+        }
       }
       if (videos.length) plan = await fillFromReplies(plan, { ...planning, videos, unnamed: mine, title: t.title });
     }
   }
-  return { ok: true, first, author, scenes: plan.scenes.length ? plan.scenes : packed, inLibrary: plan.inLibrary, dropped: plan.dropped, hosts: [...hosts], hostDown };
+  const scenes = pairSubtitles(plan.scenes, subtitles, { lone: plan.scenes.length === 1 && !plan.inLibrary && !plan.open.length });
+  return { ok: true, first, author, scenes: scenes.length ? scenes : packed, inLibrary: plan.inLibrary, dropped: plan.dropped, hosts: [...hosts], hostDown };
 }
 
 /** For logs: `video from reply #4 by Mira` / `videos from replies #4 by Mira, #9 by Rook`; '' when every scene's video is the first post's. */
@@ -922,14 +1097,17 @@ export function scriptFileName(stem, axis) {
  * scout (crates/pmvhaven-scout) knows the library has that video; a Pornhub,
  * hanime1 or iwara one keeps its page, title and height under the host's name. A video
  * that came from a reply keeps the reply's post number and poster
- * (`fromReply`, `replyBy`).
+ * (`fromReply`, `replyBy`). `subtitles`: the subtitle files saved with it
+ * (saveSubtitles: `{file, lang}`, the language code or ''), which the
+ * library scan reads for a subtitle whose name carries no language.
  *
  * @param {object} c candidate (post)
  * @param {object} video the scene's video file (`sc.video`)
  * @param {string} file the video's name on disk
  * @param {string} at ISO time
+ * @param {{file: string, lang: string}[]} [subtitles]
  */
-export function sceneSidecar(c, video, file, at) {
+export function sceneSidecar(c, video, file, at, subtitles = []) {
   const posterUrl = video.host === RULE34VIDEO_HOST ? rule34videoPosterUrl(video.url) : null;
   return {
     topicId: c.id, url: c.url, title: c.title, author: c.author, tags: c.tags,
@@ -946,6 +1124,7 @@ export function sceneSidecar(c, video, file, at) {
     ...(video.host === HANIME1_HOST || video.host === IWARA_HOST ? { [video.host]: { url: video.url, title: video.title, height: video.height } } : {}),
     ...(posterUrl ? { posterUrl } : {}),
     ...(video.fromReply ? { fromReply: video.fromReply, replyBy: video.replyBy } : {}),
+    ...(subtitles.length ? { subtitles } : {}),
     at,
   };
 }
@@ -1415,13 +1594,17 @@ export function nextFetchUnit(pending, { running = [], parallel = 1, slots = HOS
 
 /**
  * A candidate scored under `scoring` (candidateScore), with what the scout report's deck shows of it:
- * `tagScores` (its tags that score, postTagScores) and `creampie` (in the Creampie group of
- * TAG_SCORE_GROUPS, as the score counts it). Lists saved before 2026-12-12 carry `axisType`
+ * `tagScores` (its tags that score, postTagScores), `creampie` (in the Creampie group of
+ * TAG_SCORE_GROUPS, as the score counts it) and, for a post with subtitles (hasSubtitles),
+ * `subtitleScore` (the score's `subtitles` part, subtitleScore). Lists saved before 2026-12-12 carry `axisType`
  * ("multi" for any hand-made axis or a packed archive); nothing reads it (hasHandmadeTwist
  * looks at the scenes' axes), so it is dropped here.
  */
-export function scoredCandidate({ axisType: _old, ...c }, scoring = {}) {
-  return { ...c, score: candidateScore(c, scoring), tagScores: postTagScores(c.tags, scoring.tagScores), creampie: inTagGroup(c, 'Creampie') };
+export function scoredCandidate({ axisType: _old, subtitleScore: _was, ...c }, scoring = {}) {
+  return {
+    ...c, score: candidateScore(c, scoring), tagScores: postTagScores(c.tags, scoring.tagScores), creampie: inTagGroup(c, 'Creampie'),
+    ...(hasSubtitles(c) ? { subtitleScore: subtitleScore(c, scoring.tagScores) } : {}),
+  };
 }
 
 /**

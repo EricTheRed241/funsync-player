@@ -18,7 +18,8 @@ function isAppleDoubleSidecar(name) {
 // Axis suffixes the scan pairs as companions (`Title.twist.funscript`).
 const AXIS_SUFFIXES = new Set(['surge','sway','twist','roll','pitch','vib','lube','pump','suction','valve']);
 const VIDEO_EXTS = ['.mp4', '.m4v', '.mkv', '.webm', '.avi', '.mov', '.mp3', '.wav', '.ogg', '.flac', '.m4a'];
-// Not paired by the scan; rejected-videos.js deletes them with their video.
+// Not paired by the scan; rejected-videos.js deletes them with their video
+// (`<stem>.srt` and per language `<stem>.<lang>.srt`).
 const SUBTITLE_EXTS = ['.srt', '.vtt'];
 
 const SILENT_LOG = { info() {}, warn() {} };

@@ -11,11 +11,12 @@
 // FFM) and the user changes them per tag (`library.tagScores`, set from the
 // web remote's Tags view); the favourite artist bonus is
 // RANKING.favouriteArtist or the user's `library.favouriteArtistScore`
-// (favourite-artists.js). Callers pass both in (`scoring`).
+// (favourite-artists.js). Callers pass both in (`scoring`). Subtitles give
+// back the negative scores of the SUBTITLE_OFFSET_TAGS (subtitleScore).
 
 import {
-  FEET_TAGS, FEET_TITLE, FFM_TAGS, FFM_TITLE, FLAT_HENTAI_TAGS, MONSTER_TAGS, MONSTER_TITLE, RANKING, TAG_SCORE_GROUPS, THREE_D_TAGS, THREE_D_TITLE,
-  WEREWOLF_TOKEN,
+  FEET_TAGS, FEET_TITLE, FFM_TAGS, FFM_TITLE, FLAT_HENTAI_TAGS, MONSTER_TAGS, MONSTER_TITLE, RANKING, SUBTITLE_OFFSET_TAGS, SUBTITLE_TAGS,
+  TAG_SCORE_GROUPS, THREE_D_TAGS, THREE_D_TITLE, WEREWOLF_TOKEN,
 } from './content-preferences.js';
 
 /** Tag scores run from -TAG_SCORE_MAX to +TAG_SCORE_MAX in TAG_SCORE_STEP steps (server copy: prefs/score.rs). */
@@ -190,6 +191,40 @@ export function hasHandmadeTwist(c) {
 }
 
 /**
+ * True when a post (or saved candidate, or library scene) has subtitles: a
+ * subtitle file (`subtitles` true, or one of its scenes lists some:
+ * `scenes[].subtitles`, the scout's pairing) or one of SUBTITLE_TAGS.
+ *
+ * @param {{subtitles?: boolean, scenes?: {subtitles?: object[]}[], tags?: string[]}} c
+ */
+export function hasSubtitles(c) {
+  return c?.subtitles === true
+    || (c?.scenes || []).some((sc) => sc.subtitles?.length > 0)
+    || (Array.isArray(c?.tags) ? c.tags : []).some((t) => SUBTITLE_TAGS.has(tagKey(t)));
+}
+
+/**
+ * The `subtitles` part of the score: for a post with subtitles
+ * (hasSubtitles), minus the sum of the negative scores of its
+ * SUBTITLE_OFFSET_TAGS (each distinct tag at its effectiveTagScores score),
+ * so subtitles cancel what those tags cost and nothing more: 0 without
+ * subtitles, without such a tag, or when the user scores the tag 0 or up.
+ *
+ * @param {object} c see hasSubtitles
+ * @param {Object<string, number>} [tagScores] `library.tagScores`
+ */
+export function subtitleScore(c, tagScores) {
+  if (!hasSubtitles(c)) return 0;
+  const effective = effectiveTagScores(tagScores);
+  const tags = new Set((Array.isArray(c.tags) ? c.tags : []).map(tagKey));
+  let lost = 0;
+  for (const tag of new Set(SUBTITLE_OFFSET_TAGS.map(tagKey))) {
+    if (tags.has(tag) && effective[tag] < 0) lost += effective[tag];
+  }
+  return 0 - lost;
+}
+
+/**
  * The RANKING part of the score (everything but the tags); higher downloads
  * first. A favourite gets `favouriteScore` (the favourite artist bonus) on top;
  * a hand-made twist gets RANKING.multiAxis.
@@ -211,7 +246,7 @@ export function scoreCandidate({ vr = false, artistInLibrary = false, handmadeTw
  * The hand-made twist comes from its scenes' axes (hasHandmadeTwist), never
  * from a saved label. Monster / feet / FFM named outside the tags come from
  * its title or the first-post flags saved with it (`monster`, `feet`, `ffm`).
- * Two decimals.
+ * Subtitles add subtitleScore. Two decimals.
  *
  * @param {object} c
  * @param {{tagScores?: Object<string, number>, favouriteScore?: number}} [scoring]
@@ -227,5 +262,5 @@ export function candidateScore(c, { tagScores, favouriteScore = RANKING.favourit
     monster: named.monster || !!c.monster,
     feet: named.feet || !!c.feet,
     ffm: named.ffm || !!c.ffm,
-  })).toFixed(2);
+  }) + subtitleScore(c, tagScores)).toFixed(2);
 }

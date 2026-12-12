@@ -79,12 +79,22 @@ function recordRejection(userDataDir, entry) {
   fs.renameSync(tmp, target);
 }
 
-/** File names that belong to `videoName`: itself, its scripts, axes and subtitles. */
+/** File names that belong to `videoName`: itself, its scripts, axes and subtitles (those named per language, `<stem>.<lang>.srt`, by isLanguageSubtitle). */
 function companionNames(videoName) {
   const stem = videoName.slice(0, -path.extname(videoName).length);
   const names = [videoName, `${stem}.funscript`, ...SUBTITLE_EXTS.map((ext) => stem + ext)];
   for (const axis of AXIS_SUFFIXES) names.push(`${stem}.${axis}.funscript`, `${stem}.generated.${axis}.funscript`);
   return new Set(names.map(fold));
+}
+
+const LANGUAGES = new Set(require('./content-preferences.json').subtitleLanguages.flatMap((l) => [l.code, ...l.aliases]));
+
+/** True for `<stem>.<language>.<srt|vtt>` of the video `videoName` (the scout's names for a scene's subtitles in several languages). */
+function isLanguageSubtitle(name, videoName) {
+  const stem = fold(videoName.slice(0, -path.extname(videoName).length));
+  const n = fold(name);
+  const ext = SUBTITLE_EXTS.find((e) => n.endsWith(e));
+  return !!ext && n.startsWith(`${stem}.`) && LANGUAGES.has(n.slice(stem.length + 1, -ext.length));
 }
 
 /**
@@ -136,7 +146,8 @@ function deleteRejectedVideo(videoPath, { sources, userDataDir, now = Date.now()
   try { names = fs.readdirSync(dir); } catch { return { deleted: [], removedDirs: [] }; }
   const wanted = companionNames(path.basename(resolved));
   // A versioned generated companion (`.generated-v3.`) counts as `.generated.`.
-  const hits = names.filter((n) => !isAppleDoubleSidecar(n) && wanted.has(fold(n.replace(/\.generated-v\d+\./i, '.generated.'))));
+  const hits = names.filter((n) => !isAppleDoubleSidecar(n)
+    && (wanted.has(fold(n.replace(/\.generated-v\d+\./i, '.generated.'))) || isLanguageSubtitle(n, path.basename(resolved))));
   if (!hits.some((n) => fold(n) === fold(path.basename(resolved)))) return { deleted: [], removedDirs: [] };
 
   const readSidecar = (name) => {

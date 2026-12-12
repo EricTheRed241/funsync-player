@@ -26,11 +26,15 @@
 //!   puts the median scene (~700 favourites, 742 scenes on 2026-11-13) near
 //!   0.5, the 90th percentile (~3000) at 2, and the cap (3) at 4500, which
 //!   only the top ~7 % reach. 2D hentai never applies to SLR's live action.
+//! - **Subtitles** (subtitleScore): a candidate with subtitles (a subtitle
+//!   file is known, `subtitles`, or one of `subtitleTags` is among its tags)
+//!   gets back the negative scores of its `subtitleOffsetTags` (jav,
+//!   japanese), so subtitles cancel what those tags cost and never more.
 //! - **Extras** (`slrScout.bonuses`): a hand-made script, PMV, compilation.
 //!
 //! `scoreParts` names each non-zero part: `vr`, `artistInLibrary`,
 //! `favourite`, `multiAxis`, `likes`, `tag:<tag>` (each counted tag),
-//! `named:<group>`, `handmadeScript`, `pmv`, `compilation`. Two decimals.
+//! `named:<group>`, `subtitles`, `handmadeScript`, `pmv`, `compilation`. Two decimals.
 
 use crate::library::{self, UserConfig};
 use crate::prefs::{Prefs, TagGroup};
@@ -115,6 +119,9 @@ pub struct Candidate<'a> {
     /// and axes nobody has read don't count.
     pub handmade_twist: bool,
     pub likes: f64,
+    /// A subtitle file is known for it (the forum's `subtitles` tag counts
+    /// without this).
+    pub subtitles: bool,
 }
 
 pub struct Scorer {
@@ -280,6 +287,26 @@ impl Scorer {
         parts
     }
 
+    /// The `subtitles` part (subtitleScore): with subtitles (`file`, or one
+    /// of `subtitleTags` among `tags`), minus the sum of the negative scores
+    /// of the `subtitleOffsetTags` among `tags`; 0 otherwise.
+    pub fn subtitle_score(&self, tags: &[String], file: bool) -> f64 {
+        let keys: HashSet<String> = tags.iter().map(|t| tag_key(t)).collect();
+        let among = |list: &[String]| -> HashSet<String> {
+            list.iter()
+                .map(|t| tag_key(t))
+                .filter(|t| keys.contains(t))
+                .collect()
+        };
+        if !file && among(&self.prefs.subtitle_tags).is_empty() {
+            return 0.0;
+        }
+        0.0 - among(&self.prefs.subtitle_offset_tags)
+            .iter()
+            .map(|t| self.score_of(t).min(0.0))
+            .sum::<f64>()
+    }
+
     /// The shared score's parts (candidateScore), `likes` on the scale
     /// `likes_per` (RANKING.likesPer for EroScripts likes).
     pub fn shared_parts(&self, c: &Candidate, likes_per: f64) -> Vec<(String, f64)> {
@@ -299,6 +326,7 @@ impl Scorer {
         add("favourite", c.favourite, self.favourite_score);
         add("multiAxis", c.handmade_twist, r.multi_axis);
         add("likes", true, r.likes_max.min(c.likes / likes_per));
+        add("subtitles", true, self.subtitle_score(c.tags, c.subtitles));
         parts.extend(self.tag_parts(c.tags, c.title));
         parts
     }
@@ -322,6 +350,8 @@ impl Scorer {
             // No script's axes are read at scan time, so no twist is known.
             handmade_twist: false,
             likes: s.favorites as f64,
+            // SLR lists no subtitle files.
+            subtitles: false,
         };
         let scout = &self.prefs.slr_scout;
         let mut parts = self.shared_parts(&c, scout.popularity_per);
@@ -424,6 +454,7 @@ mod tests {
                     favourite: fav,
                     handmade_twist: twist,
                     likes,
+                    subtitles: false,
                 },
                 20.0,
             )
@@ -481,6 +512,89 @@ mod tests {
     const JS_CASE_2: f64 = 8.0;
     const JS_CASE_3: f64 = 9.25;
     const JS_CASE_4: f64 = 0.0;
+
+    // Parity with candidateScore's `subtitles` part (subtitleScore in
+    // shared/preference-score.js): the expected numbers were computed by
+    // running the JS functions on the same candidates (node, 2026-12-12; a
+    // subtitle file = a scene with `subtitles`).
+    #[test]
+    fn subtitles_match_candidate_score() {
+        let scores = json!({"pov": 2.5, "reverse-cowgirl": 3, "anal": -1, "big-tits": -0.5,
+            "cumshot": 0.5, "creampie": "2.2", "feet": -2, "jav": -1, "japanese": -2});
+        let case = |s: &Scorer, tags: &[&str], vr, ail, likes: f64, file| {
+            let tags = strings(tags);
+            let c = Candidate {
+                tags: &tags,
+                title: "A title",
+                vr,
+                artist_in_library: ail,
+                likes,
+                subtitles: file,
+                ..Default::default()
+            };
+            let part = s
+                .shared_parts(&c, 20.0)
+                .into_iter()
+                .find(|(name, _)| name == "subtitles")
+                .map(|(_, v)| v);
+            (s.candidate_score(&c, 20.0), part)
+        };
+        let s = scorer(json!({"library": {"tagScores": scores}}), &[]);
+        // JS: candidateScore({tags, vr: true, likes: 37, scenes: [{subtitles: [{…}]}]}, scoring)
+        assert_eq!(
+            case(
+                &s,
+                &["jav", "japanese", "creampie", "pov"],
+                true,
+                false,
+                37.0,
+                true
+            ),
+            (9.35, Some(3.0))
+        );
+        assert_eq!(
+            case(&s, &["jav", "anal"], false, false, 5.0, true),
+            (-0.75, Some(1.0))
+        );
+        // No JAV tag: nothing to give back, and no part.
+        assert_eq!(
+            case(&s, &["creampie", "feet"], false, true, 0.0, true),
+            (2.0, None)
+        );
+        // The forum's `subtitles` tag counts like a file; without either, the tags cost.
+        assert_eq!(
+            case(
+                &s,
+                &["JAV", "Japanese", "subtitles"],
+                false,
+                false,
+                100.0,
+                false
+            ),
+            (3.0, Some(3.0))
+        );
+        assert_eq!(
+            case(&s, &["jav", "japanese"], false, false, 100.0, false),
+            (0.0, None)
+        );
+        // The user scores jav up: only japanese is given back, never a penalty.
+        let s = scorer(
+            json!({"library": {"tagScores": {"jav": 1, "japanese": -2}}}),
+            &[],
+        );
+        assert_eq!(
+            case(
+                &s,
+                &["jav", "japanese", "creampie", "pov"],
+                true,
+                false,
+                37.0,
+                true
+            ),
+            (8.85, Some(2.0))
+        );
+        assert_eq!(s.subtitle_score(&strings(&["jav"]), true), 0.0);
+    }
 
     #[test]
     fn a_spelling_pair_counts_once() {

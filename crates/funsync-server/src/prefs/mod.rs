@@ -499,8 +499,7 @@ mod tests {
     fn refresh_runs_only_after_a_complete_scan() {
         let v: Video =
             serde_json::from_value(json!({"id": "x", "name": "n", "path": "/L/A/s/v.mp4",
-            "ext": ".mp4", "funscriptPath": null, "fuzzyMatched": false, "subtitlePath": null,
-            "variants": [], "axes": [], "sourceName": "s", "dateAdded": 0.0, "size": 0,
+            "ext": ".mp4", "funscriptPath": null, "fuzzyMatched": false, "variants": [], "axes": [], "sourceName": "s", "dateAdded": 0.0, "size": 0,
             "eroscripts": {"topicId": 5, "url": null, "tags": ["creampie", "monster"]}}))
             .unwrap();
         let mut snap = Snapshot {

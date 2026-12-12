@@ -775,10 +775,11 @@ pub(crate) mod tests {
     }
 
     fn video(path: &str, poster: Option<&str>) -> Video {
-        let mut v: Video = serde_json::from_value(json!({"id": "x", "name": "n", "path": path, "ext": ".mp4",
-            "funscriptPath": null, "fuzzyMatched": false, "subtitlePath": null, "variants": [], "axes": [],
+        let mut v: Video =
+            serde_json::from_value(json!({"id": "x", "name": "n", "path": path, "ext": ".mp4",
+            "funscriptPath": null, "fuzzyMatched": false, "variants": [], "axes": [],
             "sourceName": "s", "dateAdded": 0.0, "size": 0}))
-        .unwrap();
+            .unwrap();
         v.eroscripts = poster.map(|p| crate::scan::EroscriptsRef {
             topic_id: json!(7),
             url: None,

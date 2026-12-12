@@ -775,6 +775,44 @@ async fn script(
     }
 }
 
+/// WebVTT → SRT: the cues numbered, `.` → `,` in their timings (hours added,
+/// cue settings dropped); the header, notes, styles and regions left out.
+pub fn vtt_to_srt(vtt: &str) -> String {
+    fn stamp(t: &str) -> String {
+        let t = t.replace('.', ",");
+        if t.matches(':').count() == 1 {
+            format!("00:{t}")
+        } else {
+            t
+        }
+    }
+    let text = vtt.trim_start_matches('\u{feff}').replace("\r\n", "\n");
+    let mut out = String::new();
+    let mut n = 0;
+    for block in text.split("\n\n") {
+        let lines: Vec<&str> = block.lines().collect();
+        let Some(at) = lines.iter().position(|l| l.contains("-->")) else {
+            continue;
+        };
+        let Some((start, rest)) = lines[at].split_once("-->") else {
+            continue;
+        };
+        let end = rest.split_whitespace().next().unwrap_or_default();
+        n += 1;
+        out.push_str(&format!(
+            "{n}\n{} --> {}\n",
+            stamp(start.trim()),
+            stamp(end)
+        ));
+        for l in &lines[at + 1..] {
+            out.push_str(l);
+            out.push('\n');
+        }
+        out.push('\n');
+    }
+    out
+}
+
 /// SRT → WebVTT: a header, and `,` → `.` in the cue timings.
 pub fn srt_to_vtt(srt: &str) -> String {
     let mut out = String::from("WEBVTT\n\n");
@@ -793,25 +831,51 @@ pub fn srt_to_vtt(srt: &str) -> String {
     out
 }
 
+#[derive(Deserialize)]
+struct SubtitleQuery {
+    track: Option<usize>,
+    format: Option<String>,
+}
+
+const VTT_TYPE: &str = "text/vtt; charset=utf-8";
+const SRT_TYPE: &str = "application/x-subrip; charset=utf-8";
+
+/// One of the video's subtitles (`track`: its place in the scan's list, the
+/// first when left out) as WebVTT, the one format browsers read, or with
+/// `format=srt` as SubRip, which HereSphere reads (srt / ssa / ass, no
+/// WebVTT). A file in the other format is converted on the way out.
 async fn subtitle(
     State(st): State<Arc<AppState>>,
     UrlPath(id): UrlPath<String>,
+    Query(q): Query<SubtitleQuery>,
     req: Request,
 ) -> Response {
-    let Some(p) = st.video(&id).await.and_then(|v| v.subtitle_path) else {
+    let track = q.track.unwrap_or(0);
+    let Some(p) = st
+        .video(&id)
+        .await
+        .and_then(|v| v.subtitles.into_iter().nth(track))
+        .map(|s| s.path)
+    else {
         return err(StatusCode::NOT_FOUND, "no subtitle");
     };
-    if p.to_lowercase().ends_with(".srt") {
-        return match tokio::fs::read(&p).await {
-            Ok(b) => (
-                [(header::CONTENT_TYPE, "text/vtt; charset=utf-8")],
-                srt_to_vtt(&String::from_utf8_lossy(&b)),
-            )
-                .into_response(),
-            Err(e) => err(StatusCode::NOT_FOUND, e.to_string()),
-        };
+    let want_srt = q.format.as_deref() == Some("srt");
+    let content_type = if want_srt { SRT_TYPE } else { VTT_TYPE };
+    if p.to_lowercase().ends_with(".srt") == want_srt {
+        return send_file(&p, req, Some(content_type), CHUNK).await;
     }
-    send_file(&p, req, Some("text/vtt; charset=utf-8"), CHUNK).await
+    match tokio::fs::read(&p).await {
+        Ok(b) => {
+            let text = String::from_utf8_lossy(&b);
+            let body = if want_srt {
+                vtt_to_srt(&text)
+            } else {
+                srt_to_vtt(&text)
+            };
+            ([(header::CONTENT_TYPE, content_type)], body).into_response()
+        }
+        Err(e) => err(StatusCode::NOT_FOUND, e.to_string()),
+    }
 }
 
 #[cfg(test)]
@@ -822,5 +886,14 @@ mod tests {
     fn srt_conversion() {
         let v = srt_to_vtt("\u{feff}1\r\n00:00:01,500 --> 00:00:02,000\r\nHi, there\r\n");
         assert_eq!(v, "WEBVTT\n\n1\n00:00:01.500 --> 00:00:02.000\nHi, there\n");
+    }
+
+    #[test]
+    fn vtt_conversion() {
+        let vtt = "\u{feff}WEBVTT - made by hand\r\n\r\nNOTE a comment\r\n\r\nintro\r\n00:01.500 --> 00:02.000 line:80%\r\nHi. There\r\nagain\r\n\r\n01:00:03.000 --> 01:00:04.250\r\nBye\r\n";
+        assert_eq!(
+            vtt_to_srt(vtt),
+            "1\n00:00:01,500 --> 00:00:02,000\nHi. There\nagain\n\n2\n01:00:03,000 --> 01:00:04,250\nBye\n\n"
+        );
     }
 }

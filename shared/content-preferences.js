@@ -189,6 +189,20 @@ export const RANKING = data.ranking;
  * A tag belongs to one group at most.
  */
 export const TAG_SCORE_GROUPS = data.tagScoreGroups;
+/**
+ * Subtitles (user, 2026-12-12: "JAV usually had a negative bonus, but if there's subtitles … give
+ * equivalent plus"). A post or library video that has subtitles gets back the negative tag scores
+ * of its SUBTITLE_OFFSET_TAGS (`subtitleOffsetTags`), so a subtitled JAV ranks like any other
+ * scene (subtitleScore in preference-score.js; never below 0). It has subtitles with a subtitle
+ * file (the scout found one for a scene, one sits next to the library video) or one of
+ * SUBTITLE_TAGS (`subtitleTags`: the forum's `subtitles` tag; on 10 of 10 posts read on
+ * 2026-12-12 it meant subtitle files in the post). SUBTITLE_LANGUAGES (`subtitleLanguages`):
+ * the language codes a subtitle file's name may carry (`<stem>.en.srt`), each with its name and
+ * the other spellings posts use. JSON, so the Rust side reads the same lists.
+ */
+export const SUBTITLE_OFFSET_TAGS = data.subtitleOffsetTags;
+export const SUBTITLE_TAGS = new Set(data.subtitleTags);
+export const SUBTITLE_LANGUAGES = data.subtitleLanguages;
 /** 2D hentai only: animation tags among these, no THREE_D_TAGS and no THREE_D_TITLE. */
 export const FLAT_HENTAI_TAGS = new Set(['hentai', '2d', 'anime']);
 export const THREE_D_TAGS = new Set(['3d', 'sfm', 'vam', 'mmd', 'cgi', 'blender', 'koikatsu', 'honey-select']);
