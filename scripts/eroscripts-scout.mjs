@@ -184,16 +184,22 @@ Rename:
                          and the paths config.json keeps for them (app must be closed);
                          with --ids, only those posts' scenes
 Frames (for the swipe deck's cards; free reads only):
-  --frames [N]           waiting posts not in the library and not swiped yet (either way) whose card shows fewer than
-                         ${frames.FRAMES_WANTED} usable images get frames of their first video at 25, 50 and 75 % (one eye for
-                         stereo VR, ≤ ${frames.MAX_FRAME_WIDTH} px wide) in <userData>/${frames.FRAMES_DIR}/eroscripts/<id>/; posts
-                         without images first, then by score; at most N posts (default ${frames.DEFAULT_FRAME_POSTS}).
-                         Hosts: forum, rule34video, pmvhaven, pixeldrain (a hotlink-protected file fails), MEGA (stops at
-                         its bandwidth limit), SexLikeReal's free trailer (never an account download),
-                         VRBangers' public scene stills. ffmpeg reads a few MB per frame (≤ ${Math.round(frames.MAX_POST_BYTES / 1048576)} MB a post).
+  --frames [N]           every waiting post not in the library and not swiped yet (either way) gets frames of its
+                         videos, at least ${frames.FRAMES_WANTED} a post: one video gives three (at 25, 50 and 75 % of its length), a
+                         post with more videos one of each (at most ${frames.MAX_FRAMES}); one eye for stereo VR, card-sized (≤ ${frames.MAX_FRAME_WIDTH} px
+                         wide), in <userData>/${frames.FRAMES_DIR}/eroscripts/<id>/. Posts with the fewest images of their own
+                         first, then by score; then posts whose frames came out short or whose other videos weren't
+                         read yet; at most N posts (default ${frames.DEFAULT_FRAME_POSTS}).
+                         Hosts: forum, rule34video, pmvhaven, hanime1 and iwara (the direct file yt-dlp finds), gofile
+                         (the guest account), pixeldrain (a hotlink-protected file fails), MEGA (stops at its
+                         bandwidth limit), SexLikeReal's free trailer (never an account download), VRBangers' public
+                         scene stills; not Pornhub (HLS only) or archives. ffmpeg reads a few MB per frame
+                         (≤ ${Math.round(frames.MAX_POST_BYTES / 1048576)} MB a video); of MEGA and pixeldrain at most ${Math.round(frames.HOST_DAY_BYTES.mega / 1048576)} MB a day each, so the downloads keep
+                         their free allowance (the rest waits for the next day).
                          Each post is recorded in <userData>/${frames.FRAMES_FILE} (only --frames writes it;
                          each run first takes in records left on the scan state and frames folders without one).
                          A failed post is tried again after 7 days. Exit 2 when posts are left
+  --minutes M            with --frames: start no post later than M minutes into the run (the rest is left, exit 2)
 Daily (run once a day):
   --daily                scan, then --fetch --auto (takes --passes, --wait, --parallel), each step under its own lock
                          (below); a step another run is doing is skipped (exit 2) and the next goes on; writes
@@ -230,6 +236,7 @@ function parseArgs(argv) {
         if (n !== undefined && /^\d+$/.test(n)) { opts.frames = Number(n); i++; } else opts.frames = frames.DEFAULT_FRAME_POSTS;
         break;
       }
+      case '--minutes': opts.minutes = Number(value(i, a)); i++; break;
       case '--auto': opts.auto = true; break;
       case '--daily': opts.daily = true; break;
       case '--status': opts.status = true; break;
@@ -273,6 +280,7 @@ function parseArgs(argv) {
   if (opts.slr && !(opts.fetch || opts.daily || opts.manualList)) throw new Error('--slr goes with --fetch, --daily or --manual-list');
   if (opts.rejudge && !opts.rejudge.length) throw new Error('--rejudge needs at least one verdict');
   if (opts.frames !== undefined && (opts.fetch || opts.daily || opts.add || opts.titles)) throw new Error('--frames runs on its own');
+  if (opts.minutes !== undefined && !(opts.minutes > 0 && opts.frames !== undefined)) throw new Error('--minutes takes a number above 0 and goes with --frames');
   return opts;
 }
 
@@ -623,7 +631,9 @@ async function scan(opts, { api, userData, config, incoming }) {
         if (data.category_id !== lib.FREE_SCRIPTS_CATEGORY) { lib.markTopic(state, item, state.topics[item].verdict, Date.now(), lib.RULES_VERSION, lib.postInfo(null, data)); continue; }
         t = lib.listedTopic(item, data);
       }
-      const verdict = (v) => { lib.markTopic(state, t.id, v, Date.now(), lib.RULES_VERSION, lib.postInfo(t, data)); judged++; if (v !== 'candidate') rejected[v] = (rejected[v] || 0) + 1; };
+      let post = null;
+      // The replies judgePost read for video links (when it did) give their pictures too: no request is made for pictures.
+      const verdict = (v) => { lib.markTopic(state, t.id, v, Date.now(), lib.RULES_VERSION, lib.postInfo(t, data, post?.replies)); judged++; if (v !== 'candidate') rejected[v] = (rejected[v] || 0) + 1; };
       const s = lib.screenTopic(t, { knownTopics, creators, sceneNames: library.sceneNames, favourites });
       if (!s.ok) { verdict(s.reason); continue; }
       if (!data) {
@@ -631,7 +641,6 @@ async function scan(opts, { api, userData, config, incoming }) {
         data = await api.getTopicData(t.id);
       }
       if (!data?.post_stream?.posts?.[0]) { process.stderr.write(`! ${t.id} unreadable\n`); continue; }
-      let post;
       try { post = await judgePost(api, pacer, t, data, { vr: s.vr, libraryVideos: library.videos }); } catch (err) {
         if (err instanceof RateLimitedError || err instanceof SessionExpiredError) throw err;
         process.stderr.write(`! ${t.id} ${err.message}\n`);
@@ -712,7 +721,7 @@ async function addPicked(opts, { api, userData, config, incoming }) {
       const artistInLibrary = s.artist || (library.creators.has(creator.toLowerCase()) ? creator : null);
       const favourite = s.favourite || live.favouriteIn([author], favourites);
       fresh.push(makeCandidate({ t, s, author, artistInLibrary, favourite, hosts, scenes, first, picked: true }, scoring));
-      lib.markTopic(state, id, 'candidate', Date.now(), lib.RULES_VERSION, lib.postInfo(t, data));
+      lib.markTopic(state, id, 'candidate', Date.now(), lib.RULES_VERSION, lib.postInfo(t, data, post.replies));
       const kind = scenes.every((sc) => sc.packed) ? 'packed in archives' : lib.hasHandmadeTwist({ scenes }) ? 'hand-made twist' : 'no hand-made twist';
       const on = [...new Set(scenes.map((sc) => sc.video.host).filter(Boolean))].join('+');
       const replies = lib.replyNote(scenes);
@@ -1469,10 +1478,12 @@ async function planGofile(queue, { userData, incoming }) {
  * (`<userData>/eroscripts-scout-frames.json`) takes in what earlier runs left (frames.migrateFrames:
  * records still on the scan state, folders on disk without a record). Then the waiting posts
  * frames.framesQueue picks (not in the library: lib.notYetHeld and the scout's own sidecars; not swiped
- * either way; fewer than FRAMES_WANTED usable images; no frames or recent failure), at most `opts.frames`
- * of them read, each recorded in the frames file (`frames` / `framesFailed`) as it's done. The scan state
- * and the list are only read, so this runs beside a scan or a download (its own lock). A host whose
- * allowance runs out (MEGA's bandwidth) is skipped for the rest of the run. Exit 2 when posts are left.
+ * either way; no frames or a failure older than a week, or frames that want more: frames.wantsMoreFrames),
+ * at most `opts.frames` of them read (none started later than `opts.minutes` into the run), each recorded
+ * in the frames file (`frames` / `framesFailed`) as it's done. The scan state and the list are only read, so
+ * this runs beside a scan or a download (its own lock). A host whose allowance runs out (MEGA's bandwidth)
+ * or whose share of the day is read (frames.HOST_DAY_BYTES) is skipped for the rest of the run; a post that
+ * only such hosts hold back isn't a failure. Exit 2 when posts are left.
  */
 async function makeFrames(opts, { api, userData, config, incoming }) {
   const state = readScoutState(userData);
@@ -1496,41 +1507,57 @@ async function makeFrames(opts, { api, userData, config, incoming }) {
   const queue = frames.framesQueue(candidates.filter((c) => !opts.ids || opts.ids.has(c.id)), {
     state, framesFile, swiped: new Set([...wanted, ...hidden]), inLibrary: (c) => ownTopics.has(c.id) || !open.has(c.id),
   });
-  console.log(`Frames: ${queue.length} unswiped waiting posts show fewer than ${frames.FRAMES_WANTED} images; reading at most ${opts.frames}`);
+  const again = queue.filter((q) => q.more).length;
+  console.log(`Frames: ${queue.length - again} unswiped waiting posts without frames${again ? `, ${again} to read again (another video, or short of ${frames.FRAMES_WANTED})` : ''}; reading at most ${opts.frames}${opts.minutes ? ` in ${opts.minutes} min` : ''}`);
   const { File } = await import('megajs');
   const cookie = api._headers().Cookie;
-  const deps = { File, rule34video, pmvhaven, slr, forumHeaders: cookie ? { Cookie: cookie } : {} };
-  const pacer = createPacer();
   const stopped = new Map();
+  const deps = { File, rule34video, pmvhaven, slr, gofile, ytdlp: { [ytSites.HANIME1_HOST]: hanime1, [ytSites.IWARA_HOST]: iwara }, forumHeaders: cookie ? { Cookie: cookie } : {}, stopped };
+  const pacer = createPacer();
   const failed = {};
   const skipped = {};
   let made = 0; let frameCount = 0; let tried = 0; let left = 0; let bytes = 0;
   const started = Date.now();
+  const deadline = opts.minutes ? started + opts.minutes * 60_000 : Infinity;
   const mb = (n) => `${(n / 1048576).toFixed(1)} MB`;
+  const fail = (reason) => { const key = reason.replace(/\s*\(.*$/, ''); failed[key] = (failed[key] || 0) + 1; };
   for (const { c } of queue) {
-    const plan = frames.frameSource(c);
-    if (plan.skip) { skipped[plan.skip] = (skipped[plan.skip] || 0) + 1; continue; }
-    if (tried >= opts.frames || stopped.has(plan.host)) { left++; continue; }
+    const plans = frames.frameSources(c);
+    if (!plans.length) { const why = frames.frameSource(c).skip; skipped[why] = (skipped[why] || 0) + 1; continue; }
+    for (const { host } of plans) {
+      if (!stopped.has(host) && frames.hostShareUsed(framesFile, host)) stopped.set(host, `today's ${mb(frames.HOST_DAY_BYTES[host])} of it are read (the downloads need the rest)`);
+    }
+    if (tried >= opts.frames || Date.now() >= deadline || plans.every((p) => stopped.has(p.host))) { left++; continue; }
     tried++;
-    if (plan.forum) await pacer.wait();
+    if (plans.some((p) => p.forum)) await pacer.wait();
     const dir = frames.postFramesDir(userData, c.id);
+    const was = framesFile.topics[c.id]?.frames || null;
+    const have = frames.sortFrames(was?.files || []).filter((f) => fs.existsSync(path.join(dir, f)));
     const t0 = Date.now();
+    const secs = () => `${((Date.now() - t0) / 1000).toFixed(1)} s`;
     try {
-      const r = await frames.postFrames(c, dir, deps);
-      frames.recordFrames(framesFile, c.id, { source: r.source, files: r.files });
+      const r = await frames.postFrames(c, dir, deps, { have });
+      frames.recordFrames(framesFile, c.id, { source: [was?.source, r.source].filter(Boolean).join('; '), files: r.files, videos: r.videos });
+      for (const [host, n] of Object.entries(r.read)) frames.addHostBytes(framesFile, host, n);
       made++;
-      frameCount += r.files.length;
-      bytes += r.bytes || 0;
-      if (r.stopHost) stopped.set(plan.host, 'its allowance ran out');
-      console.log(`  ✓ ${c.id} ${r.source}: ${r.files.length} frame${r.files.length > 1 ? 's' : ''}${r.bytes != null ? `, ${mb(r.bytes)}` : ''}, ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+      frameCount += r.files.length - have.length;
+      bytes += r.bytes;
+      for (const host of r.stopHosts) stopped.set(host, 'its allowance ran out');
+      if (r.error) fail(r.error);
+      console.log(`  ✓ ${c.id} ${r.source || 'nothing new'}: ${r.files.length} frame${r.files.length > 1 ? 's' : ''}${have.length ? ` (${have.length} from before)` : ''}${r.bytes ? `, ${mb(r.bytes)}` : ''}, ${secs()}${r.error ? `; ${r.error}` : ''}`);
     } catch (err) {
-      const reason = err instanceof frames.FrameError ? err.reason : `${plan.host}: ${err.message}`;
+      const reason = err instanceof frames.FrameError ? err.reason : `${plans[0].host}: ${err.message}`;
+      for (const host of err.stopHosts || []) stopped.set(host, reason);
+      if (err.stopHost) {
+        // The host's allowance, not the post: it waits for a later run.
+        left++;
+        console.log(`  … ${c.id} ${reason}: left for a later run (${secs()})`);
+        continue;
+      }
       frames.recordFramesFailed(framesFile, c.id, reason);
       fs.rmSync(dir, { recursive: true, force: true });
-      const key = reason.replace(/\s*\(.*$/, '');
-      failed[key] = (failed[key] || 0) + 1;
-      if (err.stopHost) stopped.set(plan.host, reason);
-      console.log(`  ✗ ${c.id} ${plan.host}: ${reason} (${((Date.now() - t0) / 1000).toFixed(1)} s)`);
+      fail(reason);
+      console.log(`  ✗ ${c.id} ${reason} (${secs()})`);
     }
     frames.writeFramesFile(userData, framesFile);
   }
@@ -1613,10 +1640,13 @@ async function fillTitles({ api, userData }) {
   let saved = null;
   try { saved = JSON.parse(fs.readFileSync(listPath(userData), 'utf8')); } catch { /* no list yet */ }
   const waiting = saved?.candidates || [];
-  const ids = lib.topicsMissingInfo(state, waiting.map((c) => c.id));
+  // Pictures picked the old way are read again only for the posts the deck still deals (not swiped either way):
+  // theirs are the pictures that show. Swiped ones are read only when they lack a title or images.
+  const { wanted, hidden } = readSwipesFile(userData);
+  const ids = lib.topicsMissingInfo(state, waiting.filter((c) => !wanted.has(c.id) && !hidden.has(c.id)).map((c) => c.id));
   // Waiting posts without a script preview (length, heat strip): read with their post, in deck order.
   const previewless = new Map(lib.candidatesMissingPreview(waiting).map((c) => [c.id, c]));
-  console.log(`${ids.length} judged posts without a title or images, ${previewless.size} waiting posts without a script preview`);
+  console.log(`${ids.length} judged posts without a title or current images, ${previewless.size} waiting posts without a script preview`);
   let done = 0; let gone = 0; let refused = 0; let skipped = 0; let previews = 0;
   const scripts = new Map();
   const preview = async (c) => {

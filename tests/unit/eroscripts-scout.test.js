@@ -15,7 +15,7 @@ import {
   manualDownloads, manualListText, findLocalCopy, archiveScenes, unpackedScenes, isArchiveName, megaKeyOk, sceneNameOf, vrbangersSceneName, leaveOutSlr,
   scriptPreview, mainScriptOf, candidatesMissingPreview, HEAT_BINS, IMAGES_VERSION, creatorWants, nextFetchUnit, HOST_SLOTS,
   megaBandwidthUntil, permanentFailure, pixeldrainFileId, withPixeldrainCaptcha, feedSince, scoutStatus,
-  judgePost, topicReplies, replyNote, sceneSidecar, REPLY_CAP,
+  judgePost, topicReplies, replyNote, sceneSidecar, REPLY_CAP, imageUrl, imageFrom,
 } from '../../scripts/eroscripts-scout-lib.mjs';
 import { RateLimitedError } from '../../scripts/eroscripts-sync-lib.mjs';
 import { SLR_HOST } from '../../scripts/slr-host.mjs';
@@ -784,36 +784,113 @@ describe('scan state', () => {
   it('keeps the post images (the topic image only when the post shows it) with its verdict, from the topic payload only', () => {
     const state = emptyScoutState();
     const cooked = '<p><img src="/uploads/default/original/1X/a.jpg" width="690" height="388"></p><p><img src="/uploads/default/original/1X/b.png" width="80" height="80"></p>';
+    const kept = [{ url: 'https://discuss.eroscripts.com/uploads/default/original/1X/a.jpg', from: 'post' }];
     markTopic(state, 7, 'candidate', 0, RULES_VERSION, postInfo({ id: 7, title: 'Tracer rides' }, { image_url: 'https://cdn/rep.webp', post_stream: { posts: [{ cooked }] } }));
-    expect(state.topics[7]).toMatchObject({ images: ['https://discuss.eroscripts.com/uploads/default/original/1X/a.jpg'], imagesVersion: IMAGES_VERSION });
+    expect(state.topics[7]).toMatchObject({ images: kept, imagesVersion: IMAGES_VERSION });
     markTopic(state, 7, 'candidate', 0, RULES_VERSION, postInfo({ id: 7, title: 'Tracer rides' }));
-    expect(state.topics[7]).toMatchObject({ images: ['https://discuss.eroscripts.com/uploads/default/original/1X/a.jpg'], imagesVersion: IMAGES_VERSION });
+    expect(state.topics[7]).toMatchObject({ images: kept, imagesVersion: IMAGES_VERSION });
     // A payload without images is remembered as read (no --titles again).
     markTopic(state, 8, 'no-video', 0, RULES_VERSION, postInfo({ id: 8, title: 'Plain' }, { post_stream: { posts: [{ cooked: '<p>text</p>' }] } }));
     expect(state.topics[8].images).toEqual([]);
-    expect(topicsMissingInfo(state)).toEqual([]);
+    expect(topicsMissingInfo(state, [7, 8])).toEqual([]);
   });
 
-  it('lists judged posts without a title or current images, waiting ones first, fills them in without touching the verdict, and skips gone ones', () => {
+  describe('images from replies', () => {
+    const up = (name, w = 690, h = 388) => `<img src="https://eroscripts-discourse.eroscripts.com/original/4X/a/b/c/${name}" width="${w}" height="${h}">`;
+    const at = (name) => `https://eroscripts-discourse.eroscripts.com/original/4X/a/b/c/${name}`;
+    const sha = (ch) => ch.repeat(40);
+    const post = (username, cooked, n = 1) => ({ id: 100 + n, post_number: n, username, cooked });
+
+    it('keeps the pictures replies show after the first post\'s, each with where it comes from', () => {
+      const data = { image_url: at(`${sha('b')}.jpeg`), post_stream: { posts: [
+        post('Mira', `<p>${up(`${sha('a')}.gif`)}${up(`${sha('b')}.jpeg`)}</p>`),
+        post('Rook', `<p>my screenshot ${up(`${sha('c')}.png`)}</p>`, 2),
+        post('Mira', `<p>another angle ${up(`${sha('d')}.jpeg`)} and the preview again ${up(`${sha('a')}.gif`)}</p>`, 3),
+      ] } };
+      expect(postInfo({ id: 7, title: 'Rooftop' }, data).images).toEqual([
+        // The topic's own image leads; the author's reply before anyone else's; the first post's upload once, as the post's.
+        { url: at(`${sha('b')}.jpeg`), from: 'post' },
+        { url: at(`${sha('a')}.gif`), from: 'post' },
+        { url: at(`${sha('d')}.jpeg`), from: 'reply' },
+        { url: at(`${sha('c')}.png`), from: 'reply' },
+      ]);
+    });
+
+    it('never avatars, profile pictures, emoji, the forum\'s own images or a quoted post\'s pictures', () => {
+      const quote = '<aside class="quote no-group" data-username="Mira" data-post="1" data-topic="7"><div class="title">'
+        + '<img alt="" width="24" height="24" src="https://eroscripts-discourse.eroscripts.com/user_avatar/discuss.eroscripts.com/mira/48/1_2.png" class="avatar"> Mira:</div>'
+        + `<blockquote><p>${up(`${sha('e')}.jpeg`)}</p><aside class="onebox"><article>${up(`${sha('f')}.jpeg`)}</article></aside>${up(`${sha('9')}.jpeg`)}</blockquote></aside>`;
+      const furniture = [
+        '<img src="https://eroscripts-discourse.eroscripts.com/user_avatar/discuss.eroscripts.com/rook/288/9_2.png" width="288" height="288">',
+        '<img src="https://discuss.eroscripts.com/letter_avatar_proxy/v4/letter/r/8c91d9/288.png" width="288" height="288">',
+        '<img src="https://avatars.discourse-cdn.com/v4/letter/r/8c91d9/288.png" width="288" height="288">',
+        '<img src="https://discuss.eroscripts.com/images/emoji/twitter/heart.png?v=12" title=":heart:" class="emoji" width="20" height="20">',
+        `<img src="${at(`${sha('7')}.png`)}" class="emoji emoji-custom only-emoji" width="300" height="300">`,
+        '<img src="https://discuss.eroscripts.com/images/discourse-logo-sketch.png" width="600" height="300">',
+        '<img src="https://eroscripts-discourse.eroscripts.com/assets/banner.png" width="600" height="300">',
+        '<img src="https://discuss.eroscripts.com/plugins/x/badge.png" class="badge-image" width="600" height="300">',
+      ].join('');
+      const data = { post_stream: { posts: [
+        post('Mira', `<p>${up(`${sha('a')}.jpeg`)}</p>`),
+        post('Rook', `${quote}<p>thanks! ${furniture}</p><p>${up(`${sha('c')}.jpeg`)}</p>`, 2),
+      ] } };
+      expect(postInfo(null, data).images).toEqual([{ url: at(`${sha('a')}.jpeg`), from: 'post' }, { url: at(`${sha('c')}.jpeg`), from: 'reply' }]);
+    });
+
+    it('reads the reply pages a scan loaded for video links, and makes no request of its own', async () => {
+      const realFetch = globalThis.fetch;
+      const asked = [];
+      const all = [post('Mira', 'the script'), ...Array.from({ length: 24 }, (_, i) => post(i === 22 ? 'Mira' : 'Rook', i === 22 ? `late preview ${up(`${sha('d')}.jpeg`)}` : 'thanks', i + 2))];
+      globalThis.fetch = vi.fn(async (url) => {
+        const ids = [...decodeURIComponent(String(url)).matchAll(/post_ids\[\]=(\d+)/g)].map((m) => Number(m[1]));
+        asked.push(ids);
+        return { ok: true, status: 200, text: async () => JSON.stringify({ post_stream: { posts: all.filter((p) => ids.includes(p.id)) } }) };
+      });
+      try {
+        const data = { post_stream: { posts: all.slice(0, 20), stream: all.map((p) => p.id) } };
+        // The payload alone (--titles, a post judged without reading its replies): the first 20 posts.
+        expect(postInfo(null, data).images).toEqual([]);
+        expect(asked).toEqual([]);
+        const { EroScriptsAPI } = await import('../../shared/eroscripts-api.js');
+        const replies = await topicReplies(new EroScriptsAPI(), { wait: async () => {} }, 7, data);
+        expect(asked).toHaveLength(1);
+        expect(postInfo(null, data, replies).images).toEqual([{ url: at(`${sha('d')}.jpeg`), from: 'reply' }]);
+        expect(asked).toHaveLength(1);
+      } finally {
+        globalThis.fetch = realFetch;
+      }
+    });
+
+    it('a record from before images said where they come from reads as first-post images', () => {
+      expect(imageUrl('https://cdn/a.jpg')).toBe('https://cdn/a.jpg');
+      expect(imageFrom('https://cdn/a.jpg')).toBe('post');
+      expect([imageUrl({ url: 'https://cdn/b.jpg', from: 'reply' }), imageFrom({ url: 'https://cdn/b.jpg', from: 'reply' })]).toEqual(['https://cdn/b.jpg', 'reply']);
+      expect([imageUrl({ from: 'reply' }), imageUrl(null), imageFrom({ url: 'x', from: 'somewhere' })]).toEqual([null, null, 'post']);
+    });
+  });
+
+  it('lists judged posts without a title or images, and waiting ones whose images are picked the old way, waiting ones first; fills them in without touching the verdict, and skips gone ones', () => {
     const state = emptyScoutState();
     markTopic(state, 5, 'excluded', 0);
     markTopic(state, 9, 'no-video', 0);
     markTopic(state, 7, 'candidate', 0, RULES_VERSION, { title: 'Has one' });
     markTopic(state, 8, 'candidate', 0, RULES_VERSION, { title: 'Has both', images: [], imagesVersion: IMAGES_VERSION });
-    markTopic(state, 6, 'candidate', 0, RULES_VERSION, { title: 'Older pick', images: ['https://cdn/banner.png'] });
+    markTopic(state, 6, 'candidate', 0, RULES_VERSION, { title: 'Older pick', images: ['https://cdn/banner.png'], imagesVersion: IMAGES_VERSION - 1 });
     markTopic(state, 3, 'no-video', 0);
     state.topics[3].gone = true;
-    expect(topicsMissingInfo(state)).toEqual([9, 7, 6, 5]);
-    expect(topicsMissingInfo(state, [5, 99, 8, 3])).toEqual([5, 9, 7, 6]);
+    // 6 has images, picked the old way: only a waiting post is read again for that (its pictures show).
+    expect(topicsMissingInfo(state)).toEqual([9, 7, 5]);
+    expect(topicsMissingInfo(state, [5, 99, 8, 3])).toEqual([5, 9, 7]);
+    expect(topicsMissingInfo(state, [6, 8])).toEqual([6, 9, 7, 5]);
     addPostInfo(state, 9, { title: 'Kiriko', created_at: '2025-03-01T00:00:00Z', image_url: 'https://cdn/x.webp', post_stream: { posts: [{ username: 'Ent_Duke', cooked: '<p><img src="https://cdn/x.webp" width="640" height="360"></p>' }] } });
     addPostInfo(state, 7, { title: 'Has one', post_stream: { posts: [{ username: 'Croove', cooked: '<p>no images</p>' }] } });
     addPostInfo(state, 6, { title: 'Older pick', post_stream: { posts: [{ username: 'Croove', cooked: '<p><img src="https://cdn/banner.png" width="690" height="172"></p>' }] } });
     addPostInfo(state, 5, null);
-    expect(state.topics[9]).toMatchObject({ verdict: 'no-video', at: new Date(0).toISOString(), title: 'Kiriko', author: 'Ent_Duke', image: 'https://cdn/x.webp', images: ['https://cdn/x.webp'] });
+    expect(state.topics[9]).toMatchObject({ verdict: 'no-video', at: new Date(0).toISOString(), title: 'Kiriko', author: 'Ent_Duke', image: 'https://cdn/x.webp', images: [{ url: 'https://cdn/x.webp', from: 'post' }] });
     expect(state.topics[7]).toMatchObject({ verdict: 'candidate', title: 'Has one', images: [] });
-    expect(state.topics[6].images).toEqual([]);
+    expect(state.topics[6]).toMatchObject({ images: [], imagesVersion: IMAGES_VERSION });
     expect(state.topics[5].gone).toBe(true);
-    expect(topicsMissingInfo(state)).toEqual([]);
+    expect(topicsMissingInfo(state, [6, 7, 8, 9])).toEqual([]);
   });
 
   // Like feed(), with post `id` last active `id - 100` days after 2025-01-01.

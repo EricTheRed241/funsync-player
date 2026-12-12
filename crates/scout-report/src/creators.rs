@@ -394,7 +394,8 @@ impl Creators {
     }
 
     /// Name the creators in a dealt `card` (`people`, at most MAX_PEOPLE; named) and add each
-    /// one's picture to its images (after its own, each once).
+    /// one's picture to its images (`creator`, last, each once), making room for them within
+    /// deck::MAX_IMAGES: the card's own last pictures give way.
     pub fn add_people(&self, user_data: &Path, card: &mut deck::DeckCard) {
         let people: Vec<Person> = self
             .named(card)
@@ -406,11 +407,17 @@ impl Creators {
             deck::DeckCard::Post(p) => (&mut p.images, &mut p.people),
             deck::DeckCard::Scene(s) => (&mut s.images, &mut s.people),
         };
+        let mut new: Vec<&str> = Vec::new();
         for p in &people {
-            if !images.contains(&p.picture) {
-                images.push(p.picture.clone());
+            if !images.iter().any(|i| i.url == p.picture) && !new.contains(&p.picture.as_str()) {
+                new.push(&p.picture);
             }
         }
+        images.truncate(deck::MAX_IMAGES.saturating_sub(new.len()));
+        images.extend(
+            new.into_iter()
+                .map(|url| deck::Image::new(url, deck::Origin::Creator)),
+        );
         *slot = people;
     }
 
@@ -553,8 +560,9 @@ impl Creators {
     fn card(&self, who: &Who, p: &Value, kind: &str, id: String, vr: bool) -> SceneCard {
         let slug = who.slug.as_str();
         let post_score = p.get("score").and_then(Value::as_f64);
-        let images: Vec<String> = str_of(p, "image")
+        let images: Vec<deck::Image> = str_of(p, "image")
             .and_then(|f| creator_pictures::url(slug, &f))
+            .map(|url| deck::Image::new(url, deck::Origin::Post))
             .into_iter()
             .collect();
         SceneCard {
@@ -767,7 +775,10 @@ mod tests {
             id: id.into(),
             title: Some(title.into()),
             actors: actors.iter().map(|a| a.to_string()).collect(),
-            images: vec!["https://x.test/thumb.jpg".into()],
+            images: vec![deck::Image::new(
+                "https://x.test/thumb.jpg",
+                deck::Origin::Scene,
+            )],
             ..SceneCard::default()
         })
     }
@@ -852,14 +863,35 @@ mod tests {
             unreachable!()
         };
         assert_eq!(
-            s.images,
-            ["https://x.test/thumb.jpg", "pictures/sweetie/ig-1.jpg"]
+            serde_json::to_value(&s.images).unwrap(),
+            json!([{"url": "https://x.test/thumb.jpg", "from": "scene"},
+                   {"url": "pictures/sweetie/ig-1.jpg", "from": "creator"}])
         );
         assert_eq!(
             serde_json::to_value(&s.people).unwrap(),
             json!([{"name": "Sweetie Fox", "slug": "sweetie", "picture": "pictures/sweetie/ig-1.jpg",
                     "pictureSource": "instagram", "pictureUrl": "https://www.instagram.com/p/A/"}])
         );
+        // A full card makes room for her picture: its own last one gives way.
+        let mut card = scene("vrb", "v2", "Sweetie Fox", &["Sweetie Fox"]);
+        if let deck::DeckCard::Scene(s) = &mut card {
+            s.images = (0..deck::MAX_IMAGES)
+                .map(|i| deck::Image::new(format!("frames/slr/2/{i}.jpg"), deck::Origin::Frame))
+                .collect();
+        }
+        c.add_people(&dir, &mut card);
+        let deck::DeckCard::Scene(s) = card else {
+            unreachable!()
+        };
+        assert_eq!(s.images.len(), deck::MAX_IMAGES);
+        assert_eq!(
+            s.images.last(),
+            Some(&deck::Image::new(
+                "pictures/sweetie/ig-1.jpg",
+                deck::Origin::Creator
+            ))
+        );
+        assert_eq!(s.images[deck::MAX_IMAGES - 2].url, "frames/slr/2/3.jpg");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -953,7 +985,7 @@ mod tests {
             ],
         );
         let (cards, _) = c.cards(Stack::Flat, &HashSet::new(), &HashMap::new());
-        let images: Vec<Vec<String>> = cards
+        let images: Vec<Vec<(String, deck::Origin)>> = cards
             .into_iter()
             .map(|s| {
                 let mut card = deck::DeckCard::Scene(s);
@@ -961,17 +993,19 @@ mod tests {
                 let deck::DeckCard::Scene(s) = card else {
                     unreachable!()
                 };
-                s.images
+                s.images.into_iter().map(|i| (i.url, i.from)).collect()
             })
             .collect();
         // Each card: its own post's picture, then her most-liked one (her chip's); never her
         // other pictures nor another post's.
+        use deck::Origin::{Creator, Post};
+        let pic = |f: &str, o| (format!("pictures/ann/{f}"), o);
         assert_eq!(
             images,
             [
-                vec!["pictures/ann/es-1-0.jpg", "pictures/ann/ig-b.jpg"],
-                vec!["pictures/ann/es-2-0.jpg", "pictures/ann/ig-b.jpg"],
-                vec!["pictures/ann/ig-b.jpg"],
+                vec![pic("es-1-0.jpg", Post), pic("ig-b.jpg", Creator)],
+                vec![pic("es-2-0.jpg", Post), pic("ig-b.jpg", Creator)],
+                vec![pic("ig-b.jpg", Creator)],
             ]
         );
         let _ = std::fs::remove_dir_all(&dir);

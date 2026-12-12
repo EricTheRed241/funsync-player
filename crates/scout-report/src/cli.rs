@@ -91,13 +91,17 @@ when fetched, deleted later, or gone from its list), each with its picture, link
 when it was swiped / downloaded; above them the download job (eroscripts-scout) as the
 job runner last saw it, with its log's last line while it runs.
 
-A card's pictures are the post's or scene's images, then the preview frames the scouts
-took at 25, 50 and 75 % of a video (<userData>/scout-frames/eroscripts/<topic id>/,
-listed in the post's record of eroscripts-scout-frames.json, and
-scout-frames/slr/<scene id>/, in the scene's frames record in slr-scout.json), at most
-five, less the broken, blank, strip and repeated ones npm run deck:pictures found
-(deck-picture-checks.json). They're served at
-/frames/<eroscripts|slr>/<id>/<25|50|75>.jpg and nowhere else. Stop it with Ctrl-C.
+A card's pictures are mostly its video's: first the preview frames the scouts took
+(<userData>/scout-frames/eroscripts/<topic id>/, listed in the post's record of
+eroscripts-scout-frames.json, and scout-frames/slr/<scene id>/, in the scene's frames
+record in slr-scout.json), then the post's first post's images and its replies', or a
+scene's own stills, then the creators' pictures; at most five, less the broken, blank,
+strip and repeated ones npm run deck:pictures found (deck-picture-checks.json). Each
+says where it comes from (`images: [{url, from}]`, from frame, post, reply, scene or
+creator), and the page shows that as an icon on the picture. A host's picture
+deck:pictures made a card-sized copy of (<userData>/deck-thumbs/) is listed as that
+copy. Frames are served at /frames/<eroscripts|slr>/<id>/<name>.jpg, copies at
+/thumbs/<key>.jpg, and nothing else from userData. Stop it with Ctrl-C.
 
 Exit codes: 0 ok, 1 error (2 and 3 are not used).
 ";

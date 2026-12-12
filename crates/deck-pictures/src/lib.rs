@@ -8,13 +8,16 @@
 //! levels, the fingerprint (not for a GIF: it plays, so its first frame isn't what shows). A
 //! 404 or 410 marks it broken; another failure (no network, a 403, a 5xx) leaves it for the
 //! next run; a file ffmpeg can't read (an animated WebP, a web page) is recorded without a
-//! fingerprint and keeps showing (the page drops it if it fails to load). Pictures no card
-//! shows any more leave the file. At most `--limit N` pictures a run, `--parallel N` at a
-//! time.
+//! fingerprint and keeps showing (the page drops it if it fails to load). A host's picture
+//! ffmpeg can read also gets its card-sized copy (scout_report::thumbs: its first frame, a
+//! JPEG at most 960 px to a side), which cards then show instead; a picture checked before
+//! copies were made is downloaded once more for its copy. Pictures no card shows any more
+//! leave the file, and their copies the disk. At most `--limit N` pictures a run,
+//! `--parallel N` at a time.
 
 use scout_report::deck::{self, Deal, Stack};
 use scout_report::picture_checks::{self, Check, Checks, SIDE};
-use scout_report::{creator_pictures, frames};
+use scout_report::{creator_pictures, frames, thumbs};
 use std::collections::HashSet;
 use std::ffi::OsString;
 use std::io::Write;
@@ -46,6 +49,11 @@ its fingerprint. A card leaves out the broken and blank pictures, strips (more t
 times wider than tall or taller than wide: script heatmaps, banners) and pictures that
 look the same as one before them on the card (a looping video's frames). A picture
 that failed for another reason (no network, 403, 5xx) is tried again next run.
+Each host's picture also gets a card-sized copy, its first frame as a JPEG at most
+960 px to a side, in <userData>/deck-thumbs/ (cards show the copy, not the host's
+multi-MB GIF or original); pictures checked before copies were made are downloaded once
+more for theirs, the deck's first cards first. Copies of pictures no card shows any
+more are deleted.
 Pictures from hosts are fetched with curl, frames and creator pictures read from disk;
 ffprobe and ffmpeg read them. One run at a time (deck-pictures.lock).
 
@@ -112,6 +120,8 @@ pub trait Tools: Sync {
     fn fetch(&self, url: &str, max_bytes: Option<u64>, dest: &Path) -> Result<u16, String>;
     /// A picture file's width and height, and its first frame as SIDE × SIDE grey levels.
     fn gray(&self, file: &Path) -> Result<(u32, u32, Vec<u8>), String>;
+    /// Write the card-sized copy of picture file `file` to `out` (scout_report::thumbs).
+    fn copy(&self, file: &Path, out: &Path) -> Result<(), String>;
 }
 
 /// curl, ffprobe and ffmpeg on PATH.
@@ -172,6 +182,22 @@ impl Tools for System {
             ));
         }
         Ok((w, h, out.stdout))
+    }
+
+    fn copy(&self, file: &Path, out: &Path) -> Result<(), String> {
+        let r = Command::new("ffmpeg")
+            .args(thumbs::ffmpeg_args(file, out))
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("ffmpeg: {e}"))?;
+        if r.status.success() {
+            Ok(())
+        } else {
+            Err(format!(
+                "ffmpeg: {}",
+                String::from_utf8_lossy(&r.stderr).trim()
+            ))
+        }
     }
 }
 
@@ -259,7 +285,8 @@ fn is_gif_file(file: &Path) -> bool {
         && (&head == b"GIF87a" || &head == b"GIF89a")
 }
 
-/// Every picture the download tabs' cards show, unfiltered, each once, in deck order.
+/// Every picture the download tabs' cards show, unfiltered, by the host's URL (not its copy),
+/// each once, in deck order.
 pub fn deck_pictures(user_data: &Path) -> Vec<String> {
     let none = Checks::default();
     let mut seen = HashSet::new();
@@ -277,14 +304,55 @@ pub fn deck_pictures(user_data: &Path) -> Vec<String> {
                 deck::DeckCard::Post(p) => &p.images,
                 deck::DeckCard::Scene(s) => &s.images,
             };
-            for url in images {
-                if seen.insert(url.clone()) {
-                    out.push(url.clone());
+            for img in images {
+                if seen.insert(img.url.clone()) {
+                    out.push(img.url.clone());
                 }
             }
         }
     }
     out
+}
+
+/// Write the copy of the host's picture `url`, downloaded to `file`, into the copies folder
+/// (through a temporary file); true when it's there.
+fn make_copy(tools: &dyn Tools, user_data: &Path, url: &str, file: &Path) -> bool {
+    let out = thumbs::file(user_data, url);
+    let Some(dir) = out.parent() else {
+        return false;
+    };
+    let tmp = dir.join(format!(
+        "{}.{}.tmp",
+        thumbs::url_key(url),
+        std::process::id()
+    ));
+    let ok = std::fs::create_dir_all(dir).is_ok()
+        && tools.copy(file, &tmp).is_ok()
+        && std::fs::metadata(&tmp).is_ok_and(|m| m.len() > 0)
+        && std::fs::rename(&tmp, &out).is_ok();
+    let _ = std::fs::remove_file(&tmp);
+    ok
+}
+
+/// Delete the copies (scout_report::thumbs) of pictures not in `pictures`, and leftovers of a
+/// stopped run; how many went.
+pub fn prune_copies(user_data: &Path, pictures: &[String]) -> usize {
+    let keep: HashSet<String> = pictures
+        .iter()
+        .filter(|u| thumbs::is_remote(u))
+        .map(|u| format!("{}.jpg", thumbs::url_key(u)))
+        .collect();
+    let Ok(entries) = std::fs::read_dir(user_data.join(thumbs::DIR)) else {
+        return 0;
+    };
+    let mut gone = 0;
+    for e in entries.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if !keep.contains(&name) && std::fs::remove_file(e.path()).is_ok() {
+            gone += 1;
+        }
+    }
+    gone
 }
 
 /// What a run did.
@@ -302,6 +370,10 @@ pub struct Summary {
     pub later: usize,
     pub left: usize,
     pub dropped: usize,
+    /// Card-sized copies written (thumbs).
+    pub copies: usize,
+    /// Copies of pictures no card shows any more, deleted.
+    pub copies_dropped: usize,
 }
 
 struct Shared {
@@ -311,9 +383,10 @@ struct Shared {
     save_error: Option<String>,
 }
 
-/// Check up to `limit` unchecked pictures of `pictures`, `parallel` at a time, into
-/// `<user_data>/deck-picture-checks.json` (entries for pictures not in `pictures` are
-/// dropped).
+/// Check up to `limit` pictures of `pictures`, `parallel` at a time, into
+/// `<user_data>/deck-picture-checks.json` (entries for pictures not in `pictures` are dropped):
+/// the unchecked ones, then hosts' pictures checked readable (a size) whose card-sized copy is
+/// missing; each readable host's picture gets its copy (make_copy).
 pub fn check_all(
     tools: &dyn Tools,
     user_data: &Path,
@@ -334,11 +407,20 @@ pub fn check_all(
     let todo: Vec<&String> = pictures
         .iter()
         .filter(|u| !checks.pictures.contains_key(*u))
+        .chain(pictures.iter().filter(|u| {
+            checks
+                .pictures
+                .get(*u)
+                .is_some_and(|c| c.broken.is_none() && c.width > 0)
+                && thumbs::is_remote(u)
+                && !thumbs::file(user_data, u).is_file()
+        }))
         .collect();
     let summary = Summary {
         pictures: pictures.len(),
         left: todo.len().saturating_sub(limit),
         dropped: before - checks.pictures.len(),
+        copies_dropped: prune_copies(user_data, pictures),
         ..Summary::default()
     };
     let todo = &todo[..todo.len().min(limit)];
@@ -350,16 +432,24 @@ pub fn check_all(
     });
     let next = AtomicUsize::new(0);
     let at = timefmt::now_iso();
+    // Each run's downloads have their own names: runs in one process (tests) never share one.
+    static RUNS: AtomicUsize = AtomicUsize::new(0);
+    let run = RUNS.fetch_add(1, Ordering::Relaxed);
     std::thread::scope(|s| {
         for worker in 0..parallel.clamp(1, MAX_PARALLEL) {
             let (shared, next, at) = (&shared, &next, &at);
             s.spawn(move || {
-                let tmp = std::env::temp_dir()
-                    .join(format!("deck-pictures-{}-{worker}", std::process::id()));
+                let tmp = std::env::temp_dir().join(format!(
+                    "deck-pictures-{}-{run}-{worker}",
+                    std::process::id()
+                ));
                 loop {
                     let i = next.fetch_add(1, Ordering::Relaxed);
                     let Some(url) = todo.get(i) else { break };
                     let outcome = check_one(tools, user_data, url, &tmp, at);
+                    let copied = matches!(&outcome, Outcome::Checked(c) if c.broken.is_none() && c.width > 0)
+                        && thumbs::is_remote(url)
+                        && make_copy(tools, user_data, url, &tmp);
                     let _ = std::fs::remove_file(&tmp);
                     let mut sh = shared.lock().unwrap_or_else(|e| e.into_inner());
                     let Shared {
@@ -372,6 +462,7 @@ pub fn check_all(
                         Outcome::Later(_) => summary.later += 1,
                         Outcome::Checked(c) => {
                             summary.checked += 1;
+                            summary.copies += usize::from(copied);
                             summary.broken += usize::from(c.broken.is_some());
                             summary.blank += usize::from(c.blank);
                             summary.strips +=
@@ -466,8 +557,8 @@ fn run_inner(
     let s = check_all(tools, &user_data, &pictures, opts.limit, opts.parallel)?;
     writeln!(
         out,
-        "{} pictures on the deck's cards; checked {}: {} broken, {} blank, {} strips, {} GIFs (size only), {} unreadable here (they stay); {} for the next run ({} failed now, {} over --limit); {} no longer on a card dropped.",
-        s.pictures, s.checked, s.broken, s.blank, s.strips, s.size_only, s.unreadable, s.later + s.left, s.later, s.left, s.dropped
+        "{} pictures on the deck's cards; checked {}: {} broken, {} blank, {} strips, {} GIFs (size only), {} unreadable here (they stay); {} card-sized copies made, {} of pictures no longer on a card deleted; {} for the next run ({} failed now, {} over --limit); {} no longer on a card dropped.",
+        s.pictures, s.checked, s.broken, s.blank, s.strips, s.size_only, s.unreadable, s.copies, s.copies_dropped, s.later + s.left, s.later, s.left, s.dropped
     )
     .map_err(io)?;
     Ok(if s.left > 0 { 2 } else { 0 })
@@ -554,6 +645,11 @@ mod tests {
                 b'G' => Ok((480, 270, scene(0))),
                 k => Ok((self.sizes.0, self.sizes.1, scene(k))),
             }
+        }
+
+        fn copy(&self, file: &Path, out: &Path) -> Result<(), String> {
+            // A copy of what was downloaded: what the test checks is that it's there.
+            fs::copy(file, out).map(|_| ()).map_err(|e| e.to_string())
         }
     }
 
@@ -677,6 +773,8 @@ mod tests {
                 later: 1,
                 left: 1,
                 dropped: 1,
+                // The two readable ones: the 404 and the old check (no size known) get none.
+                copies: 2,
                 ..Summary::default()
             }
         );
@@ -697,6 +795,55 @@ mod tests {
         // The next run takes the rest; the one that failed is tried again.
         let s = check_all(&fake, &ud, &pictures, 10, 2).unwrap();
         assert_eq!((s.checked, s.later, s.left), (1, 1, 0));
+        let _ = fs::remove_dir_all(&ud);
+    }
+
+    #[test]
+    fn hosts_pictures_get_card_sized_copies_the_deck_lists_and_lose_them_off_the_deck() {
+        let ud = temp("copies");
+        // Checked before copies were made (a size known): downloaded once more, for its copy.
+        let mut old = Checks::default();
+        old.pictures.insert(
+            "https://x/older.gif".into(),
+            Check {
+                at: "before".into(),
+                width: 480,
+                height: 270,
+                ..Check::default()
+            },
+        );
+        save(&ud, &old).unwrap();
+        let frame = ud.join("scout-frames/eroscripts/7");
+        fs::create_dir_all(&frame).unwrap();
+        fs::write(frame.join("25.jpg"), [1]).unwrap();
+        let fake = Fake::new(&[("https://x/gone.jpg", Ok(404))]);
+        let pictures: Vec<String> = [
+            "https://x/a.jpg",
+            "https://x/gone.jpg",
+            "frames/eroscripts/7/25.jpg",
+            "https://x/older.gif",
+        ]
+        .map(String::from)
+        .to_vec();
+        let s = check_all(&fake, &ud, &pictures, 10, 2).unwrap();
+        assert_eq!((s.checked, s.copies), (4, 2));
+        let copy = |u: &str| thumbs::file(&ud, u).is_file();
+        assert!(copy("https://x/a.jpg") && copy("https://x/older.gif"));
+        assert!(!copy("https://x/gone.jpg") && !copy("frames/eroscripts/7/25.jpg"));
+        let fetched = fake.fetched.lock().unwrap().clone();
+        assert!(fetched.contains(&("https://x/older.gif".to_string(), Some(GIF_BYTES))));
+        // Every copy made: a run downloads nothing more.
+        let s = check_all(&fake, &ud, &pictures, 10, 2).unwrap();
+        assert_eq!((s.checked, s.copies, s.copies_dropped), (0, 0, 0));
+        // The deck lists a picture with a copy as its copy (scout_report::deck::load).
+        assert_eq!(
+            thumbs::served(&ud, "https://x/a.jpg"),
+            Some(format!("thumbs/{}.jpg", thumbs::url_key("https://x/a.jpg")))
+        );
+        // A picture no card shows any more loses its copy.
+        let s = check_all(&fake, &ud, &pictures[1..], 10, 2).unwrap();
+        assert_eq!(s.copies_dropped, 1);
+        assert!(!copy("https://x/a.jpg") && copy("https://x/older.gif"));
         let _ = fs::remove_dir_all(&ud);
     }
 

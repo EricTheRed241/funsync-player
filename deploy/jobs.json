@@ -65,7 +65,7 @@
       "name": "thumbnails",
       "timeout": "6h",
       "steps": [
-        ["npm", "run", "-s", "eroscripts:scout", "--", "--frames", "300"],
+        ["npm", "run", "-s", "eroscripts:scout", "--", "--frames", "600", "--minutes", "180"],
         ["npm", "run", "-s", "creators:scout", "--", "--post-images", "300"],
         ["npm", "run", "-s", "creators:scout", "--", "--runtimes", "300"],
         ["npm", "run", "-s", "library:thumbs"]

@@ -515,10 +515,11 @@ fn post_item(
         .map_or(&[], Vec::as_slice);
     let image = https(str_of(rec, "image"))
         .or_else(|| {
-            strings_of(rec, "images")
-                .unwrap_or_default()
+            crate::deck::record_images(rec)
                 .into_iter()
+                .map(|(url, _)| url)
                 .find(|u| u.starts_with("https://"))
+                .map(String::from)
         })
         .or_else(|| {
             frames::urls(

@@ -1,22 +1,32 @@
-//! Preview frames the scouts took from the videos (25, 50 and 75 % in), so posts and scenes
-//! without pictures still show some: `<userData>/scout-frames/eroscripts/<topic id>/` (by
-//! eroscripts:scout, listed in the post's record of `eroscripts-scout-frames.json`,
-//! EROSCRIPTS_FILE) and `<userData>/scout-frames/slr/<scene id>/` (by slr:scout, in the
-//! scene's `frames.files` in slr-scout.json). Served at `/frames/<source>/<id>/<25|50|75>.jpg`,
-//! that exact shape only; a card lists the files of its record that are on disk after its own
-//! images, as relative URLs (`frames/…`) so they resolve under the app's `/swipe/` proxy too.
+//! Preview frames the scouts took from the videos, so every post and scene shows its video:
+//! `<userData>/scout-frames/eroscripts/<topic id>/` (by eroscripts:scout: at 25, 50 and 75 % of
+//! a post's video as `25.jpg` …, or spread over a post's videos, its n-th video's as
+//! `<n>-<point>.jpg`; listed in the post's record of `eroscripts-scout-frames.json`,
+//! EROSCRIPTS_FILE) and `<userData>/scout-frames/slr/<scene id>/` (by slr:scout, in the scene's
+//! `frames.files` in slr-scout.json). Served at `/frames/<source>/<id>/<name>`, frame names
+//! only (is_name); a card lists the files of its record that are on disk before its own
+//! images (crate::deck::card_images), as relative URLs (`frames/…`) so they resolve under the
+//! app's `/swipe/` proxy too.
 
-use crate::deck::MAX_IMAGES;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 pub const DIR: &str = "scout-frames";
-/// The only file names a frames folder holds.
-pub const NAMES: [&str; 3] = ["25.jpg", "50.jpg", "75.jpg"];
 /// eroscripts:scout's frames file in userData, written by `--frames` only (scripts/scout-frames.mjs
-/// FRAMES_FILE): `{"version": 1, "topics": {"<id>": {"frames": {at, source, files}} |
+/// FRAMES_FILE): `{"version": 1, "topics": {"<id>": {"frames": {at, source, files, videos}} |
 /// {"framesFailed": {at, reason}}}}`.
 pub const EROSCRIPTS_FILE: &str = "eroscripts-scout-frames.json";
+
+/// Whether `name` is a frame's file name: `<point>.jpg` (two digits: the % of the video's length)
+/// of a post's first video, `<n>-<point>.jpg` of its n-th (2 to 5; scripts/scout-frames.mjs
+/// FRAME_NAME_RE).
+pub fn is_name(name: &str) -> bool {
+    let point = match name.as_bytes() {
+        [b'2'..=b'5', b'-', rest @ ..] => rest,
+        rest => rest,
+    };
+    matches!(point, [a, b, b'.', b'j', b'p', b'g'] if a.is_ascii_digit() && b.is_ascii_digit())
+}
 
 /// Post `id`'s record in the parsed eroscripts frames file (`Null` when the file or the record is missing).
 pub fn post_record(file: &Value, id: u64) -> &Value {
@@ -48,8 +58,8 @@ impl Source {
     }
 }
 
-/// The file a request path names: `/frames/<eroscripts|slr>/<id>/<25|50|75>.jpg` with the id
-/// in plain digits (no sign, no leading zero), else `None`.
+/// The file a request path names: `/frames/<eroscripts|slr>/<id>/<name>` with the id in plain
+/// digits (no sign, no leading zero) and a frame's name (is_name), else `None`.
 pub fn file_for(user_data: &Path, path: &str) -> Option<PathBuf> {
     let mut parts = path.strip_prefix("/frames/")?.split('/');
     let (source, id, name) = (parts.next()?, parts.next()?, parts.next()?);
@@ -63,7 +73,7 @@ pub fn file_for(user_data: &Path, path: &str) -> Option<PathBuf> {
         .then(|| id.parse().ok())
         .flatten()
         .filter(|n: &u64| n.to_string() == id)?;
-    let name = NAMES.into_iter().find(|n| *n == name)?;
+    is_name(name).then_some(())?;
     Some(folder(user_data, source, id).join(name))
 }
 
@@ -74,7 +84,7 @@ fn folder(user_data: &Path, source: Source, id: u64) -> PathBuf {
         .join(id.to_string())
 }
 
-/// The frame URLs of record `rec` (`frames.files`, known names only, each once) whose file is
+/// The frame URLs of record `rec` (`frames.files`, frame names only, each once) whose file is
 /// on disk, in the record's order.
 pub fn urls(user_data: &Path, source: Source, id: u64, rec: &Value) -> Vec<String> {
     let dir = folder(user_data, source, id);
@@ -87,17 +97,11 @@ pub fn urls(user_data: &Path, source: Source, id: u64, rec: &Value) -> Vec<Strin
         .filter_map(Value::as_str)
     {
         let url = format!("frames/{}/{id}/{name}", source.as_str());
-        if NAMES.contains(&name) && !out.contains(&url) && dir.join(name).is_file() {
+        if is_name(name) && !out.contains(&url) && dir.join(name).is_file() {
             out.push(url);
         }
     }
     out
-}
-
-/// `images` followed by `frames`, at most MAX_IMAGES in all.
-pub fn append(images: &mut Vec<String>, frames: Vec<String>) {
-    let room = MAX_IMAGES.saturating_sub(images.len());
-    images.extend(frames.into_iter().take(room));
 }
 
 #[cfg(test)]
@@ -116,8 +120,16 @@ mod tests {
             file_for(ud, "/frames/slr/66249/75.jpg"),
             Some(PathBuf::from("/ud/scout-frames/slr/66249/75.jpg"))
         );
+        assert_eq!(
+            file_for(ud, "/frames/eroscripts/12/2-33.jpg"),
+            Some(PathBuf::from("/ud/scout-frames/eroscripts/12/2-33.jpg"))
+        );
         for bad in [
-            "/frames/eroscripts/12/26.jpg",
+            "/frames/eroscripts/12/6-50.jpg",
+            "/frames/eroscripts/12/1-50.jpg",
+            "/frames/eroscripts/12/2-5.jpg",
+            "/frames/eroscripts/12/250.jpg",
+            "/frames/eroscripts/12/2--50.jpg",
             "/frames/eroscripts/12/25.png",
             "/frames/eroscripts/12/25.jpg/",
             "/frames/eroscripts/12/../25.jpg",
@@ -153,40 +165,24 @@ mod tests {
         let _ = std::fs::remove_dir_all(&ud);
         let dir = ud.join("scout-frames/eroscripts/7");
         std::fs::create_dir_all(&dir).unwrap();
-        for n in ["25.jpg", "75.jpg", "other.jpg"] {
+        for n in ["25.jpg", "75.jpg", "other.jpg", "2-50.jpg", "6-50.jpg"] {
             std::fs::write(dir.join(n), b"x").unwrap();
         }
         let rec = json!({"frames": {"at": "2026-11-14T00:00:00.000Z", "source": "MEGA: a.mp4",
-            "files": ["75.jpg", "50.jpg", "25.jpg", "75.jpg", "other.jpg", "../x.jpg", 3]}});
+            "files": ["75.jpg", "50.jpg", "25.jpg", "75.jpg", "2-50.jpg", "other.jpg", "6-50.jpg", "../x.jpg", 3]}});
         // 50 isn't on disk; unknown names never count.
         assert_eq!(
             urls(&ud, Source::Eroscripts, 7, &rec),
-            ["frames/eroscripts/7/75.jpg", "frames/eroscripts/7/25.jpg"]
+            [
+                "frames/eroscripts/7/75.jpg",
+                "frames/eroscripts/7/25.jpg",
+                "frames/eroscripts/7/2-50.jpg"
+            ]
         );
         assert!(urls(&ud, Source::Slr, 7, &rec).is_empty());
         assert!(urls(&ud, Source::Eroscripts, 8, &rec).is_empty());
         assert!(urls(&ud, Source::Eroscripts, 7, &json!({"frames": null})).is_empty());
         assert!(urls(&ud, Source::Eroscripts, 7, &Value::Null).is_empty());
         let _ = std::fs::remove_dir_all(&ud);
-    }
-
-    #[test]
-    fn frames_follow_the_images_up_to_the_cap() {
-        let s = |list: &[&str]| list.iter().map(|x| x.to_string()).collect::<Vec<_>>();
-        let mut images = s(&["https://a", "https://b"]);
-        append(&mut images, s(&["/f/25", "/f/50", "/f/75"]));
-        assert_eq!(
-            images,
-            s(&["https://a", "https://b", "/f/25", "/f/50", "/f/75"])
-        );
-        let mut images = s(&["1", "2", "3", "4"]);
-        append(&mut images, s(&["/f/25", "/f/50"]));
-        assert_eq!(images, s(&["1", "2", "3", "4", "/f/25"]));
-        let mut images = s(&["1", "2", "3", "4", "5"]);
-        append(&mut images, s(&["/f/25"]));
-        assert_eq!(images.len(), MAX_IMAGES);
-        let mut images = Vec::new();
-        append(&mut images, s(&["/f/25"]));
-        assert_eq!(images, s(&["/f/25"]));
     }
 }
