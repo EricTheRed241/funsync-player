@@ -131,19 +131,44 @@ pub(super) fn tag_score_sum(tags: &[String], title: &str, eff: &HashMap<String, 
     sum + extremes.values().map(|(h, l)| h + l).sum::<f64>()
 }
 
+/// `subtitleScore`: for a scene with subtitles (a subtitle file next to the
+/// video, or one of `subtitleTags` among its tags), what the negative scores
+/// of its `subtitleOffsetTags` cost, given back; 0 otherwise.
+pub(super) fn subtitle_score(tags: &[String], file: bool, eff: &HashMap<String, f64>) -> f64 {
+    let listed = |key: &str, tag: &String| {
+        strs(&RULES.prefs[key])
+            .iter()
+            .any(|t| t.trim().to_lowercase() == *tag)
+    };
+    if !file && !tags.iter().any(|t| listed("subtitleTags", t)) {
+        return 0.0;
+    }
+    let mut seen = HashSet::new();
+    let lost: f64 = tags
+        .iter()
+        .filter(|t| seen.insert(*t) && listed("subtitleOffsetTags", t))
+        .filter_map(|t| eff.get(t).copied())
+        .filter(|s| *s < 0.0)
+        .sum();
+    0.0 - lost
+}
+
 /// One library scene as the scouts' candidate.
 #[derive(Default)]
 pub(super) struct Scene<'a> {
     pub title: &'a str,
+    /// Trimmed, lower case, distinct.
     pub tags: Vec<String>,
     pub likes: f64,
     pub vr: bool,
     pub handmade_twist: bool,
     pub artist_in_library: bool,
     pub favourite: bool,
+    /// A subtitle file sits next to the video.
+    pub subtitles: bool,
 }
 
-/// `candidateScore`: RANKING plus the tag scores, two decimals.
+/// `candidateScore`: RANKING plus the tag scores and the subtitles part, two decimals.
 pub(super) fn candidate_score(c: &Scene, eff: &HashMap<String, f64>, favourite_score: f64) -> f64 {
     let has = |list: &str| {
         let l = strs(&RULES.mirror[list]);
@@ -161,7 +186,8 @@ pub(super) fn candidate_score(c: &Scene, eff: &HashMap<String, f64>, favourite_s
         + on(c.handmade_twist, ranking("multiAxis"))
         + ranking("likesMax").min(c.likes / ranking("likesPer"))
         - on(hentai_only, ranking("hentaiOnly"))
-        + tag_score_sum(&c.tags, c.title, eff);
+        + tag_score_sum(&c.tags, c.title, eff)
+        + subtitle_score(&c.tags, c.subtitles, eff);
     (score * 100.0).round() / 100.0
 }
 
@@ -214,6 +240,7 @@ pub(super) fn preference_scores(lib: &mut Library, cx: &Ctx) {
                     .as_ref()
                     .is_some_and(|a| counts[a.as_str()] >= min_videos),
             favourite,
+            subtitles: !v.subtitles.is_empty(),
         };
         scores.insert(
             v.path.clone(),
@@ -340,6 +367,43 @@ mod tests {
             0.0,
             "3D in the title"
         );
+    }
+
+    // The same cases as tests/unit/preference-score-subtitles.test.js and
+    // slr-scout's score.rs (candidateScore's `subtitles` part).
+    #[test]
+    fn subtitles_give_back_what_the_jav_tags_cost() {
+        let eff = effective_tag_scores(&json!({"jav": -1, "japanese": -2, "asian": -0.5}));
+        let score = |t: &[&str], file: bool| {
+            let scene = Scene {
+                title: "x",
+                tags: tags(t),
+                subtitles: file,
+                ..Default::default()
+            };
+            (
+                subtitle_score(&scene.tags, file, &eff),
+                candidate_score(&scene, &eff, 5.0),
+            )
+        };
+        assert_eq!(score(&["jav", "japanese"], true), (3.0, 0.0));
+        assert_eq!(score(&["jav", "japanese"], false), (0.0, -3.0));
+        assert_eq!(score(&["jav"], true), (1.0, 0.0));
+        assert_eq!(score(&["creampie"], true), (0.0, 2.0), "no JAV tag");
+        assert_eq!(
+            score(&["jav", "asian"], true),
+            (1.0, -0.5),
+            "only the listed tags"
+        );
+        assert_eq!(
+            score(&["jav", "japanese", "subtitles"], false),
+            (3.0, 0.0),
+            "the forum's subtitles tag counts like a file"
+        );
+        // The user likes JAV now: nothing to give back, never a penalty.
+        let eff = effective_tag_scores(&json!({"jav": 1, "japanese": -2}));
+        assert_eq!(subtitle_score(&tags(&["jav"]), true, &eff), 0.0);
+        assert_eq!(subtitle_score(&tags(&["jav", "japanese"]), true, &eff), 2.0);
     }
 
     #[test]

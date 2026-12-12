@@ -45,6 +45,23 @@
     { "name": "Feet", "score": -0.5, "tags": ["footjob", "feet", "foot", "foot-fetish", "foot-worship", "footsie", "soles", "toes"], "named": "feet" },
     { "name": "FFM", "score": -0.5, "tags": ["ffm", "f-f-m", "ffm-threesome"], "named": "ffm" }
   ],
+  "subtitleOffsetTags": ["jav", "japanese"],
+  "subtitleTags": ["subtitles"],
+  "subtitleLanguages": [
+    { "code": "en", "name": "English", "aliases": ["eng", "english"] },
+    { "code": "ja", "name": "Japanese", "aliases": ["jp", "jpn", "jap", "japanese"] },
+    { "code": "zh", "name": "Chinese", "aliases": ["cn", "chi", "zho", "chs", "cht", "chinese", "zh-cn", "zh-tw", "zh-hans", "zh-hant"] },
+    { "code": "ko", "name": "Korean", "aliases": ["kr", "kor", "korean"] },
+    { "code": "es", "name": "Spanish", "aliases": ["spa", "esp", "spanish"] },
+    { "code": "fr", "name": "French", "aliases": ["fre", "fra", "french"] },
+    { "code": "de", "name": "German", "aliases": ["ger", "deu", "german"] },
+    { "code": "pt", "name": "Portuguese", "aliases": ["por", "pt-br", "portuguese"] },
+    { "code": "it", "name": "Italian", "aliases": ["ita", "italian"] },
+    { "code": "ru", "name": "Russian", "aliases": ["rus", "russian"] },
+    { "code": "th", "name": "Thai", "aliases": ["tha", "thai"] },
+    { "code": "vi", "name": "Vietnamese", "aliases": ["vie", "vietnamese"] },
+    { "code": "id", "name": "Indonesian", "aliases": ["ind", "indonesian"] }
+  ],
   "pornstarTags": {
     "minScenes": 2,
     "pornstars": [

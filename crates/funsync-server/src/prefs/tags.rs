@@ -297,7 +297,7 @@ mod tests {
 
     fn video(path: &str) -> Video {
         serde_json::from_value(json!({"id": "x", "name": "n", "path": path, "ext": ".mp4",
-            "funscriptPath": null, "fuzzyMatched": false, "subtitlePath": null, "variants": [],
+            "funscriptPath": null, "fuzzyMatched": false, "variants": [],
             "axes": [], "sourceName": "s", "dateAdded": 0.0, "size": 0}))
         .unwrap()
     }

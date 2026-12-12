@@ -2105,6 +2105,7 @@ html.pfs-lock, html.pfs-lock body { overflow: hidden; }
 }
 .pcx__btn:active { color: var(--accent); }
 .pcx__btn--active { color: var(--accent); }
+.pcx__cc { font-size: 12px; font-weight: 700; letter-spacing: 0.04em; }
 .pcx__time {
   font-size: 12px;
   color: #fff;

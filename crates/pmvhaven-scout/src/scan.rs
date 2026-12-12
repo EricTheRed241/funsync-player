@@ -128,6 +128,7 @@ pub fn scene(
         favourite: favourite.is_some(),
         handmade_twist: score::names_twist(&script.axes),
         likes: v.likes as f64,
+        subtitles: false,
     };
     let parts = scorer.shared_parts(&c, own.popularity_per);
     let creampie = text::contains_words(&classify::words_text(v), "creampie");

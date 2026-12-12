@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use unicode_normalization::UnicodeNormalization;
 
 use crate::data::{Library, write_atomic};
-use crate::scan::{AXIS_SUFFIXES, SUBTITLE_EXTS, is_apple_double, is_video_ext, unversioned};
+use crate::scan::{AXIS_SUFFIXES, is_apple_double, is_subtitle_of, is_video_ext, unversioned};
 
 pub const REJECTED_FILE: &str = "eroscripts-scout-rejected.json";
 const LEFTOVERS: [&str; 3] = ["eroscripts.json", "faptap.json", ".ds_store"];
@@ -124,7 +124,6 @@ pub fn delete_video(
     let stem = &name[..name.len() - ext.len()];
     let mut wanted: HashSet<String> = [name.to_string(), format!("{stem}.funscript")]
         .into_iter()
-        .chain(SUBTITLE_EXTS.iter().map(|e| format!("{stem}{e}")))
         .chain(AXIS_SUFFIXES.iter().flat_map(|a| {
             [
                 format!("{stem}.{a}.funscript"),
@@ -139,7 +138,11 @@ pub fn delete_video(
     let hits: Vec<String> = rd
         .flatten()
         .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| !is_apple_double(n) && wanted.contains(&fold(&unversioned(n))))
+        .filter(|n| {
+            !is_apple_double(n)
+                && (wanted.contains(&fold(&unversioned(n)))
+                    || is_subtitle_of(&fold(n), &fold(stem)))
+        })
         .collect();
     if !hits.iter().any(|n| fold(n) == fold(&name)) {
         return Ok(Vec::new());
@@ -219,6 +222,7 @@ mod tests {
             "Scene.twist.funscript",
             "Scene.generated.roll.funscript",
             "Scene.srt",
+            "Scene.ja.srt",
             "._Scene.mp4",
         ] {
             fs::write(scene.join(n), b"x").unwrap();
@@ -234,7 +238,7 @@ mod tests {
         let sources = vec![src.to_string_lossy().into_owned()];
         let path = scene.join("Scene.mp4").to_string_lossy().into_owned();
         let out = delete_video(&path, &sources, ud.path(), 0, "low-rating").unwrap();
-        assert_eq!(out.len(), 5);
+        assert_eq!(out.len(), 6, "each language's subtitle goes with the video");
         assert!(!scene.exists(), "scene folder with only its sidecar goes");
         assert!(other.join("Keep.mp4").exists());
         let rej: Value =

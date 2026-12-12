@@ -1,7 +1,7 @@
 //! What to look for and how to score it, from the shared part of the
 //! content preferences (`shared/content-preferences.json`): `slrScout`
 //! (who to scout, the SLR-only extras), and the values the EroScripts deck
-//! scores with too (`ranking`, `tagScoreGroups`, `favourites`), the video
+//! scores with too (`ranking`, `tagScoreGroups`, `subtitleOffsetTags`, `subtitleTags`, `favourites`), the video
 //! caps (`videoCaps`) and the pornstar
 //! list (`pornstarTags.pornstars`). Embedded at compile time; no value lives
 //! in Rust.
@@ -104,6 +104,10 @@ pub struct Prefs {
     pub slr_scout: SlrScout,
     pub ranking: Ranking,
     pub tag_score_groups: Vec<TagGroup>,
+    /// SUBTITLE_OFFSET_TAGS: the tags whose negative scores subtitles give back.
+    pub subtitle_offset_tags: Vec<String>,
+    /// SUBTITLE_TAGS: tags that say a post has subtitles.
+    pub subtitle_tags: Vec<String>,
     pub favourites: Vec<String>,
     /// ANIMATION_TAGS: never a live-action SLR scene's tags.
     pub animation_tags: Vec<String>,

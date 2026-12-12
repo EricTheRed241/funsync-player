@@ -399,6 +399,23 @@ pub struct Card {
     /// file to save by hand, gone, broken, …; set on dealt cards.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub download: Vec<Download>,
+    /// The post's subtitles (`subtitles`): the Subtitles chip.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subtitles: Option<Subtitles>,
+}
+
+/// What the scout knows of a post's subtitles.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Subtitles {
+    /// Subtitle files the scout paired with the post's scenes (`scenes[].subtitles`); with
+    /// one or more the card shows the Subtitles chip.
+    pub files: usize,
+    /// Their language codes (`lang`: `en`, `ja`, …), distinct, in order; a file whose name
+    /// names no language adds none.
+    pub languages: Vec<String>,
+    /// The score's `subtitles` part (the scout's `subtitleScore`): what the post's JAV tags
+    /// cost, given back.
+    pub score: f64,
 }
 
 /// A post's video on SexLikeReal (the scout's `scene.video` with `host: "slr"`).
@@ -801,6 +818,32 @@ pub fn build(f: &Files, stack: Stack) -> Deck {
     }
 }
 
+/// A waiting post's subtitles: the files on its scenes and the score part the scout gave it
+/// (`subtitleScore`, set for a post with subtitle files or the forum's `subtitles` tag); None
+/// for a post with neither.
+pub fn subtitles(cand: &Value) -> Option<Subtitles> {
+    let files: Vec<&Value> = cand_scenes(cand)
+        .iter()
+        .filter_map(|s| s.get("subtitles").and_then(Value::as_array))
+        .flatten()
+        .collect();
+    let score = cand.get("subtitleScore").and_then(Value::as_f64);
+    if files.is_empty() && score.is_none() {
+        return None;
+    }
+    let mut languages: Vec<String> = Vec::new();
+    for lang in files.iter().filter_map(|f| f.get("lang")?.as_str()) {
+        if !lang.is_empty() && !languages.iter().any(|l| l == lang) {
+            languages.push(lang.to_string());
+        }
+    }
+    Some(Subtitles {
+        files: files.len(),
+        languages,
+        score: score.unwrap_or(0.0),
+    })
+}
+
 /// A waiting post's scenes (one video each).
 fn cand_scenes(cand: &Value) -> &[Value] {
     cand.get("scenes")
@@ -846,6 +889,7 @@ fn card(id: u64, cand: &Value, rec: Option<&Value>, shared: &HashMap<&str, usize
         creator: None,
         people: Vec::new(),
         download: Vec::new(),
+        subtitles: subtitles(cand),
     }
 }
 
@@ -1385,6 +1429,32 @@ mod tests {
         assert_eq!(c["handmadeTwist"], false);
         assert!(c.get("axisType").is_none() && c.get("axes").is_none());
         assert_eq!(c["images"], json!([]));
+    }
+
+    #[test]
+    fn subtitles_come_from_the_scenes_files_and_the_score_part() {
+        let cand = json!({"subtitleScore": 3, "scenes": [
+            {"subtitles": [{"name": "A.en.srt", "lang": "en"}, {"name": "A.ja.srt", "lang": "ja"}]},
+            {"subtitles": [{"name": "B.srt", "lang": ""}, {"name": "B.en.ass", "lang": "en"}]},
+            {"axes": []}]});
+        let s = subtitles(&cand).unwrap();
+        assert_eq!((s.files, s.score), (4, 3.0));
+        assert_eq!(s.languages, ["en", "ja"]);
+        assert_eq!(
+            serde_json::to_value(&s).unwrap(),
+            json!({"files": 4, "languages": ["en", "ja"], "score": 3.0})
+        );
+        // The forum's `subtitles` tag alone: a score part, no file (no chip).
+        let tagged = subtitles(&json!({"subtitleScore": 1, "scenes": [{}]})).unwrap();
+        assert_eq!((tagged.files, tagged.score), (0, 1.0));
+        // A file whose name names no language, on a post without JAV tags.
+        let plain = subtitles(&json!({"scenes": [{"subtitles": [{"name": "x.srt"}]}]})).unwrap();
+        assert_eq!(
+            (plain.files, plain.languages.len(), plain.score),
+            (1, 0, 0.0)
+        );
+        assert_eq!(subtitles(&json!({"scenes": [{"subtitles": []}]})), None);
+        assert_eq!(subtitles(&json!({"id": 1})), None);
     }
 
     #[test]
