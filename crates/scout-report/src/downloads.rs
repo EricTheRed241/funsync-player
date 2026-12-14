@@ -203,9 +203,10 @@ pub fn load(user_data: &Path) -> Downloads {
         .filter_map(|c| Some((id_of(c.get("id")?)?, c)))
         .collect();
     let (reasons, scene_reasons) = rejected_reasons(&rejected);
-    // Posts with a video the user got and then removed (a low rating, No thank you): delivered,
-    // so never under Won't download, which lists only what was wanted and couldn't come.
-    let removed_by_user: HashSet<u64> = rejected
+    // Posts with a video the user got and then removed (a low rating, No thank you), or that is
+    // a copy of one the library holds: the video was had, so never under Won't download, which
+    // lists only what was wanted and couldn't come.
+    let had_already: HashSet<u64> = rejected
         .get("entries")
         .and_then(Value::as_array)
         .into_iter()
@@ -213,7 +214,7 @@ pub fn load(user_data: &Path) -> Downloads {
         .filter(|e| {
             matches!(
                 str_of(e, "reason").as_deref(),
-                Some("low-rating" | "no-thank-you")
+                Some("low-rating" | "no-thank-you" | "duplicate")
             )
         })
         .filter_map(|e| e.get("topicId").and_then(id_of))
@@ -237,7 +238,7 @@ pub fn load(user_data: &Path) -> Downloads {
             cand.map_or((None, None), |c| rejected_scenes(topic, c, &scene_reasons));
         item.note = note;
         let wanted = cand.is_some() && none_left.is_none();
-        if downloaded.is_none() && !wanted && removed_by_user.contains(&topic) {
+        if downloaded.is_none() && !wanted && had_already.contains(&topic) {
             continue;
         }
         place(&mut d, item, downloaded, wanted, || {
@@ -749,7 +750,7 @@ mod tests {
             &dir,
             REJECTED_FILE,
             json!({"entries": [
-            {"topicId": 12, "reason": "short"}, {"topicId": 12, "reason": "short"}, {"topicId": 12, "reason": "duplicate"}]}),
+            {"topicId": 12, "reason": "short"}, {"topicId": 12, "reason": "short"}, {"topicId": 12, "reason": "wrong-video"}]}),
         );
         write(
             &dir,
@@ -850,7 +851,9 @@ mod tests {
         );
         assert_eq!(
             d.wont[0].note.as_deref(),
-            Some("too short; a copy of a video already in the library")
+            Some(
+                "too short; the host's video isn't this scene's (length doesn't match the script)"
+            )
         );
         assert_eq!(
             d.wont[1].note.as_deref(),
@@ -1098,7 +1101,7 @@ mod tests {
             REJECTED_FILE,
             json!({"entries": [
             {"topicId": 60, "reason": "low-rating"}, {"topicId": 61, "reason": "no-thank-you"},
-            {"topicId": 62, "reason": "duplicate"}, {"topicId": 62, "reason": "low-rating"},
+            {"topicId": 62, "reason": "duplicate"}, {"topicId": 62, "reason": "short"},
             {"topicId": 63, "reason": "gone"}]}),
         );
         write(
