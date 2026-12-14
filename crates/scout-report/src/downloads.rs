@@ -203,6 +203,21 @@ pub fn load(user_data: &Path) -> Downloads {
         .filter_map(|c| Some((id_of(c.get("id")?)?, c)))
         .collect();
     let (reasons, scene_reasons) = rejected_reasons(&rejected);
+    // Posts with a video the user got and then removed (a low rating, No thank you): delivered,
+    // so never under Won't download, which lists only what was wanted and couldn't come.
+    let removed_by_user: HashSet<u64> = rejected
+        .get("entries")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|e| {
+            matches!(
+                str_of(e, "reason").as_deref(),
+                Some("low-rating" | "no-thank-you")
+            )
+        })
+        .filter_map(|e| e.get("topicId").and_then(id_of))
+        .collect();
     let post_swipes = report::read_swipes(user_data, swipes::EROSCRIPTS, &mut problems);
     for (id, at) in rights(&post_swipes) {
         let Ok(topic) = id.parse::<u64>() else {
@@ -221,20 +236,18 @@ pub fn load(user_data: &Path) -> Downloads {
         let (note, none_left) =
             cand.map_or((None, None), |c| rejected_scenes(topic, c, &scene_reasons));
         item.note = note;
-        place(
-            &mut d,
-            item,
-            downloaded,
-            cand.is_some() && none_left.is_none(),
-            || {
-                none_left.unwrap_or_else(|| {
-                    reasons
-                        .get(&topic)
-                        .cloned()
-                        .unwrap_or_else(|| "not on the waiting list any more".into())
-                })
-            },
-        );
+        let wanted = cand.is_some() && none_left.is_none();
+        if downloaded.is_none() && !wanted && removed_by_user.contains(&topic) {
+            continue;
+        }
+        place(&mut d, item, downloaded, wanted, || {
+            none_left.unwrap_or_else(|| {
+                reasons
+                    .get(&topic)
+                    .cloned()
+                    .unwrap_or_else(|| "not on the waiting list any more".into())
+            })
+        });
     }
 
     // Each scene scout's scenes.
@@ -1074,6 +1087,31 @@ mod tests {
             ["faptap:f2", "faptap:f3", "creators:eroscripts:52"]
         );
         assert!(d.waiting.is_empty() && d.recent.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_post_the_user_got_and_removed_is_not_listed_as_wont_download() {
+        let dir = user_data("removed");
+        write(
+            &dir,
+            REJECTED_FILE,
+            json!({"entries": [
+            {"topicId": 60, "reason": "low-rating"}, {"topicId": 61, "reason": "no-thank-you"},
+            {"topicId": 62, "reason": "duplicate"}, {"topicId": 62, "reason": "low-rating"},
+            {"topicId": 63, "reason": "gone"}]}),
+        );
+        write(
+            &dir,
+            swipes::EROSCRIPTS.file,
+            json!({"version": 1, "swipes": {
+            "60": {"dir": "right", "at": "2026-11-20T00:00:00.000Z"},
+            "61": {"dir": "right", "at": "2026-11-19T00:00:00.000Z"},
+            "62": {"dir": "right", "at": "2026-11-18T00:00:00.000Z"},
+            "63": {"dir": "right", "at": "2026-11-17T00:00:00.000Z"}}}),
+        );
+        let d = load(&dir);
+        assert_eq!(ids(&d.wont), ["eroscripts:63"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
