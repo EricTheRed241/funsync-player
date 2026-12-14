@@ -19,8 +19,8 @@ use serde_json::Value;
 use std::path::Path;
 
 /// The jobs whose runs bring new cards, with the name the page shows: the scouts' scans
-/// (eroscripts-scout, vrb-scout and pmvhaven-scout hourly; faptap-scout and creators by
-/// their Orca automation) and the weekly SLR run, which scans SLR before it downloads.
+/// (eroscripts-scout, vrb-scout, pmvhaven-scout and faptap-scout hourly; creators by its Orca
+/// automation) and the daily SLR run, which scans SLR before it downloads.
 pub const SCAN_JOBS: [(&str, &str); 6] = [
     ("eroscripts-scout", "EroScripts"),
     ("vrb-scout", "VRBangers"),

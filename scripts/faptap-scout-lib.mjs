@@ -59,9 +59,9 @@
 
 import {
   candidateScore, canonicalArtist, contentRuleBreak, coreName, hasBlockedTag, hasExcludedText, isBlockedCreator, isCreatorLabel, isHentaiOnly, liveNotPov,
-  normName, sameVideo,
+  listFeed, normName, sameVideo,
   sceneTitle,
-  titleArtist,
+  seenTopic, titleArtist,
 } from './eroscripts-scout-lib.mjs';
 import {
   ANIMATION_TAGS, AUDIO_TITLE, FAPTAP_ANIMATION_TAGS, FAPTAP_FOCUS, FAPTAP_FOCUS_MIN, FLAT_MAX_HEIGHT, FURRY_TAGS, LIVE_TAGS,
@@ -72,10 +72,36 @@ import { firstDuplicate, titleWords } from './scene-dedupe-lib.mjs';
 
 export const FAPTAP_ORIGIN = 'https://faptap.net';
 export const SIDECAR = 'faptap.json';
-/** Bump when the screening rules change, so every video is judged again (10: no sex rule). */
+/** Bump when the screening rules change, so every video is judged again (listVideos; 10: no sex rule). */
 export const FAPTAP_RULES_VERSION = 10;
 /** The one feed: every video, newest first. */
 export const FEED = 'all';
+
+/**
+ * The videos a scan looks at: FEED's newest pages until one holds nothing to
+ * judge (at most `pages`), then `backfill` older pages from the feed's cursor
+ * (listFeed). That cursor only moves on, but videos to judge also turn up
+ * above it: more new ones than `pages` pages hold after a pause, and every
+ * video once FAPTAP_RULES_VERSION is bumped. So when the newest pages end
+ * with their oldest video still to judge (newest first: so is what follows),
+ * the older pages are read again from right below them (`restarted`).
+ *
+ * @param {object} state scan state (mutated: FEED's cursor)
+ * @param {(feed: string, page: number) => Promise<{topics: {id: string}[], more: boolean}>} listPage
+ * @param {{pages: number, backfill: number, full?: boolean}} o
+ * @returns {Promise<{topics: object[], pagesRead: number, restarted: boolean}>}
+ */
+export async function listVideos(state, listPage, { pages, backfill, full = false }) {
+  const o = { full, rules: FAPTAP_RULES_VERSION };
+  let last = null;
+  const newest = await listFeed(state, FEED, async (feed, page) => (last = await listPage(feed, page)), { ...o, maxNew: pages, backfill: 0 });
+  const oldest = last?.topics.at(-1);
+  // Only a pass cut off at `pages` ends on a page with more below and a video to judge.
+  const restarted = !!last?.more && !!oldest && !seenTopic(state, oldest.id, FAPTAP_RULES_VERSION);
+  if (restarted) Object.assign(state.feeds[FEED], { backfillPage: pages, exhausted: false });
+  const older = await listFeed(state, FEED, listPage, { ...o, maxNew: 0, backfill });
+  return { topics: [...newest.topics, ...older.topics], pagesRead: newest.pagesRead + older.pagesRead, restarted };
+}
 
 // FapTap spelling → the tag the library already uses.
 const TAG_ALIASES = Object.fromEntries(Object.entries({
