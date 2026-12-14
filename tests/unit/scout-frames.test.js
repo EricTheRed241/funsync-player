@@ -21,7 +21,7 @@ import {
   readerFailure, postFrames, rule34videoPoster, FrameError, FRAME_POINTS, FAILED_RETRY_MS, MAX_FRAME_WIDTH, SHARED_IMAGE_POSTS, FRAMES_WANTED,
   jpegSize, isBlankFrame, FRAMES_FILE, emptyFramesFile, normalizeFramesFile, readFramesFile, writeFramesFile, framesOnDisk, migrateFrames,
   framePoints, frameShares, frameName, frameVideo, sortFrames, frameSources, wantsMoreFrames, MAX_FRAMES, HOST_DAY_BYTES, addHostBytes, hostShareUsed,
-  morePoints, framePoint, recencyBonus, uselessPicture, samePicture, keptPictures, MIN_PICTURES,
+  morePoints, framePoint, recencyBonus, uselessPicture, samePicture, keptPictures, MIN_PICTURES, nextFramesPost,
 } from '../../scripts/scout-frames.mjs';
 import { markTopic, emptyScoutState, dropFrameRecords } from '../../scripts/eroscripts-scout-lib.mjs';
 
@@ -473,6 +473,30 @@ describe('which posts get frames', () => {
   it('a candidate without a score sorts last among its kind', () => {
     const q = framesQueue([cand(4, undefined), cand(10, 1)], { state: state(), now: NOW });
     expect(q.map((x) => x.c.id)).toEqual([10, 4]);
+  });
+});
+
+describe('nextFramesPost: several posts at once, one a host', () => {
+  const post = (...hosts) => ({ hosts });
+
+  it('one at a time without --parallel: nothing starts while a post is read', () => {
+    expect(nextFramesPost([post('gofile'), post('iwara')])).toBe(0);
+    expect(nextFramesPost([post('iwara')], { running: [post('gofile')] })).toBe(-1);
+  });
+
+  it('takes the first waiting post whose hosts are all free, in the queue\'s order', () => {
+    const running = [post('gofile'), post('hanime1')];
+    expect(nextFramesPost([post('gofile'), post('hanime1'), post('iwara'), post('mega')], { running, parallel: 4 })).toBe(2);
+  });
+
+  it('a post with videos on two hosts waits for both, and holds both while it is read', () => {
+    expect(nextFramesPost([post('mega', 'gofile'), post('forum')], { running: [post('gofile')], parallel: 4 })).toBe(1);
+    expect(nextFramesPost([post('mega'), post('gofile'), post('forum')], { running: [post('mega', 'gofile')], parallel: 4 })).toBe(2);
+  });
+
+  it('nothing starts when every waiting post shares a host with a running one, or the slots are taken', () => {
+    expect(nextFramesPost([post('gofile'), post('gofile')], { running: [post('gofile')], parallel: 4 })).toBe(-1);
+    expect(nextFramesPost([post('iwara')], { running: [post('gofile'), post('mega')], parallel: 2 })).toBe(-1);
   });
 });
 

@@ -473,6 +473,21 @@ export function frameSources(c) {
   return frameScenes(c).map((sc) => frameSource(c, sc)).filter((p) => !p.skip).slice(0, MAX_FRAMES);
 }
 
+/**
+ * The post `--frames` starts next: the index in `pending` (the queue's order) of the first one none of whose
+ * `hosts` a running post is reading; -1 when `parallel` posts are being read or every waiting post shares a
+ * host with one of them. One post a host at a time: reading several at once asks no host more often than
+ * reading them one after another does (their pacing and rate limits were found that way).
+ *
+ * @param {{hosts: string[]}[]} pending
+ * @param {{running?: {hosts: string[]}[], parallel?: number}} [o]
+ */
+export function nextFramesPost(pending, { running = [], parallel = 1 } = {}) {
+  if (running.length >= parallel) return -1;
+  const busy = new Set(running.flatMap((u) => u.hosts));
+  return pending.findIndex((u) => !u.hosts.some((host) => busy.has(host)));
+}
+
 /** The quality to read: the lowest at least `minHeight` high, else the highest there is; null when none. */
 export function pickVariant(variants, { minHeight = MIN_FLAT_HEIGHT } = {}) {
   const list = (variants || []).filter((v) => Number(v?.height) > 0).sort((a, b) => a.height - b.height);
