@@ -202,6 +202,8 @@ Frames (for the swipe deck's cards; free reads only):
                          each run first takes in records left on the scan state and frames folders without one).
                          A failed post is tried again after 7 days. Exit 2 when posts are left
   --minutes M            with --frames: start no post later than M minutes into the run (the rest is left, exit 2)
+  --parallel N           with --frames: read up to N posts at once (default 1; 1–${lib.MAX_PARALLEL}), never two that share a
+                         host, so no host is asked more often than by a run that reads one after another
 Daily (run once a day):
   --daily                scan, then --fetch --auto (takes --passes, --wait, --parallel), each step under its own lock
                          (below); a step another run is doing is skipped (exit 2) and the next goes on; writes
@@ -277,7 +279,7 @@ function parseArgs(argv) {
   if (opts.auto && !opts.fetch && !opts.manualList) throw new Error('--auto goes with --fetch or --manual-list');
   if (opts.parallel !== undefined) {
     if (!(Number.isInteger(opts.parallel) && opts.parallel >= 1 && opts.parallel <= lib.MAX_PARALLEL)) throw new Error(`--parallel must be 1 to ${lib.MAX_PARALLEL}`);
-    if (!(opts.fetch || opts.daily)) throw new Error('--parallel goes with --fetch or --daily');
+    if (!(opts.fetch || opts.daily || opts.frames !== undefined)) throw new Error('--parallel goes with --fetch, --daily or --frames');
   }
   if (opts.slr && !(opts.fetch || opts.daily || opts.manualList)) throw new Error('--slr goes with --fetch, --daily or --manual-list');
   if (opts.rejudge && !opts.rejudge.length) throw new Error('--rejudge needs at least one verdict');
@@ -1556,14 +1558,14 @@ async function makeFrames(opts, { api, userData, config, incoming }) {
   const deadline = opts.minutes ? started + opts.minutes * 60_000 : Infinity;
   const mb = (n) => `${(n / 1048576).toFixed(1)} MB`;
   const fail = (reason) => { const key = reason.replace(/\s*\(.*$/, ''); failed[key] = (failed[key] || 0) + 1; };
+  // What can be read, in the queue's order; `hosts`: the ones a post's videos sit on.
+  const pending = [];
   for (const { c } of queue) {
     const plans = frames.frameSources(c);
     if (!plans.length) { const why = frames.frameSource(c).skip; skipped[why] = (skipped[why] || 0) + 1; continue; }
-    for (const { host } of plans) {
-      if (!stopped.has(host) && frames.hostShareUsed(framesFile, host)) stopped.set(host, `today's ${mb(frames.HOST_DAY_BYTES[host])} of it are read (the downloads need the rest)`);
-    }
-    if (tried >= opts.frames || Date.now() >= deadline || plans.every((p) => stopped.has(p.host))) { left++; continue; }
-    tried++;
+    pending.push({ c, plans, hosts: [...new Set(plans.map((p) => p.host))] });
+  }
+  const readPost = async ({ c, plans }) => {
     if (plans.some((p) => p.forum)) await pacer.wait();
     const dir = frames.postFramesDir(userData, c.id);
     const was = framesFile.topics[c.id]?.frames || null;
@@ -1587,7 +1589,7 @@ async function makeFrames(opts, { api, userData, config, incoming }) {
         // The host's allowance, not the post: it waits for a later run.
         left++;
         console.log(`  … ${c.id} ${reason}: left for a later run (${secs()})`);
-        continue;
+        return;
       }
       frames.recordFramesFailed(framesFile, c.id, reason);
       fs.rmSync(dir, { recursive: true, force: true });
@@ -1595,7 +1597,31 @@ async function makeFrames(opts, { api, userData, config, incoming }) {
       console.log(`  ✗ ${c.id} ${reason} (${secs()})`);
     }
     frames.writeFramesFile(userData, framesFile);
+  };
+  // Up to `parallel` posts at once, never two on one host (frames.nextFramesPost). An error outside a
+  // post's own (the frames file can't be written) ends the run once the posts being read are done.
+  const parallel = opts.parallel || 1;
+  const running = new Set();
+  let fatal = null;
+  while (pending.length && !fatal && tried < opts.frames && Date.now() < deadline) {
+    for (let i = 0; i < pending.length;) {
+      const u = pending[i];
+      for (const host of u.hosts) {
+        if (!stopped.has(host) && frames.hostShareUsed(framesFile, host)) stopped.set(host, `today's ${mb(frames.HOST_DAY_BYTES[host])} of it are read (the downloads need the rest)`);
+      }
+      if (u.hosts.every((host) => stopped.has(host))) { left++; pending.splice(i, 1); } else i++;
+    }
+    if (!pending.length) break;
+    const i = frames.nextFramesPost(pending, { running: [...running], parallel });
+    if (i < 0) { await Promise.race([...running].map((u) => u.promise)); continue; }
+    const [u] = pending.splice(i, 1);
+    tried++;
+    running.add(u);
+    u.promise = readPost(u).catch((err) => { fatal ||= err; }).finally(() => running.delete(u));
   }
+  await Promise.all([...running].map((u) => u.promise));
+  if (fatal) throw fatal;
+  left += pending.length;
   const list = (o) => Object.entries(o).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(', ');
   const nFailed = Object.values(failed).reduce((n, k) => n + k, 0);
   console.log(`Frames: ${made} posts got ${frameCount} frames (${mb(bytes)} read, ${clock(Date.now() - started)}), ${nFailed} failed${nFailed ? ` (${list(failed)})` : ''}`);

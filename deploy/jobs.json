@@ -56,7 +56,7 @@
       "name": "deck-frames",
       "schedule": "20 * * * *",
       "timeout": "1h",
-      "steps": [["npm", "run", "-s", "eroscripts:scout", "--", "--frames", "300", "--minutes", "45"]]
+      "steps": [["npm", "run", "-s", "eroscripts:scout", "--", "--frames", "1000", "--minutes", "45", "--parallel", "4"]]
     },
     {
       "name": "deck-pictures",
