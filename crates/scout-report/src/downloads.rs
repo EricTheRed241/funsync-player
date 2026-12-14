@@ -39,10 +39,11 @@ pub const RECENT_DAYS: u64 = 30;
 pub const MAX_RECENT: usize = 100;
 /// The hourly jobs that download the right swipes but SLR's, one per source, with the name the
 /// page shows; and the daily one that downloads SLR's (deploy/jobs.json).
-pub const DOWNLOAD_JOBS: [(&str, &str); 4] = [
+pub const DOWNLOAD_JOBS: [(&str, &str); 5] = [
     ("downloads-eroscripts", "EroScripts"),
     ("downloads-vrb", "VRBangers"),
     ("downloads-pmvhaven", "PMVHaven"),
+    ("downloads-faptap", "FapTap"),
     ("downloads-creators", "Creators"),
 ];
 pub const SLR_JOB: &str = "slr-downloads";
@@ -828,6 +829,7 @@ mod tests {
                 ("EroScripts", false),
                 ("VRBangers", false),
                 ("PMVHaven", false),
+                ("FapTap", false),
                 ("Creators", false)
             ]
         );

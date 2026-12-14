@@ -56,7 +56,8 @@ const FOLDER = 'FapTap';
 const USAGE = `Usage: npm run faptap:scout -- [options]
 Scan (default; only videos not judged before, see <userData>/faptap-scout-state.json):
   --pages N              most pages of new videos (42 each, default 5)
-  --backfill N           older pages to read, continuing from the last run (default 10; 0 = none)
+  --backfill N           older pages to read, continuing from the last run (default 10; 0 = none); from below
+                         the new pages again when those end on videos not judged yet (a long pause, new rules)
   --full                 judge every listed video again, not only new ones
   --top N                candidates to print (default 40)
 Pick:
@@ -284,13 +285,11 @@ async function scan(opts, { userData, config, incoming }) {
   let listed = 0;
   let judged = 0;
   try {
-    const { topics, pagesRead } = await scout.listFeed(state, lib.FEED, listPage, {
-      maxNew: opts.pages, backfill: opts.backfill, full: opts.full, rules: lib.FAPTAP_RULES_VERSION,
-    });
+    const { topics, pagesRead, restarted } = await lib.listVideos(state, listPage, { pages: opts.pages, backfill: opts.backfill, full: opts.full });
     const videos = new Map(topics.map((v) => [v.id, v]));
     listed = videos.size;
     const todo = [...videos.values()].filter((v) => opts.full || !scout.seenTopic(state, v.id, lib.FAPTAP_RULES_VERSION));
-    console.log(`Listed ${listed} videos on ${pagesRead} pages; ${todo.length} not judged before`);
+    console.log(`Listed ${listed} videos on ${pagesRead} pages; ${todo.length} not judged before${restarted ? `; older pages read again from page ${opts.pages + 1}` : ''}`);
 
     for (const v of todo) {
       const verdict = (r) => {

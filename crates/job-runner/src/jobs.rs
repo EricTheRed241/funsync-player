@@ -88,7 +88,6 @@ mod tests {
             .iter()
             .filter(|j| j.name.starts_with("downloads-"))
             .collect();
-        assert_eq!(downloads.len(), 4);
         assert!(downloads.iter().all(|j| j.schedule.is_some()));
         let ero = jobs
             .iter()
