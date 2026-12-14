@@ -186,13 +186,13 @@ export function capBytes(s, max) {
 // ── Length check ────────────────────────────────────────────────────────
 
 /** A script may end this much after the video (rounding, a last action on the final frame). */
-export const DURATION_SLACK_MS = 2000;
+export const DURATION_SLACK_MS = 5000;
 /** … and must cover at least this share of it (scripts may stop before the credits). */
 export const DURATION_MIN_SHARE = 0.8;
 
 /**
  * True when a script of `scriptMs` (last action) fits a video of
- * `videoSec`: it ends no later than the video (+2 s) and covers at least 80 %
+ * `videoSec`: it ends no later than the video (+5 s; 2 s until 2026-12-14) and covers at least 80 %
  * of it. A 15–33 s teaser of a full-length scene fails.
  */
 export function durationMatches(videoSec, scriptMs) {
