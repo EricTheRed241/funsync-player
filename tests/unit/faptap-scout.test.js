@@ -295,6 +295,13 @@ describe('mergeCandidates', () => {
     expect(flat(['Hentai', ...FOCUS2])).toBe(flat(['Animated 3d', ...FOCUS2]) - 3);
   });
 
+  it('dates a candidate by its upload, and leaves FapTap\'s unknown date (year 1) out', () => {
+    const dated = (created_at) => toCandidate(video(FOCUS2, { created_at }), screenVideo(video(FOCUS2))).date;
+    expect(dated('2026-11-18T15:13:42.435514Z')).toBe('2026-11-18T15:13:42.435514Z');
+    expect(dated('0001-01-01T00:00:00Z')).toBeNull();
+    expect(dated(undefined)).toBeNull();
+  });
+
   it('adds the user\'s tag scores to fresh and saved candidates', () => {
     const v = video(['Animated', 'Creampie', 'HMV']);
     const s = screenVideo(v);
