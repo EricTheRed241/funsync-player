@@ -1,4 +1,4 @@
-//! The SLR queue: the order in which the weekly SLR download (job `slr-downloads`:
+//! The SLR queue: the order in which the daily SLR download (job `slr-downloads`:
 //! `slr:scout --fetch`) takes the right swipes that download from SexLikeReal (the Downloads
 //! page's SLR tab), since each one costs one of the account's weekly video downloads.
 //!
@@ -6,8 +6,9 @@
 //! `{version, first: [key…], at}`), which go ahead in that order. A key is the item's
 //! `<source>:<id>`: `slr:51579`, `eroscripts:349897`, `creators:eroscripts:123`.
 //!
-//! The tab marks what the next run takes (`thisWeek`): the first `videos.remaining`
-//! (slr-scout.json's quota) that a used-up monthly script quota doesn't hold back.
+//! The tab marks what the week's video downloads go to (`thisWeek`): the first
+//! `videos.remaining` (slr-scout.json's quota) that come complete, then the ones whose
+//! video comes alone (their script needs a used-up monthly SLR quota, or there is none).
 
 use crate::downloads::Item;
 use serde::{Deserialize, Serialize};
@@ -104,8 +105,8 @@ pub fn write(user_data: &Path, first: Vec<String>) -> Result<Priority, String> {
     Ok(p)
 }
 
-/// Why a scene waits however high it stands: its script needs a used-up monthly SLR quota.
-/// Posts bring their own script; an unknown quota holds nothing back.
+/// Why a scene's video comes alone for now: its script needs a used-up monthly SLR quota, or
+/// there is none anywhere. Posts bring their own script; an unknown quota holds nothing back.
 fn script_wait(item: &Item, quota: &Value) -> Option<String> {
     if item.source != "slr" {
         return None;
@@ -121,20 +122,21 @@ fn script_wait(item: &Item, quota: &Value) -> Option<String> {
         Some("slr-handcrafted") if hand.is_none_or(|n| n > 0) => None,
         Some("slr-handcrafted") if item.ai_script && ai.is_none_or(|n| n > 0) => None,
         Some("slr-handcrafted") => Some(format!(
-            "waits for SLR's monthly hand-crafted script quota ({} left)",
+            "video first: its script waits for SLR's monthly hand-crafted script quota ({} left)",
             hand.unwrap_or(0)
         )),
         Some("slr-ai") if ai.is_none_or(|n| n > 0) => None,
         Some("slr-ai") => Some(format!(
-            "waits for SLR's monthly AI script quota ({} left)",
+            "video first: its script waits for SLR's monthly AI script quota ({} left)",
             ai.unwrap_or(0)
         )),
-        _ => Some("no script to take: not downloaded".into()),
+        _ => Some("video only: no script for it anywhere yet".into()),
     }
 }
 
 /// Put the SLR items in queue order and mark them: `rank` (1-based), `pinned` (its place
-/// among the ones put first), `note` (why it waits) and `this_week` (the next run takes it).
+/// among the ones put first), `note` (why its video comes alone) and `this_week` (the week's
+/// video downloads reach it: the complete ones first, as the run takes them).
 pub fn arrange(items: &mut [Item], first: &[String], quota: &Value) {
     let place = |i: &Item| first.iter().position(|k| *k == key(i));
     items.sort_by(|a, b| {
@@ -163,9 +165,13 @@ pub fn arrange(items: &mut [Item], first: &[String], quota: &Value) {
             item.pinned = Some(pinned);
         }
         item.note = script_wait(item, quota);
-        if item.note.is_none() && videos > 0 {
-            item.this_week = true;
-            videos -= 1;
+    }
+    for complete in [true, false] {
+        for item in items.iter_mut().filter(|i| i.note.is_none() == complete) {
+            if videos > 0 {
+                item.this_week = true;
+                videos -= 1;
+            }
         }
     }
 }
@@ -226,9 +232,15 @@ mod tests {
                 (Some(5), None)
             ]
         );
-        // Scripts used up: the AI and hand-crafted scenes wait and the quota goes further down.
-        let week: Vec<bool> = items.iter().map(|i| i.this_week).collect();
-        assert_eq!(week, [true, true, false, true, false]);
+        // Scripts used up: the week's three videos go to the complete ones first.
+        let week = |items: &[Item]| items.iter().map(|i| i.this_week).collect::<Vec<bool>>();
+        assert_eq!(week(&items), [true, true, false, true, false]);
+        // A fourth goes to the best scene whose video comes alone.
+        for i in &mut items {
+            i.this_week = false;
+        }
+        arrange(&mut items, &first, &quota(4, 0, 0));
+        assert_eq!(week(&items), [true, true, true, true, false]);
         assert!(
             items[2]
                 .note

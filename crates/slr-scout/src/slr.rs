@@ -233,6 +233,7 @@ pub fn scene(d: &Value) -> Option<Scene> {
         tag_scores: BTreeMap::new(),
         favourite: None,
         fetched_at: None,
+        script_pending: None,
         frames: None,
         frames_failed: None,
         script_source: None,

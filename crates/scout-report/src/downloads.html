@@ -166,12 +166,12 @@ function jobLines(j, name) {
   return [el('div', { title }, parts), ...(j.lastLine ? [el('div', { class: 'line' }, j.lastLine)] : [])];
 }
 
-/** The job lines: on the SLR tab the weekly SLR run, elsewhere the hourly runs, one per source. */
+/** The job lines: on the SLR tab the daily SLR run, elsewhere the hourly runs, one per source. */
 function renderJob() {
   const box = $('job');
   if (!data) { box.hidden = true; return; }
   const slrTab = tab === 'slr';
-  const jobs = slrTab ? [[data.slrJob, 'SLR download run (weekly)']] : data.jobs.map((j) => [j, `${j.label} downloads (hourly)`]);
+  const jobs = slrTab ? [[data.slrJob, 'SLR download run (daily)']] : data.jobs.map((j) => [j, `${j.label} downloads (hourly)`]);
   box.hidden = false;
   box.classList.toggle('running', jobs.some(([j]) => j.running));
   box.replaceChildren(...jobs.flatMap(([j, name]) => jobLines(j, name)));
@@ -193,7 +193,7 @@ async function setFirst(first) {
   load();
 }
 
-/** An SLR row's place in the weekly queue and the buttons that move it. */
+/** An SLR row's place in the SLR queue and the buttons that move it. */
 function queueControls(i) {
   const first = pinnedKeys();
   const k = keyOf(i);
@@ -222,7 +222,7 @@ function itemNode(i) {
     el('div', { class: 'body' },
       el('div', { class: 'ttl', title }, i.url ? el('a', { href: i.url, target: '_blank', rel: 'noopener noreferrer' }, title) : title),
       el('div', { class: 'meta' },
-        queued ? el('span', { class: 'rank', title: 'Place in the weekly SLR run' }, `#${i.rank}`) : null,
+        queued ? el('span', { class: 'rank', title: 'Place in the daily SLR run' }, `#${i.rank}`) : null,
         queued && i.pinned ? el('span', { class: 'pin', title: 'Put first by you' }, `★ ${i.pinned}`) : null,
         el('span', { class: `badge b-${i.site in SITE_NAMES ? i.site : i.source}` }, site),
         i.vr ? el('span', { class: 'badge b-vr' }, 'VR') : null,

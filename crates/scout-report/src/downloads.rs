@@ -4,7 +4,7 @@
 //! - **Waiting**: swiped right and not in the library yet; the next download run takes it
 //!   (an EroScripts post still on the waiting list, a scene not fetched, a creator's post).
 //! - **SLR**: the same for whatever downloads from SexLikeReal (SLR scenes, posts and creator
-//!   posts whose video is on SLR): those wait for the weekly SLR run and the account's quota
+//!   posts whose video is on SLR): those wait for the daily SLR run and the account's quota
 //!   (`slr-scout.json`'s `quota` / `quotaError`), in the order that run takes them
 //!   (crate::slr_queue), so they're kept apart from Waiting.
 //! - **Downloaded**: swiped right and in the library, within the last RECENT_DAYS, newest
@@ -19,7 +19,7 @@
 //! Plus why downloads are paused (`blocked`: the drive's free space, a
 //! used-up SLR video quota; see [`blocked`]), and the download jobs (deploy/jobs.json) as the
 //! job runner last saw them, and when each runs next: the hourly ones, one per source so none
-//! waits behind another (DOWNLOAD_JOBS), and the weekly `slr-downloads`; running now (and its
+//! waits behind another (DOWNLOAD_JOBS), and the daily `slr-downloads`; running now (and its
 //! log's last line) or its last run.
 
 use crate::creators::Creators;
@@ -38,7 +38,7 @@ use std::time::{Duration, SystemTime};
 pub const RECENT_DAYS: u64 = 30;
 pub const MAX_RECENT: usize = 100;
 /// The hourly jobs that download the right swipes but SLR's, one per source, with the name the
-/// page shows; and the weekly one that downloads SLR's (deploy/jobs.json).
+/// page shows; and the daily one that downloads SLR's (deploy/jobs.json).
 pub const DOWNLOAD_JOBS: [(&str, &str); 4] = [
     ("downloads-eroscripts", "EroScripts"),
     ("downloads-vrb", "VRBangers"),
@@ -60,7 +60,7 @@ const MAX_LOG_LINE: usize = 300;
 #[serde(rename_all = "camelCase")]
 pub struct Downloads {
     pub waiting: Vec<Item>,
-    /// Waiting items that download from SexLikeReal (`Item::slr`), in the weekly run's order.
+    /// Waiting items that download from SexLikeReal (`Item::slr`), in the daily run's order.
     pub slr: Vec<Item>,
     pub recent: Vec<Item>,
     pub wont: Vec<Item>,
@@ -147,7 +147,7 @@ pub struct Item {
     /// An SLR scene that also has SLR's AI script (the hand-crafted one's fallback).
     #[serde(skip)]
     pub ai_script: bool,
-    /// SLR tab: place in the weekly run's queue (1-based), place among the ones put first,
+    /// SLR tab: place in the daily run's queue (1-based), place among the ones put first,
     /// and whether the next run takes it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rank: Option<usize>,
@@ -347,6 +347,12 @@ pub fn load(user_data: &Path) -> Downloads {
         ..job(user_data, SLR_JOB)
     };
     let drive = crate::drive::status(user_data);
+    // A video that comes alone keeps the drive's spare room (slr-scout's `disk::gate_spare`).
+    if drive.low {
+        for i in d.slr.iter_mut().filter(|i| i.note.is_some()) {
+            i.this_week = false;
+        }
+    }
     d.blocked = blocked(&drive, &d.slr, &d.quota);
     d.problems = problems;
     d
@@ -562,7 +568,13 @@ fn scene_item(src: Source, id: String, s: &Value) -> Item {
     let url = https(str_of(s, "url"));
     Item {
         source: src.name(),
-        note: (site == "vrconk").then(|| "needs a VRConk membership".to_string()),
+        note: if site == "vrconk" {
+            Some("needs a VRConk membership".to_string())
+        } else {
+            // An SLR video that came without its script (slr-scout's `scriptPending`).
+            str_of(s, "scriptPending")
+                .map(|_| "video only so far: its script comes when one can be had".to_string())
+        },
         site,
         id,
         title: str_of(s, "title"),
