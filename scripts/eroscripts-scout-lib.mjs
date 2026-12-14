@@ -17,6 +17,11 @@
 //     PMV / HMV / music compilation without POV) is turned down
 //     (liveNotPov, contentRuleBreak `live-not-pov`); favourites (title, tags
 //     or poster; scripts/scout-live.mjs) and picks skip that.
+//   • JAV VR (user, 2026-12-14) is turned down unless it has a creampie and
+//     English subtitles (isJavVr, javVrOut, contentRuleBreak `jav-vr`):
+//     without a creampie at the listing, else once its files are read.
+//     Favourites and picks too; only a post the user already swiped right
+//     or wants keeps waiting and downloads. Flat JAV is untouched.
 //   • No sex rule (user, 2026-11-13): posts without sex tags or words come
 //     in too (a hand-made script can be worth it untagged) and the ranking
 //     orders them (tag scores). Never a post tagged sfw / non-porn
@@ -58,8 +63,8 @@ import { currentFavourite, favouriteIn } from './scout-live.mjs';
 import { fold as foldName, isDistinctive, isNoiseWord, titleWords, titlesMatch } from './scene-dedupe-lib.mjs';
 import {
   ANIMATION_TAGS, BLOCKED_CREATORS, BLOCKED_TAGS, BLOCKED_TITLE, COMPILATION_TITLE, EXCLUDED_TEXT, FEED_BACKFILL_SINCE, FEED_TAGS, FLAT_MAX_HEIGHT,
-  MIN_VIDEO_MS, MUSIC_TAGS, NON_POV_TAGS, PMV_TAGS, PMV_TITLE, POV_TAGS, POV_TITLE, SEARCH_FEEDS, SFW_TAGS, SUBTITLE_LANGUAGES, VR_MAX_FPS,
-  VR_MAX_HEIGHT,
+  JAV_TAGS, JAV_TITLE, JAV_VR_KEEP, MIN_VIDEO_MS, MUSIC_TAGS, NON_POV_TAGS, PMV_TAGS, PMV_TITLE, POV_TAGS, POV_TITLE, SEARCH_FEEDS, SFW_TAGS,
+  SUBTITLE_LANGUAGES, SUBTITLE_TAGS, VR_MAX_FPS, VR_MAX_HEIGHT,
 } from '../shared/content-preferences.js';
 import { isHentaiOnly, lessPreferred, candidateScore, hasHandmadeTwist, hasSubtitles, inTagGroup, postTagScores, subtitleScore } from '../shared/preference-score.js';
 import { canonicalArtist } from '../shared/artist-playlists.js';
@@ -201,19 +206,51 @@ export function liveNotPov({ tags = [], title = '', live, vr, picked, favourite 
 }
 
 /**
- * Why a post or video breaks the content rules every scout list obeys
- * (favourites and picks included, except where noted), judged by its tags
- * and title, so a saved candidate can be checked again: `blocked`
- * (isBlockedCreator, hasBlockedTag), `live-not-pov` (liveNotPov; favourites
- * and picks skip this one), or null when it doesn't. Monsters and feet only
- * rank lower (lessPreferred).
+ * True for a JAV VR release: live action in VR (the scout's `live` and `vr`) with a JAV_TAGS tag
+ * (`jav`, or the forum's own `jav-vr`) or a JAV code in its title (JAV_TITLE: `SIVR-204`,
+ * `3dsvr-1786`, `FC2-PPV-1234567`, `ABP-554`). Never animation, and not a PMV / HMV of JAV clips
+ * (PMV_TAGS, PMV_TITLE). `japanese`, `asian` and `censored` tags say nothing: Western scenes
+ * with Asian performers and censored hentai carry them too.
  *
- * @param {{tags?: string[], title?: string, author?: string, artist?: string,
- *   live?: boolean, vr?: boolean, picked?: boolean, favourite?: string|null}} post
+ * @param {{tags?: string[], title?: string, live?: boolean, vr?: boolean}} post
  */
-export function contentRuleBreak({ tags = [], title = '', author = '', artist = '', live, vr, picked, favourite }) {
+export function isJavVr({ tags = [], title = '', live, vr }) {
+  if (!vr || !live) return false;
+  const t = String(title || '');
+  return (tags.some((x) => JAV_TAGS.has(x)) || JAV_TITLE.test(t)) && !tags.some((x) => PMV_TAGS.has(x)) && !PMV_TITLE.test(t);
+}
+
+/**
+ * True when the JAV VR rule turns a judged post or saved candidate down (user, 2026-12-14: "we
+ * only care about those which have a creampie + English subtitles, the rest we can ignore"): JAV
+ * VR (isJavVr) without a creampie (a tag of the JAV_VR_KEEP.tagGroup group, the scout's
+ * `creampie`) or without subtitles in JAV_VR_KEEP.subtitleLanguage (hasSubtitlesIn, from its
+ * scenes' subtitle files). A favourite's and a picked post too.
+ *
+ * @param {{tags?: string[], title?: string, live?: boolean, vr?: boolean, scenes?: object[], subtitleLanguages?: string[]}} post
+ */
+export function javVrOut(post) {
+  return isJavVr(post) && !(inTagGroup(post, JAV_VR_KEEP.tagGroup) && hasSubtitlesIn(post, JAV_VR_KEEP.subtitleLanguage));
+}
+
+/**
+ * Why a post or video breaks the content rules every scout list obeys
+ * (favourites and picks included, except where noted), judged by its tags,
+ * title and scenes, so a saved candidate can be checked again: `blocked`
+ * (isBlockedCreator, hasBlockedTag), `live-not-pov` (liveNotPov; favourites
+ * and picks skip this one), `jav-vr` (javVrOut; only a `wanted` post skips
+ * it: one the user swiped right or wants keeps waiting and downloads), or
+ * null when it doesn't. Monsters and feet only rank lower (lessPreferred).
+ *
+ * @param {{tags?: string[], title?: string, author?: string, artist?: string, live?: boolean, vr?: boolean,
+ *   picked?: boolean, favourite?: string|null, scenes?: object[], subtitleLanguages?: string[]}} post
+ * @param {boolean} [wanted] the user swiped the post right in the deck or wants it on the Creators site
+ */
+export function contentRuleBreak(post, wanted = false) {
+  const { tags = [], title = '', author = '', artist = '', live, vr, picked, favourite } = post;
   if (isBlockedCreator({ title, author, artist }) || hasBlockedTag({ tags, title })) return 'blocked';
   if (liveNotPov({ tags, title, live, vr, picked, favourite })) return 'live-not-pov';
+  if (!wanted && javVrOut(post)) return 'jav-vr';
   return null;
 }
 
@@ -228,11 +265,12 @@ export function contentRuleBreak({ tags = [], title = '', author = '', artist = 
  * @param {string[]} ctx.sceneNames normName of every library scene folder
  * @param {string[]} [ctx.favourites] favourite creators and actresses (scripts/scout-live.mjs)
  * @param {boolean} [ctx.picked] the user asked for this post by id: the live-not-POV rule doesn't apply
+ * @param {boolean} [ctx.wanted] the user swiped this post right or wants it on the Creators site: the JAV VR rule doesn't apply
  * @returns {{ok: false, reason: string} | {ok: true, music: boolean, vr: boolean, artist: string|null,
  *   live: boolean, favourite: string|null, hentaiOnly: boolean}}
- *   reasons: known, excluded, blocked, live-not-pov, in-library
+ *   reasons: known, excluded, blocked, live-not-pov, jav-vr, in-library
  */
-export function screenTopic(topic, { knownTopics = new Set(), creators = [], sceneNames = [], favourites = [], picked = false } = {}) {
+export function screenTopic(topic, { knownTopics = new Set(), creators = [], sceneNames = [], favourites = [], picked = false, wanted = false } = {}) {
   const tags = topic.tags || [];
   if (knownTopics.has(topic.id)) return { ok: false, reason: 'known' };
   if (tags.some((t) => hasExcludedText(t) || SFW_TAGS.has(t)) || hasExcludedText(topic.title)) return { ok: false, reason: 'excluded' };
@@ -243,6 +281,8 @@ export function screenTopic(topic, { knownTopics = new Set(), creators = [], sce
   const vr = tags.includes('vr');
   const favourite = favouriteIn([topic.title, ...tags], favourites);
   if (liveNotPov({ tags, title: topic.title, live, vr, picked, favourite })) return { ok: false, reason: 'live-not-pov' };
+  // JAV VR without a creampie is out before any request; with one, its subtitle files decide (contentRuleBreak on the judged post).
+  if (!wanted && isJavVr({ tags, title: topic.title, live, vr }) && !inTagGroup({ tags }, JAV_VR_KEEP.tagGroup)) return { ok: false, reason: 'jav-vr' };
   const music = tags.some((t) => MUSIC_TAGS.has(t));
   // In the library: a scene folder's name in the title or the title in it, as whole words. Only a
   // title that says which video it is (two distinctive words, or 8+ letters of them; not `Pain`,
@@ -277,7 +317,7 @@ export const FREE_SCRIPTS_CATEGORY = 14;
  * Screen a post the user picked by id (`--add`): the exclusions, the
  * content rules (also on the first post, judgeFirstPost), posts the library
  * already links or the user turned down, and scenes the library already has
- * count. The live-not-POV rule doesn't apply.
+ * count. The live-not-POV rule doesn't apply; the JAV VR rule does (unless `ctx.wanted`).
  */
 export function screenPick(topic, ctx) {
   const s = screenTopic(topic, { ...ctx, picked: true });
@@ -428,6 +468,59 @@ const LABEL_LANGUAGE = new RegExp(`(?:^|[^\\p{L}\\p{N}])(?:(${spellings(2)})[ _-
 export function labelLanguage(label) {
   const m = String(label || '').match(LABEL_LANGUAGE);
   return m ? LANGUAGE_OF.get((m[1] || m[2]).toLowerCase()) : '';
+}
+
+// The languages a title or post names for its subtitles, lists included: `ENG&KOR&CHN Sub`, `Eng,Kor Subtitle`,
+// `Subtitles: English / Korean`, `Korean srt`. `min`: the shortest spelling that counts.
+const namedLanguages = (min) => {
+  const one = `(?:${spellings(min)})`;
+  const list = `${one}(?:(?:\\s*[,/&+]\\s*|\\s+and\\s+)${one})*`;
+  return new RegExp(`(?<![\\p{L}\\p{N}])(?:(${list})[ _-]*(?:sub(?:s|bed|titled?|titles)?|srt)|sub(?:s|titled?|titles)?(?: in)?[ :_-]*[\\[(]?(${list}))(?![\\p{L}\\p{N}])`, 'giu');
+};
+const NAMED_LANGUAGES = { title: namedLanguages(2), text: namedLanguages(3) };
+
+/**
+ * The languages (codes) a post's title names for its subtitles (`[8K | ENG Subtitles]` → `['en']`, `ENG&KOR&CHN Sub`
+ * → en, ko, zh; `+Subtitles` → none), or with `text` its first post's words: there a language needs three letters
+ * (`Korean subtitles`, `Subs: ENG`; never `it sub…`).
+ *
+ * @param {string} words a title, or a first post's text
+ * @param {{text?: boolean}} [o]
+ * @returns {string[]}
+ */
+export function namedSubtitleLanguages(words, { text = false } = {}) {
+  const found = new Set();
+  for (const m of String(words || '').matchAll(text ? NAMED_LANGUAGES.text : NAMED_LANGUAGES.title)) {
+    for (const w of (m[1] || m[2]).split(/\s*[,/&+]\s*|\s+and\s+/i)) found.add(LANGUAGE_OF.get(w.toLowerCase()));
+  }
+  return [...found];
+}
+
+/**
+ * True when a judged post or saved candidate offers subtitles in language `lang` (a SUBTITLE_LANGUAGES code): one of
+ * its scenes' subtitle files is in it (`scenes[].subtitles[].lang`), or one has no known language (neither its name
+ * nor the words before its link give one) and the post doesn't name another language for its subtitles
+ * (`subtitleLanguages`, the title's and first post's: judgePost; a list saved without them goes by the title,
+ * namedSubtitleLanguages). Files in other languages only: false. No file at all but a SUBTITLE_TAGS tag (the
+ * subtitles are somewhere the scout didn't read): like one file of unknown language.
+ *
+ * @param {{tags?: string[], title?: string, scenes?: {subtitles?: {lang?: string}[]}[], subtitleLanguages?: string[]}} c
+ * @param {string} lang
+ */
+export function hasSubtitlesIn(c, lang) {
+  let files = false;
+  let unknown = false;
+  for (const sc of c.scenes || []) {
+    for (const f of sc.subtitles || []) {
+      if (f.lang === lang) return true;
+      files = true;
+      unknown ||= !f.lang;
+    }
+  }
+  if (!files) unknown = (c.tags || []).some((t) => SUBTITLE_TAGS.has(t));
+  if (!unknown) return false;
+  const named = c.subtitleLanguages || namedSubtitleLanguages(c.title);
+  return !named.length || named.includes(lang);
 }
 
 /** A language code's name (`en` → `English`); null for an unknown or missing code. */
@@ -840,14 +933,17 @@ export async function topicReplies(api, pacer, topicId, data) {
  * @param {() => Promise<object[]>} o.loadReplies the topic's replies, oldest first (topicReplies)
  * @param {(file: object) => Promise<number|null>} o.scriptMs see planWithStreams
  * @returns {Promise<{ok: false, reason: string} | {ok: true, first: object, author: string, scenes: object[], inLibrary: number,
- *   dropped: object[], hosts: string[], hostDown: boolean}>} `hostDown`: a video host couldn't be read (first post or reply)
+ *   dropped: object[], hosts: string[], hostDown: boolean, subtitleLanguages: string[]}>} `hostDown`: a video host couldn't
+ *   be read (first post or reply); `subtitleLanguages`: the languages the title and the first post name for the
+ *   subtitles (namedSubtitleLanguages; kept on the candidate for hasSubtitlesIn)
  */
 export async function judgePost(t, data, { vr = false, libraryVideos = [], linkedFiles, loadReplies, scriptMs }) {
   const op = data.post_stream.posts[0];
   const author = op.username;
   if (isBlockedCreator({ author })) return { ok: false, reason: 'blocked' };
   const cooked = op.cooked || '';
-  const first = judgeFirstPost(t, cooked.replace(/<[^>]+>/g, ' '));
+  const text = cooked.replace(/<[^>]+>/g, ' ');
+  const first = judgeFirstPost(t, text);
   if (!first.ok) return first;
   const own = await linkedFiles(cooked, null);
   const hosts = new Set(own.hosts);
@@ -876,7 +972,11 @@ export async function judgePost(t, data, { vr = false, libraryVideos = [], linke
     }
   }
   const scenes = pairSubtitles(plan.scenes, subtitles, { lone: plan.scenes.length === 1 && !plan.inLibrary && !plan.open.length });
-  return { ok: true, first, author, scenes: scenes.length ? scenes : packed, inLibrary: plan.inLibrary, dropped: plan.dropped, hosts: [...hosts], hostDown, replies: loaded };
+  const subtitleLanguages = [...new Set([...namedSubtitleLanguages(t.title), ...namedSubtitleLanguages(text, { text: true })])];
+  return {
+    ok: true, first, author, scenes: scenes.length ? scenes : packed, inLibrary: plan.inLibrary, dropped: plan.dropped, hosts: [...hosts], hostDown,
+    replies: loaded, subtitleLanguages,
+  };
 }
 
 /** For logs: `video from reply #4 by Mira` / `videos from replies #4 by Mira, #9 by Rook`; '' when every scene's video is the first post's. */
@@ -1245,9 +1345,9 @@ export function remapPaths(value, moves) {
  * Bump when the screening rules change, so every post is judged again (12: vrbangers.com links count as videos;
  * 13: no sex rule; 14: SexLikeReal scene links, and an SLR scene search for posts naming SLR, count as videos;
  * 15: pmvhaven.com video links count as videos; 16: hanime1.me, iwara.tv and gofile.io videos count, and video
- * links in a topic's replies).
+ * links in a topic's replies; 17: JAV VR is turned down, `jav-vr`, unless it has a creampie and English subtitles).
  */
-export const RULES_VERSION = 16;
+export const RULES_VERSION = 17;
 
 export function emptyScoutState() {
   return { version: 1, lastScanAt: null, feeds: {}, topics: {}, pending: {} };
@@ -1433,6 +1533,25 @@ export function staleTopicIds(state, verdicts, rules = RULES_VERSION) {
     .filter(([id, t]) => want.has(t.verdict) && t.rules !== rules && !state.pending?.[id])
     .map(([id]) => Number(id))
     .sort((a, b) => b - a);
+}
+
+/**
+ * Change the verdicts of waiting posts the saved list just dropped for breaking a content rule (`dropped`:
+ * mergeCandidates' `{<rule>: ids}`) to that rule, so `--status` counts them under it. Each keeps the rules version
+ * it was judged by: a post judged before the rule is judged again when a feed lists it, which reads what the
+ * saved list didn't have (a JAV VR post's subtitle files). Returns how many verdicts changed.
+ */
+export function markRuleBreaks(state, dropped, now = Date.now()) {
+  let changed = 0;
+  for (const [rule, ids] of Object.entries(dropped)) {
+    for (const id of ids) {
+      const rec = state.topics[id];
+      if (!rec || rec.verdict === rule) continue;
+      markTopic(state, id, rule, now, rec.rules);
+      changed++;
+    }
+  }
+  return changed;
 }
 
 /** A post read by id (`api.getTopicData`) in the shape a feed lists it: `{id, title, tags, likes, created, bumped, image}`. */
@@ -1732,7 +1851,8 @@ export function withCurrentFavourite(c, favourites) {
  * The saved candidate list after a scan: candidates found now, plus earlier
  * ones that still have a scene to download, minus posts the user turned
  * down and posts that break the content rules (contentRuleBreak; lists
- * saved under older rules may hold some, picks too). Best score first, each
+ * saved under older rules may hold some, picks too; a `wanted` post stays
+ * where that rule lets it). Best score first, each
  * scored again (scoredCandidate) under the current RANKING, the user's tag
  * scores and the favourite artist bonus, with its favourite under the
  * current favourites.
@@ -1743,13 +1863,20 @@ export function withCurrentFavourite(c, favourites) {
  * @param {Set<number>} [turnedDown] posts the user rejected
  * @param {{tagScores?: Object<string, number>, favouriteScore?: number}} [scoring] see candidateScore
  * @param {string[]} [favourites] the current favourite artists (scout-live.mjs scoutPreferences)
+ * @param {{wanted?: Set<number>, dropped?: Object<string, number[]>}} [o] `wanted`: posts swiped right or wanted on the
+ *   Creators site; `dropped`: filled with the ids of the posts left out for breaking a content rule, by rule
  */
-export function mergeCandidates(previous, fresh, isDone, turnedDown = new Set(), scoring = {}, favourites = undefined) {
+export function mergeCandidates(previous, fresh, isDone, turnedDown = new Set(), scoring = {}, favourites = undefined, { wanted = new Set(), dropped = null } = {}) {
   const byId = new Map();
   for (const c of [...(previous || []), ...(fresh || [])]) byId.set(c.id, c);
+  const withinRules = (c) => {
+    const rule = contentRuleBreak(c, wanted.has(c.id));
+    if (rule && dropped) (dropped[rule] ||= []).push(c.id);
+    return !rule;
+  };
   return [...byId.values()]
     .map((c) => withCurrentFavourite(c, favourites))
-    .filter((c) => !turnedDown.has(c.id) && !contentRuleBreak(c) && c.scenes.some((sc) => !isDone(c.id, sc.video.name)))
+    .filter((c) => !turnedDown.has(c.id) && c.scenes.some((sc) => !isDone(c.id, sc.video.name)) && withinRules(c))
     .map((c) => scoredCandidate(c, scoring))
     .sort((a, b) => b.score - a.score);
 }
@@ -1823,16 +1950,17 @@ export async function listFeed(state, tag, listPage, { maxNew, backfill, full = 
  * each post's favourite under the current favourites, so a list saved under
  * older weights or favourites follows the current ones). Posts a saved list
  * holds that break the content rules (contentRuleBreak) are dropped, picks
- * included.
+ * included; a `wanted` post stays where that rule lets it.
  *
  * @param {object[]} candidates
  * @param {{tagScores?: Object<string, number>, favouriteScore?: number}} [scoring] see candidateScore
  * @param {string[]} [favourites] the current favourite artists
+ * @param {Set<number>} [wanted] posts swiped right or wanted on the Creators site
  */
-export function downloadQueue(candidates, scoring = {}, favourites = undefined) {
+export function downloadQueue(candidates, scoring = {}, favourites = undefined, wanted = new Set()) {
   const ok = candidates
     .map((c) => withCurrentFavourite(c, favourites))
-    .filter((c) => c.scenes.length && !contentRuleBreak(c));
+    .filter((c) => c.scenes.length && !contentRuleBreak(c, wanted.has(c.id)));
   const byScore = (a, b) => candidateScore(b, scoring) - candidateScore(a, scoring);
   return [...ok.filter(hasHandmadeTwist).sort(byScore), ...ok.filter((c) => !hasHandmadeTwist(c)).sort(byScore)];
 }

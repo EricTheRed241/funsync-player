@@ -268,7 +268,15 @@ describe('mergeCandidates', () => {
       c('4', 'Kiriko rides', ['creampie', 'hmv']),
     ];
     expect(mergeCandidates(saved, [], () => false).map((x) => x.id)).toEqual(['4', '3']);
-    expect(saved.filter(stillWanted).map((x) => x.id)).toEqual(['3', '4']);
+    expect(saved.filter((x) => stillWanted(x)).map((x) => x.id)).toEqual(['3', '4']);
+  });
+
+  it('drops saved JAV VR (FapTap has no subtitle files), except a video already swiped right; flat JAV stays', () => {
+    const c = (id, extra = {}) => ({ id, score: 1, title: 'SIVR-204 Aoi', tags: ['jav', 'creampie', 'vr'], live: true, vr: true, ...extra });
+    const saved = [c('1'), c('2'), c('3', { vr: false, tags: ['jav', 'creampie', 'reverse-cowgirl'] }), c('4', { picked: true })];
+    expect(mergeCandidates(saved, [], () => false, {}, undefined, new Set(['2'])).map((x) => x.id).sort()).toEqual(['2', '3']);
+    expect(stillWanted(saved[0])).toBe(false);
+    expect(stillWanted(saved[0], true)).toBe(true);
   });
 
   it('keeps one of several uploads of the same video: the best stream, then the most liked', () => {

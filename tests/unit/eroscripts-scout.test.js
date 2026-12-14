@@ -11,7 +11,7 @@ import {
   videoPreference, creatorFolder, sceneTitle, retitlePlan, remapPaths, downloadQueue, addLibrarySource, coreName, normName, sameVideo,
   emptyScoutState, normalizeScoutState, seenTopic, markTopic, listFeed, mergeCandidates, RULES_VERSION, needsJudging, pendingTopics, screenPick,
   staleTopicIds, autoFetchPick, feedProgress, notYetHeld, postInfo, topicsMissingInfo, addPostInfo, readSwipes, scoredCandidate,
-  contentRuleBreak, isHentaiOnly, judgeFirstPost, lessPreferred, candidateScore, hasHandmadeTwist, isBlockedCreator, hasBlockedTag,
+  contentRuleBreak, isHentaiOnly, judgeFirstPost, lessPreferred, candidateScore, hasHandmadeTwist, isBlockedCreator, hasBlockedTag, namedSubtitleLanguages, markRuleBreaks,
   manualDownloads, manualListText, findLocalCopy, archiveScenes, unpackedScenes, isArchiveName, megaKeyOk, sceneNameOf, vrbangersSceneName, leaveOutSlr,
   scriptPreview, mainScriptOf, candidatesMissingPreview, HEAT_BINS, IMAGES_VERSION, creatorWants, nextFetchUnit, HOST_SLOTS,
   megaBandwidthUntil, permanentFailure, pixeldrainFileId, withPixeldrainCaptcha, feedSince, scoutStatus,
@@ -223,6 +223,109 @@ describe('contentRuleBreak', () => {
     const c = { id: 1, title: 'TheChillPanda - Aidra Fox PMV', author: 'x', tags: ['real', 'riding'], score: 1, scenes: [{ axes: ['twist'] }], live: true, favourite: 'TheChillPanda' };
     expect(downloadQueue([c], {}, ['TheChillPanda']).map((x) => x.id)).toEqual([1]);
     expect(downloadQueue([c], {}, ['Candy Love'])).toEqual([]);
+  });
+});
+
+describe('JAV VR: only with a creampie and English subtitles', () => {
+  const video = { name: 'sivr-204-2.mp4' };
+  /** A judged JAV VR post with a creampie; `langs`: its subtitle files' languages ('' = the name gives none). */
+  const jav = (id, extra = {}, ...langs) => ({
+    id, title: 'SIVR-204 Part 2 - Aoi', author: 'x', tags: ['real', 'vr', 'jav-vr', 'creampie'], live: true, vr: true, likes: 0,
+    scenes: [{ axes: [], video, ...(langs.length ? { subtitles: langs.map((lang) => ({ name: `sivr-204-2${lang && `.${lang}`}.srt`, lang })) } : {}) }],
+    ...extra,
+  });
+
+  it('turns down a listed VR post tagged jav or jav-vr without a creampie before reading it; with one, its files decide', () => {
+    expect(screenTopic(topic(['real', 'vr', 'jav', 'blowjob'], 'Aoi rides'))).toEqual({ ok: false, reason: 'jav-vr' });
+    expect(screenTopic(topic(['real', 'vr', 'jav-vr'], 'Aoi rides')).reason).toBe('jav-vr');
+    expect(screenTopic(topic(['real', 'vr', 'jav-vr', 'creampie'], 'Aoi rides'))).toMatchObject({ ok: true, vr: true });
+    expect(screenTopic(topic(['real', 'vr', 'jav', 'anal-creampie'], 'Aoi rides'))).toMatchObject({ ok: true });
+  });
+
+  it('catches a JAV code in the title of a VR post without a jav tag', () => {
+    for (const title of ['3dsvr-1786-minamo', 'Fc2-1476760-3', 'FC2-PPV-4823971 POV cowgirl', 'Hikaru Nagi SIVR-310 part3 (4K and 8K VR)', '[URVRSP-184-1 Hana Shirato] My childhood friend',
+      'VRKM-1422-part3(8K)', 'Airi Suzumura - ABP-554 - Fucked At The Hospital', 'hhd800.com@savr00539.part1']) {
+      expect(screenTopic(topic(['real', 'vr', 'japanese', 'asian'], title)).reason, title).toBe('jav-vr');
+    }
+  });
+
+  it('leaves Western VR alone: Asian performers, encode words, years and studio numbers are no JAV code', () => {
+    for (const title of ['SLR RealJamVR - Lulu Chu & Marica Hase - Asian Stepfamily Pay Off Debt', 'Emily Bloom - Not Wicked But Nice - Part 6 - Loft VR180', 'VR 180 - Emily Bloom - Part 4',
+      'CzechVR 721 - Tonight\'s Entertainment', 'Jessie Saint - Ripped Tights 2 (SLR 2021)', 'Niwa Shizuka - Sweet Dreams (MigotoVR 2024)', 'VR3000: I Demand to Speak to the Manager',
+      'Dakota Tyler - In Full Swing (MKX-200, VR-180, 8K-60)', '(CS-FREE-0110) Lyriel LR-180']) {
+      expect(screenTopic(topic(['real', 'vr', 'asian', 'japanese', 'censored'], title)), title).toMatchObject({ ok: true });
+    }
+    expect(contentRuleBreak({ title: 'VRBangers - Lulu Chu - Little Asian Brat', tags: ['real', 'vr', 'asian'], live: true, vr: true, scenes: [{ video }] })).toBeNull();
+  });
+
+  it('leaves flat JAV, animation tagged jav and a PMV of JAV clips alone', () => {
+    expect(screenTopic(topic(['real', 'jav', 'japanese', 'pov'], 'SSIS-123 Aoi'))).toMatchObject({ ok: true, vr: false });
+    expect(contentRuleBreak({ ...jav(1), vr: false, tags: ['real', 'jav', 'pov'] })).toBeNull();
+    expect(screenTopic(topic(['animation', 'vr', 'jav', 'hentai'], '[ELA-005] Vivian'))).toMatchObject({ ok: true, live: false });
+    expect(screenTopic(topic(['real', 'vr', 'jav', 'pmv'], 'BANG BANG (JAV + KPOP)'))).toMatchObject({ ok: true });
+    expect(screenTopic(topic(['real', 'vr', 'jav'], '[pmv] NAYEON POP KPOP JAV PMV'))).toMatchObject({ ok: true });
+  });
+
+  it('judges a read post or saved candidate by its creampie and its subtitle files', () => {
+    expect(contentRuleBreak(jav(1, { tags: ['real', 'vr', 'jav', 'blowjob'] }, 'en'))).toBe('jav-vr');
+    expect(contentRuleBreak(jav(2))).toBe('jav-vr');
+    expect(contentRuleBreak(jav(3, {}, 'en'))).toBeNull();
+    expect(contentRuleBreak(jav(4, {}, 'ko', 'en'))).toBeNull();
+    expect(contentRuleBreak(jav(5, {}, 'ko'))).toBe('jav-vr');
+    expect(contentRuleBreak(jav(6, {}, 'ko', 'zh', 'ja'))).toBe('jav-vr');
+    expect(contentRuleBreak(jav(7, { tags: ['real', 'vr', 'creampie'], title: '3dsvr-1786-minamo' }))).toBe('jav-vr');
+  });
+
+  it('takes a subtitle file of unknown language for English unless the post names another language', () => {
+    expect(contentRuleBreak(jav(1, {}, ''))).toBeNull();
+    expect(contentRuleBreak(jav(2, {}, '', 'ko'))).toBeNull();
+    expect(contentRuleBreak(jav(3, { title: 'SIVR-204 Part 2 [KOR Sub]' }, ''))).toBe('jav-vr');
+    expect(contentRuleBreak(jav(4, { title: 'SIVR-204-2 Aoi / Decensored / ENG&KOR&CHN Sub' }, ''))).toBeNull();
+    // What the first post said about its subtitles when the post was judged.
+    expect(contentRuleBreak(jav(5, { subtitleLanguages: ['ko'] }, ''))).toBe('jav-vr');
+    expect(contentRuleBreak(jav(6, { subtitleLanguages: ['ko', 'en'] }, ''))).toBeNull();
+    // The forum's subtitles tag with no file read: unknown language too.
+    expect(contentRuleBreak(jav(7, { tags: ['real', 'vr', 'jav-vr', 'creampie', 'subtitles'] }))).toBeNull();
+    expect(contentRuleBreak(jav(8, { tags: ['real', 'vr', 'jav-vr', 'creampie', 'subtitles'], title: 'SIVR-204 (KR Sub)' }))).toBe('jav-vr');
+    expect(contentRuleBreak(jav(9, { tags: ['real', 'vr', 'jav-vr', 'creampie', 'subtitles'] }, 'ko'))).toBe('jav-vr');
+  });
+
+  it('names the languages a title or a first post gives for its subtitles', () => {
+    expect(namedSubtitleLanguages('[SIVR-471【VR】Part A (8K) | DECENSORED | ENG Subtitles + CUM COUNTDOWN]')).toEqual(['en']);
+    expect(namedSubtitleLanguages('Ibuki Aoi MDVR-280 part1 (4K and 8K VR) Eng,Kor Subtitle included')).toEqual(['en', 'ko']);
+    expect(namedSubtitleLanguages('[BMBBVR-022-3 Kaho Imai] Santa Cowgirl / 2D / ENG&KOR&CHN Sub')).toEqual(['en', 'ko', 'zh']);
+    expect(namedSubtitleLanguages('KAVR-135 Ichika Matsumoto [JAV] +Subtitles')).toEqual([]);
+    expect(namedSubtitleLanguages('Hot Japanese Subway Ride (Incl. Subtitles) - Nene')).toEqual([]);
+    expect(namedSubtitleLanguages('Subtitles: English and Korean. Japanese srt on request, make it subtle.', { text: true })).toEqual(['en', 'ko', 'ja']);
+    expect(namedSubtitleLanguages('I will sub it later, it subs fine', { text: true })).toEqual([]);
+  });
+
+  it('holds favourites and picks to the rule; only a post already swiped right or wanted is let through', () => {
+    const t = topic(['real', 'vr', 'jav-vr'], 'Candy Love - SIVR-204');
+    expect(screenTopic(t, { favourites: ['Candy Love'] }).reason).toBe('jav-vr');
+    expect(screenPick(t, {}).reason).toBe('jav-vr');
+    expect(screenPick(t, { wanted: true })).toMatchObject({ ok: true, picked: true });
+    expect(contentRuleBreak(jav(1, { picked: true, favourite: 'Candy Love' }))).toBe('jav-vr');
+    expect(contentRuleBreak(jav(1), true)).toBeNull();
+  });
+
+  it('drops a waiting post that breaks the rule when the saved list is loaded, keeps a right-swiped one, and renames the dropped verdict', () => {
+    const plain = { id: 4, title: 'Tracer rides', tags: ['sfm', 'riding'], likes: 0, scenes: [{ video: { name: 'tracer.mp4' } }] };
+    const saved = [jav(1), jav(2), jav(3, {}, 'en'), plain];
+    const dropped = {};
+    const merged = mergeCandidates(saved, [], () => false, new Set(), {}, undefined, { wanted: new Set([2]), dropped });
+    expect(merged.map((x) => x.id).sort()).toEqual([2, 3, 4]);
+    expect(dropped).toEqual({ 'jav-vr': [1] });
+    expect(downloadQueue(saved, {}, undefined, new Set([2])).map((x) => x.id).sort()).toEqual([2, 3, 4]);
+    expect(downloadQueue(saved).map((x) => x.id).sort()).toEqual([3, 4]);
+
+    const state = emptyScoutState();
+    markTopic(state, 1, 'candidate', 0, RULES_VERSION - 1, { title: 'SIVR-204 Part 2 - Aoi' });
+    expect(markRuleBreaks(state, dropped, 5000)).toBe(1);
+    expect(state.topics[1]).toMatchObject({ verdict: 'jav-vr', rules: RULES_VERSION - 1, title: 'SIVR-204 Part 2 - Aoi' });
+    // Still under the old rules: a feed that lists it has it judged again, files and all.
+    expect(needsJudging(state, { id: 1 })).toBe(true);
+    expect(markRuleBreaks(state, dropped)).toBe(0);
   });
 });
 
@@ -1494,5 +1597,12 @@ describe('videos linked in replies', () => {
     const posts = [scriptPost, ...Array.from({ length: 30 }, () => ['Fan', '<p>nice</p>'])];
     await expect(judge(posts, { refuse: 429 })).rejects.toBeInstanceOf(RateLimitedError);
     await expect(judge(posts, { refuse: 502 })).rejects.toThrow('Failed to load replies (502)');
+  });
+
+  it('reports the subtitle languages the title and the first post name', async () => {
+    const topic = { id: 7, title: 'Mira - Rooftop Ride [ENG Sub]', tags: ['real', 'vr'] };
+    const { post } = await judge([['Mira', `Korean subtitles too ${file('Rooftop Ride.funscript')} ${file('Rooftop Ride.mp4')}`]], { topic });
+    expect(post.subtitleLanguages).toEqual(['en', 'ko']);
+    expect((await judge([['Mira', `${file('Rooftop Ride.funscript')} ${file('Rooftop Ride.mp4')}`]])).post.subtitleLanguages).toEqual([]);
   });
 });
