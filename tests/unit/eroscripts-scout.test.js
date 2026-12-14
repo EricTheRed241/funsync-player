@@ -329,6 +329,41 @@ describe('JAV VR: only with a creampie and English subtitles', () => {
   });
 });
 
+describe('Pornhub posts: only with a focus theme', () => {
+  const on = (host, title = 'Step sis rides') => ({ axes: [], video: { name: `${host}.mp4`, host, title } });
+  /** A judged post whose scenes' videos are on `hosts`. */
+  const post = (id, tags, title, hosts = ['pornhub'], extra = {}) => ({ id, title, author: 'x', tags, live: true, vr: false, likes: 0, scenes: hosts.map((h) => on(h)), ...extra });
+
+  it('turns down a post with only Pornhub videos and no theme: POV, VR or riding alone are not enough', () => {
+    expect(contentRuleBreak(post(1, ['real', 'pov'], 'Lana rides POV'))).toBe('pornhub-off-focus');
+    expect(contentRuleBreak(post(2, ['real', 'pov', 'vr', 'reverse-cowgirl'], 'Lana rides', ['pornhub', 'pornhub'], { vr: true }))).toBe('pornhub-off-focus');
+  });
+
+  it('takes one with creampie, PMV / HMV or Cock Hero in its tags, its title or a video\'s Pornhub title', () => {
+    expect(contentRuleBreak(post(1, ['real', 'pov', 'creampie'], 'Lana rides'))).toBeNull();
+    expect(contentRuleBreak(post(2, ['real', 'pov'], 'Lana rides - POV creampie'))).toBeNull();
+    expect(contentRuleBreak(post(3, ['real', 'pov', 'pmv'], 'Lana POV edit'))).toBeNull();
+    expect(contentRuleBreak(post(4, ['animation', 'pov'], 'Cock Hero - Sunset', ['pornhub'], { live: false }))).toBeNull();
+    expect(contentRuleBreak(post(5, ['animation', 'pov'], 'Fap Hero Era R5', ['pornhub'], { live: false }))).toBeNull();
+    expect(contentRuleBreak({ ...post(6, ['real', 'pov'], 'Lana rides'), scenes: [on('pornhub', 'Lana rides POV squirt & creampie')] })).toBeNull();
+  });
+
+  it('leaves a post with a video on another host alone, whatever its themes', () => {
+    expect(contentRuleBreak(post(1, ['real', 'pov'], 'Lana rides', ['pornhub', 'mega']))).toBeNull();
+    expect(contentRuleBreak(post(2, ['real', 'pov'], 'Lana rides', ['mega']))).toBeNull();
+  });
+
+  it('holds favourites and picks to it, drops a waiting post at load and keeps one already swiped right', () => {
+    expect(contentRuleBreak(post(1, ['real', 'pov'], 'Candy Love rides', ['pornhub'], { picked: true, favourite: 'Candy Love' }))).toBe('pornhub-off-focus');
+    const saved = [post(1, ['real', 'pov'], 'Lana rides'), post(2, ['real', 'pov'], 'Mia rides'), post(3, ['real', 'pov', 'creampie'], 'Ava rides'), post(4, ['real', 'pov'], 'Zoe rides', ['pornhub', 'mega'])];
+    const dropped = {};
+    const merged = mergeCandidates(saved, [], () => false, new Set(), {}, undefined, { wanted: new Set([2]), dropped });
+    expect(merged.map((x) => x.id).sort()).toEqual([2, 3, 4]);
+    expect(dropped).toEqual({ 'pornhub-off-focus': [1] });
+    expect(downloadQueue(saved, {}, undefined, new Set([2])).map((x) => x.id).sort()).toEqual([2, 3, 4]);
+  });
+});
+
 describe('judgeFirstPost', () => {
   it('turns down a first post naming excluded content; monster / feet / FFM words only flag it; no sex word needed', () => {
     expect(judgeFirstPost({ tags: ['animation', 'riding'], title: 'X' }, 'a loli edit')).toEqual({ ok: false, reason: 'excluded' });

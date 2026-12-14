@@ -54,10 +54,11 @@ const REPO = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const FOLDER = 'FapTap';
 
 const USAGE = `Usage: npm run faptap:scout -- [options]
-Scan (default; only videos not judged before, see <userData>/faptap-scout-state.json):
-  --pages N              most pages of new videos (42 each, default 5)
-  --backfill N           older pages to read, continuing from the last run (default 10; 0 = none); from below
-                         the new pages again when those end on videos not judged yet (a long pause, new rules)
+Scan (default; only videos not judged before, see <userData>/faptap-scout-state.json). Two feeds, each with
+its own place in the older pages: every video (all), and FapTap's VR section (vr):
+  --pages N              most pages of new videos per feed (42 each, default 5)
+  --backfill N           older pages to read per feed, continuing from the last run (default 10; 0 = none); from
+                         below the new pages again when those end on videos not judged yet (a long pause, new rules)
   --full                 judge every listed video again, not only new ones
   --top N                candidates to print (default 40)
 Pick:
@@ -157,9 +158,9 @@ async function faptap(pathname, { text = false, retried = false } = {}) {
 // Videos per page; the API serves at most 42 whatever `limit` asks.
 const PAGE = 42;
 
-/** listFeed's page reader: page 0 is FapTap's page 1. */
-async function listPage(_feed, page) {
-  const data = await faptap(`/videos?limit=${PAGE}&page=${page + 1}&order_by=created_at.desc`);
+/** listFeed's page reader for a lib.FEEDS feed: page 0 is FapTap's page 1. */
+async function listPage(feed, page) {
+  const data = await faptap(`/videos?limit=${PAGE}&page=${page + 1}&order_by=created_at.desc${lib.FEEDS[feed]}`);
   const topics = (data?.videos || []).map((v) => ({ ...v, id: String(v.id) }));
   return { topics, more: topics.length > 0 && (page + 1) * PAGE < Number(data?.total || 0) };
 }
@@ -259,7 +260,7 @@ function saveList(userData, fresh, done, { top, listed = 0, judged = 0, rejected
   console.log('\n| # | New | Video | Axis | Length | Focus | Quality |\n|---|---|---|---|---|---|---|');
   candidates.slice(0, top).forEach((c, i) => {
     const why = [
-      ...lib.focusOf(c), c.favourite && `favourite: ${c.favourite}`, c.picked && 'picked', c.live && 'live action',
+      ...scout.focusOf(c), c.vr && 'VR', c.favourite && `favourite: ${c.favourite}`, c.picked && 'picked', c.live && 'live action',
       c.artistInLibrary && `artist: ${c.artistInLibrary}`,
     ].filter(Boolean).join(', ');
     console.log(`| ${i + 1} | ${freshIds.has(c.id) ? '✓' : ''} | [${c.title.replace(/[|[\]]/g, ' ').slice(0, 60)}](${c.url}) | Single | ${mins(c.duration)} | ${why} | ${c.quality}p |`);
@@ -286,10 +287,9 @@ async function scan(opts, { userData, config, incoming }) {
   let judged = 0;
   try {
     const { topics, pagesRead, restarted } = await lib.listVideos(state, listPage, { pages: opts.pages, backfill: opts.backfill, full: opts.full });
-    const videos = new Map(topics.map((v) => [v.id, v]));
-    listed = videos.size;
-    const todo = [...videos.values()].filter((v) => opts.full || !scout.seenTopic(state, v.id, lib.FAPTAP_RULES_VERSION));
-    console.log(`Listed ${listed} videos on ${pagesRead} pages; ${todo.length} not judged before${restarted ? `; older pages read again from page ${opts.pages + 1}` : ''}`);
+    listed = topics.length;
+    const todo = topics.filter((v) => opts.full || !scout.seenTopic(state, v.id, lib.FAPTAP_RULES_VERSION));
+    console.log(`Listed ${listed} videos on ${pagesRead} pages; ${todo.length} not judged before${restarted.length ? `; older pages read again from page ${opts.pages + 1} (${restarted.join(', ')})` : ''}`);
 
     for (const v of todo) {
       const verdict = (r) => {
@@ -321,9 +321,9 @@ async function scan(opts, { userData, config, incoming }) {
   }
 
   const candidates = saveList(userData, fresh, done, { top: opts.top, listed, judged, rejected, scoring: ctx.scoring, favourites: ctx.favourites });
-  const feed = state.feeds[lib.FEED];
-  console.log(`\nListed ${listed} · judged ${judged} · rejected ${JSON.stringify(rejected)} · new ${fresh.length} · waiting to download ${candidates.length}`);
-  console.log(`Backfill: ${feed?.exhausted ? 'done' : `page ${feed?.backfillPage ?? 0}`} · ${Object.keys(state.topics).length} videos judged so far`);
+  const backfill = Object.keys(lib.FEEDS).map((f) => `${f} ${state.feeds[f]?.exhausted ? 'done' : `page ${state.feeds[f]?.backfillPage ?? 0}`}`).join(', ');
+  console.log(`\nListed ${listed} · judged ${judged} · rejected ${JSON.stringify(rejected)} · new ${fresh.length} · waiting to download ${candidates.length} (${candidates.filter((c) => c.vr).length} VR)`);
+  console.log(`Backfill: ${backfill} · ${Object.keys(state.topics).length} videos judged so far`);
   console.log(`Saved: ${listPath(userData)}`);
   return 0;
 }

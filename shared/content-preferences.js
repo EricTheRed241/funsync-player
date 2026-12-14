@@ -130,20 +130,25 @@ export const DISK = data.disk;
 
 /** The swipe deck's bonus for new cards (`swipeDeck.recency`: `maxBonus`, `halfLifeDays`), which `eroscripts:scout --frames` orders its work by. */
 export const DECK_RECENCY = data.swipeDeck.recency;
-/** FapTap (single-axis only): a video needs at least FAPTAP_FOCUS_MIN of these themes, by tag or title (VR also by FapTap's flag); favourites need none. */
-export const FAPTAP_FOCUS = [
-  { name: 'PMV / HMV', tags: [...PMV_TAGS], title: PMV_TITLE },
+/**
+ * Focus themes (user, 2026-12-14: "for pornhub and faptap … a focus on creampie and pmv and hmv and cock hero
+ * posts, some POV is okay too"): a FapTap video, and an EroScripts post whose videos are all on Pornhub, needs at
+ * least FOCUS_MIN of them, each by tag or title (focusOf / inFocus in scripts/eroscripts-scout-lib.mjs). Cock Hero
+ * and Fap Hero are part of the music theme, whose tags and title words are PMV_TAGS / PMV_TITLE (one list). POV,
+ * VR and reverse cowgirl are no themes: welcome on top (their scores), never enough alone. On FapTap favourites
+ * and picks need none; on both, what the user already swiped right stays.
+ */
+export const FOCUS_THEMES = [
+  { name: 'PMV / HMV / Cock Hero', tags: [...PMV_TAGS], title: PMV_TITLE },
   { name: 'creampie', tags: ['creampie', 'anal-creampie', 'oral-creampie'], title: /(?<![\p{L}\p{N}])creampies?(?![\p{L}\p{N}])/iu },
-  { name: 'reverse cowgirl', tags: ['reverse-cowgirl'], title: /(?<![\p{L}\p{N}])reverse[ -]cowgirl(?![\p{L}\p{N}])/iu },
-  { name: 'VR', tags: ['vr'], title: /(?<![\p{L}\p{N}])vr(?![\p{L}\p{N}])/iu },
 ];
-export const FAPTAP_FOCUS_MIN = 2;
+export const FOCUS_MIN = 1;
 
 // ── Discovery: favourites and live action ───────────────────────────────
 
 /**
- * Starting favourite creators and actresses: they skip the live-not-POV and
- * FapTap focus rules and they rank RANKING.favouriteArtist higher. Matched
+ * Starting favourite creators and actresses: they skip the live-not-POV rule
+ * and FapTap's focus rule and they rank RANKING.favouriteArtist higher. Matched
  * in titles, tags, uploaders and performers (scripts/scout-live.mjs
  * favouriteIn). The user adds and removes favourites in the web remote's
  * Artists view; `library.favouriteArtists` holds only those changes
