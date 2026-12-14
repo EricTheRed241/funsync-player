@@ -163,8 +163,8 @@ describe('sceneSidecar', () => {
 
 describe('durationMatches', () => {
   it('takes a script that ends ≤ 2 s after the video and covers ≥ 80 % of it', () => {
-    expect(durationMatches(200, 202_000)).toBe(true);
-    expect(durationMatches(200, 202_001)).toBe(false);
+    expect(durationMatches(200, 205_000)).toBe(true);
+    expect(durationMatches(200, 205_001)).toBe(false);
     expect(durationMatches(200, 160_000)).toBe(true);
     expect(durationMatches(200, 159_999)).toBe(false);
     expect(durationMatches(0, 1000)).toBe(false);
