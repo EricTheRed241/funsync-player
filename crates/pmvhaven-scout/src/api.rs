@@ -8,6 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use slr_scout::http::{self, Http, NetError, Pacer, Request};
 
 pub const SITE: &str = "https://pmvhaven.com";
 pub const PAGE_SIZE: u32 = 100;
@@ -230,6 +231,12 @@ pub fn detail(v: &Value) -> Result<Detail, String> {
         stills: urls,
         file_size: d["fileSize"].as_u64().filter(|s| *s > 0),
     })
+}
+
+/// One video's details, read now.
+pub fn read_detail(http: &dyn Http, pacer: &mut Pacer, id: &str) -> Result<Detail, NetError> {
+    http::paced_json(http, pacer, &Request::get(detail_url(id)))
+        .and_then(|j| detail(&j).map_err(NetError::Failed))
 }
 
 /// At most `n` stills spread over the video (first, last and evenly between).

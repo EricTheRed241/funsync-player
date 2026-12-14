@@ -371,6 +371,122 @@ fn a_failed_download_leaves_nothing_behind() {
     assert_eq!(file["scenes"][0]["fetchedAt"], Value::Null);
 }
 
+/// bbb's community script URL for a file name.
+fn bbb_script(name: &str) -> String {
+    format!("{S3}/funscripts/bbb/68fdc784b99aaf24a4c0d42a_1785338305589_{name}")
+}
+
+#[test]
+fn fetch_takes_the_script_pmvhaven_lists_now() {
+    let t = TempDir::new();
+    let ud = t.user_data();
+    let ud_s = ud.to_str().unwrap();
+    // The scan picks hand's N.funscript and its twist.
+    let o = run(&["--user-data", ud_s], Some(&t.fixtures(&responses())));
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    fs::write(
+        ud.join("pmvhaven-scout-swipes.json"),
+        r#"{"version": 1, "swipes": {"bbb": {"dir": "right", "at": "x"}}}"#,
+    )
+    .unwrap();
+    // Since then hand's scripts were deleted (the bucket answers 403 for a
+    // deleted file) and someone else uploaded one.
+    let mut r = responses();
+    for gone in ["N.funscript", "N.twist.funscript"] {
+        r[format!("GET {}", bbb_script(gone))] = json!({"status": 403, "body": "AccessDenied"});
+    }
+    let new = bbb_script("M.funscript");
+    r[format!("GET {SITE}/api/videos/bbb")] = detail(json!({"userFunScripts": [
+        {"username": "later", "scriptUrl": new, "likes": 0,
+         "uploadDate": "2026-11-14T09:00:18.197Z"}]}));
+    r[format!("GET {new}")] = ok(funscript());
+    let o = run(&["--user-data", ud_s, "--fetch"], Some(&t.fixtures(&r)));
+    assert_eq!(o.status.code(), Some(0), "{}{}", stdout(&o), stderr(&o));
+    let dir = t.other().join("Scruffy6/Scruffy6 - Neurotica (PMVHaven)");
+    let stem = "Scruffy6 - Neurotica (PMVHaven)";
+    assert!(dir.join(format!("{stem}.mp4")).is_file());
+    assert!(read_json(&dir.join(format!("{stem}.funscript")))["actions"].is_array());
+    assert!(!dir.join(format!("{stem}.twist.funscript")).exists());
+    let sidecar = read_json(&dir.join("pmvhaven.json"));
+    assert_eq!(sidecar["script"]["by"], "later");
+    assert_eq!(sidecar["script"]["url"], new);
+    // The list and the next scan's details say what was fetched.
+    let file = read_json(&ud.join("pmvhaven-scout.json"));
+    let scene = &file["scenes"][1];
+    assert_eq!(
+        (&scene["id"], &scene["script"]["by"]),
+        (&json!("bbb"), &json!("later"))
+    );
+    assert!(scene["fetchedAt"].is_string());
+    let cache = read_json(&ud.join("pmvhaven-scout-cache.json"));
+    assert_eq!(cache["videos"]["bbb"]["community"][0]["username"], "later");
+}
+
+#[test]
+fn a_broken_script_is_passed_over_before_any_video() {
+    let t = TempDir::new();
+    let ud = t.user_data();
+    let ud_s = ud.to_str().unwrap();
+    let o = run(&["--user-data", ud_s], Some(&t.fixtures(&responses())));
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    fs::write(
+        ud.join("pmvhaven-scout-swipes.json"),
+        r#"{"version": 1, "swipes": {"aaa": {"dir": "right", "at": "x"}, "bbb": {"dir": "right", "at": "x"}}}"#,
+    )
+    .unwrap();
+    // aaa's only script and bbb's best one are cut-off uploads; bbb has a
+    // generated one too. aaa's video isn't served: asking for it would show.
+    let cut = json!({"status": 200, "body": "{\"actions\": [{\"at\": 0, \"pos\":"});
+    let aaa = format!("{S3}/funscripts/aaa.funscript");
+    let mut r = responses();
+    r[format!("GET {aaa}")] = cut.clone();
+    r[format!("GET {}", bbb_script("N.funscript"))] = cut;
+    r[format!("GET {}", bbb_script("A.funscript"))] = ok(funscript());
+    r.as_object_mut()
+        .unwrap()
+        .remove(&format!("GET {S3}/videos/aaa.mp4"));
+    let o = run(&["--user-data", ud_s, "--fetch"], Some(&t.fixtures(&r)));
+    let out = stdout(&o);
+    assert_eq!(o.status.code(), Some(1), "{out}{}", stderr(&o));
+    assert!(out.contains("Fetched 1, 1 failed."), "{out}");
+    assert!(
+        out.contains("  ✗ PMVHaven has no usable script for it\n"),
+        "{out}"
+    );
+    assert_eq!(out.matches("downloading").count(), 1, "{out}");
+    assert!(!out.contains("video download"), "{out}");
+    assert!(!t.other().join("Vassago").exists());
+    assert_eq!(fs::read_dir(t.0.join("GVP/_staging")).unwrap().count(), 0);
+    let dir = t.other().join("Scruffy6/Scruffy6 - Neurotica (PMVHaven)");
+    let stem = "Scruffy6 - Neurotica (PMVHaven)";
+    assert!(dir.join(format!("{stem}.mp4")).is_file());
+    assert!(read_json(&dir.join(format!("{stem}.funscript")))["actions"].is_array());
+    let sidecar = read_json(&dir.join("pmvhaven.json"));
+    assert_eq!(
+        (&sidecar["script"]["by"], &sidecar["script"]["generated"]),
+        (&json!("auto"), &json!(true))
+    );
+    let cache = read_json(&ud.join("pmvhaven-scout-cache.json"));
+    assert_eq!(
+        cache["brokenScripts"],
+        json!([aaa, bbb_script("N.funscript")])
+    );
+
+    // The next scan drops the video left without a script; nothing fails again.
+    let mut lists = json!({});
+    for p in [1, 2] {
+        let key = format!("GET {}", list_url(p));
+        lists[&key] = r[&key].clone();
+    }
+    let lists = t.fixtures(&lists);
+    let o = run(&["--user-data", ud_s], Some(&lists));
+    assert_eq!(o.status.code(), Some(0), "{}{}", stdout(&o), stderr(&o));
+    assert!(stdout(&o).contains("no-script 2"), "{}", stdout(&o));
+    let o = run(&["--user-data", ud_s, "--fetch"], Some(&lists));
+    assert_eq!(o.status.code(), Some(0), "{}{}", stdout(&o), stderr(&o));
+    assert!(stdout(&o).contains("0 to fetch"), "{}", stdout(&o));
+}
+
 #[test]
 fn a_video_without_disk_room_is_left_for_later_and_a_smaller_one_fits() {
     let t = TempDir::new();
