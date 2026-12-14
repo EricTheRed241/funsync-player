@@ -48,6 +48,20 @@ pub struct Ranking {
     pub likes_per: f64,
     pub likes_max: f64,
     pub hentai_only: f64,
+    /// Added for a VR PMV.
+    pub vr_pmv: f64,
+    /// Taken off a VR video longer than `long_vr_minutes`.
+    pub long_vr: f64,
+    pub long_vr_minutes: f64,
+}
+
+/// What makes a video a PMV (PMV_TAGS, PMV_TITLE in content-preferences.js).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Pmv {
+    pub tags: Vec<String>,
+    /// Whole words of the title (normalised: `Cock-Hero` is `cock hero`).
+    pub title_words: Vec<String>,
 }
 
 /// One of TAG_SCORE_GROUPS.
@@ -103,6 +117,7 @@ pub struct Screening {
 pub struct Prefs {
     pub slr_scout: SlrScout,
     pub ranking: Ranking,
+    pub pmv: Pmv,
     pub tag_score_groups: Vec<TagGroup>,
     /// SUBTITLE_OFFSET_TAGS: the tags whose negative scores subtitles give back.
     pub subtitle_offset_tags: Vec<String>,

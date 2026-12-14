@@ -131,6 +131,8 @@ pub fn scene(
         handmade_twist: score::names_twist(&script.axes),
         likes: v.likes as f64,
         subtitles: false,
+        pmv,
+        length_s: v.duration_s.map(|d| d as f64),
     };
     let parts = scorer.shared_parts(&c, own.popularity_per);
     let creampie = text::contains_words(&classify::words_text(v), "creampie");
@@ -398,7 +400,7 @@ mod tests {
             .iter()
             .map(|(k, v)| (k.as_str(), *v))
             .collect();
-        // likes 750 / popularityPer 375 = 2; PMV counts once in the Music group.
+        // likes 750 / popularityPer 375 = 2; PMV counts once in the Music group; a VR PMV.
         assert_eq!(
             parts,
             [
@@ -406,10 +408,11 @@ mod tests {
                 ("favourite", 1.0),
                 ("likes", 2.0),
                 ("tag:pmv", 2.0),
-                ("vr", 3.0)
+                ("vr", 3.0),
+                ("vrPmv", 4.0)
             ]
         );
-        assert_eq!(sc.score, 10.0);
+        assert_eq!(sc.score, 14.0);
         assert!(!sc.in_library);
         let known = Known {
             ids: HashSet::from(["v1".to_string()]),

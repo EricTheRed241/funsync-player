@@ -122,6 +122,10 @@ pub struct Candidate<'a> {
     /// A subtitle file is known for it (the forum's `subtitles` tag counts
     /// without this).
     pub subtitles: bool,
+    /// The source calls it a PMV (the tags and title count without this).
+    pub pmv: bool,
+    /// The video's length in seconds, when known.
+    pub length_s: Option<f64>,
 }
 
 pub struct Scorer {
@@ -325,10 +329,29 @@ impl Scorer {
         );
         add("favourite", c.favourite, self.favourite_score);
         add("multiAxis", c.handmade_twist, r.multi_axis);
+        add("vrPmv", c.vr && self.is_pmv(c), r.vr_pmv);
+        add(
+            "longVr",
+            c.vr && c.length_s.is_some_and(|s| s > r.long_vr_minutes * 60.0),
+            -r.long_vr,
+        );
         add("likes", true, r.likes_max.min(c.likes / likes_per));
         add("subtitles", true, self.subtitle_score(c.tags, c.subtitles));
         parts.extend(self.tag_parts(c.tags, c.title));
         parts
+    }
+
+    /// A PMV by the source's word, its tags or its title (candidateScore's `isPmv`).
+    fn is_pmv(&self, c: &Candidate) -> bool {
+        let p = &self.prefs.pmv;
+        let title = text::normalise(c.title);
+        c.pmv
+            || c.tags
+                .iter()
+                .any(|t| p.tags.contains(&t.trim().to_lowercase()))
+            || p.title_words
+                .iter()
+                .any(|w| text::contains_words(&title, w))
     }
 
     /// The shared score alone (candidateScore), two decimals.
@@ -352,6 +375,8 @@ impl Scorer {
             likes: s.favorites as f64,
             // SLR lists no subtitle files.
             subtitles: false,
+            pmv: s.pmv,
+            length_s: s.duration_s.map(|d| d as f64),
         };
         let scout = &self.prefs.slr_scout;
         let mut parts = self.shared_parts(&c, scout.popularity_per);
@@ -455,6 +480,7 @@ mod tests {
                     handmade_twist: twist,
                     likes,
                     subtitles: false,
+                    ..Default::default()
                 },
                 20.0,
             )
@@ -506,6 +532,41 @@ mod tests {
             JS_CASE_3
         );
         assert_eq!(case(&[], "", false, false, false, false, 0.0), JS_CASE_4);
+    }
+
+    // The same cases as tests/unit/eroscripts-scout.test.js ("ranks VR PMVs up …").
+    #[test]
+    fn vr_pmvs_and_long_vr_match_candidate_score() {
+        let s = scorer(json!({}), &[]);
+        let case = |tags: &[&str], title: &str, vr, length_s: Option<f64>| {
+            let tags = strings(tags);
+            s.candidate_score(
+                &Candidate {
+                    tags: &tags,
+                    title,
+                    vr,
+                    length_s,
+                    ..Default::default()
+                },
+                20.0,
+            )
+        };
+        assert_eq!(case(&[], "Miss Lexa - Cock-Hero 3", true, Some(900.0)), 7.0);
+        assert_eq!(case(&["pmv"], "Scene", true, None), 9.0);
+        assert_eq!(case(&[], "Hypno PMV", false, None), 0.0);
+        assert_eq!(case(&[], "PMVision", true, None), 3.0);
+        assert_eq!(case(&[], "Scene", true, Some(1801.0)), -1.0);
+        assert_eq!(case(&[], "Scene", true, Some(1800.0)), 3.0);
+        assert_eq!(case(&[], "Scene", false, Some(3600.0)), 0.0);
+        assert_eq!(case(&[], "PMV mix", true, Some(2400.0)), 3.0);
+        // The source's own word (an SLR / VRBangers title saying PMVs).
+        let pmv = Candidate {
+            title: "Best PMVs",
+            vr: true,
+            pmv: true,
+            ..Default::default()
+        };
+        assert_eq!(s.candidate_score(&pmv, 20.0), 7.0);
     }
 
     const JS_CASE_1: f64 = 11.35;

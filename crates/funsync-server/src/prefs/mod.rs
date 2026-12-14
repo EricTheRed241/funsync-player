@@ -135,6 +135,8 @@ pub(crate) struct Rules {
     /// WEREWOLF_TOKEN, FEET_TITLE, FFM_TITLE).
     named: HashMap<String, Regex>,
     three_d: Regex,
+    /// PMV_TITLE: `pmv.titleWords` as whole words.
+    pmv_title: Regex,
     /// AUTO_COLLECTIONS title patterns, by key.
     collection_titles: HashMap<String, Regex>,
 }
@@ -171,8 +173,14 @@ pub(crate) static RULES: LazyLock<Rules> = LazyLock::new(|| {
             Some((d["key"].as_str()?.to_string(), Regex::new(&re).unwrap()))
         })
         .collect();
+    // `cock hero`, `Cock-Hero`, `cock_hero` (PMV_TITLE).
+    let pmv_words: Vec<String> = strs(&prefs["pmv"]["titleWords"])
+        .iter()
+        .map(|w| regex::escape(w).replace(' ', r"[\s_-]*"))
+        .collect();
     Rules {
         three_d: title("threeD"),
+        pmv_title: Regex::new(&format!("(?i){}", word(&pmv_words.join("|")))).unwrap(),
         named,
         collection_titles,
         prefs,

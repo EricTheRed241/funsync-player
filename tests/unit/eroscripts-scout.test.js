@@ -382,6 +382,21 @@ describe('scoreCandidate', () => {
     expect(scoreCandidate({ handmadeTwist: true })).toBe(RANKING.multiAxis);
     expect(scoreCandidate({})).toBe(0);
   });
+
+  it('ranks VR PMVs up and VR videos over 30 minutes down; flat ones as before', () => {
+    const s = (c) => candidateScore({ likes: 0, tags: [], title: 'Scene', ...c });
+    // The same cases as slr-scout's score.rs `vr_pmvs_and_long_vr_match_candidate_score`.
+    expect(s({ vr: true, title: 'Miss Lexa - Cock-Hero 3', durationS: 900 })).toBe(7);
+    expect(s({ vr: true, tags: ['pmv'] })).toBe(7 + D.pmv);
+    expect(s({ vr: false, title: 'Hypno PMV' })).toBe(0);
+    expect(s({ vr: true, title: 'PMVision' })).toBe(3);
+    expect(s({ vr: true, durationS: 1801 })).toBe(-1);
+    expect(s({ vr: true, durationS: 1800 })).toBe(3);
+    expect(s({ vr: false, duration: 3600 })).toBe(0);
+    // An EroScripts post: its first scene's main script; FapTap: `duration`.
+    expect(s({ vr: true, scenes: [{ durationMs: 2_400_000 }, { durationMs: 60_000 }] })).toBe(-1);
+    expect(s({ vr: true, duration: 2400, music: true, title: 'PMV mix' })).toBe(3);
+  });
 });
 
 describe('hand-made twist (the one axis that counts)', () => {

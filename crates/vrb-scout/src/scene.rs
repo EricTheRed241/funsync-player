@@ -118,6 +118,8 @@ pub fn assess(s: &mut Scene, scorer: &Scorer, prefs: &Prefs, vrb: &VrbScout) -> 
         handmade_twist: false,
         likes: s.likes as f64,
         subtitles: false,
+        pmv: s.pmv,
+        length_s: s.duration_s.map(|d| d as f64),
     };
     let mut parts = scorer.shared_parts(&c, vrb.popularity_per(&s.site));
     let b = &prefs.slr_scout.bonuses;

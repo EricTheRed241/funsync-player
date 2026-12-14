@@ -57,12 +57,12 @@ export function parseTagScores(data) {
 }
 
 // Built-in weights in the order the Tags view lists them.
-const RULE_ORDER = ['multiAxis', 'vr', 'artistInLibrary', 'favouriteArtist', 'likes', 'hentaiOnly'];
+const RULE_ORDER = ['multiAxis', 'vr', 'vrPmv', 'longVr', 'artistInLibrary', 'favouriteArtist', 'likes', 'hentaiOnly'];
 
 /** The built-in weights as one line (`Hand-made twist +4 · VR +3 …`); '' when none are known. */
 export function formatRules(rules = {}) {
   return RULE_ORDER.filter((id) => typeof rules[id] === 'number' && rules[id] !== 0)
-    .map((id) => t(`webRemote.tagScores.rules.${id}`, { score: formatTagScore(rules[id]) }))
+    .map((id) => t(`webRemote.tagScores.rules.${id}`, { score: formatTagScore(rules[id]), minutes: rules.longVrMinutes }))
     .join(' · ');
 }
 

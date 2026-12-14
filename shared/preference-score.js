@@ -15,8 +15,8 @@
 // back the negative scores of the SUBTITLE_OFFSET_TAGS (subtitleScore).
 
 import {
-  FEET_TAGS, FEET_TITLE, FFM_TAGS, FFM_TITLE, FLAT_HENTAI_TAGS, MONSTER_TAGS, MONSTER_TITLE, RANKING, SUBTITLE_OFFSET_TAGS, SUBTITLE_TAGS,
-  TAG_SCORE_GROUPS, THREE_D_TAGS, THREE_D_TITLE, WEREWOLF_TOKEN,
+  FEET_TAGS, FEET_TITLE, FFM_TAGS, FFM_TITLE, FLAT_HENTAI_TAGS, MONSTER_TAGS, MONSTER_TITLE, PMV_TAGS, PMV_TITLE, RANKING, SUBTITLE_OFFSET_TAGS,
+  SUBTITLE_TAGS, TAG_SCORE_GROUPS, THREE_D_TAGS, THREE_D_TITLE, WEREWOLF_TOKEN,
 } from './content-preferences.js';
 
 /** Tag scores run from -TAG_SCORE_MAX to +TAG_SCORE_MAX in TAG_SCORE_STEP steps (server copy: prefs/score.rs). */
@@ -227,15 +227,34 @@ export function subtitleScore(c, tagScores) {
 /**
  * The RANKING part of the score (everything but the tags); higher downloads
  * first. A favourite gets `favouriteScore` (the favourite artist bonus) on top;
- * a hand-made twist gets RANKING.multiAxis.
+ * a hand-made twist gets RANKING.multiAxis. A VR PMV gets RANKING.vrPmv, a VR
+ * video longer than RANKING.longVrMinutes loses RANKING.longVr (user,
+ * 2026-12-14: long VR videos are the first to be deleted).
  */
-export function scoreCandidate({ vr = false, artistInLibrary = false, handmadeTwist = false, likes = 0, hentaiOnly = false, favourite = false, favouriteScore = RANKING.favouriteArtist }) {
+export function scoreCandidate({ vr = false, artistInLibrary = false, handmadeTwist = false, likes = 0, hentaiOnly = false, favourite = false, favouriteScore = RANKING.favouriteArtist, pmv = false, lengthS = null }) {
   return (vr ? RANKING.vr : 0)
     + (artistInLibrary ? RANKING.artistInLibrary : 0)
     + (favourite ? favouriteScore : 0)
     + (handmadeTwist ? RANKING.multiAxis : 0)
     + Math.min(RANKING.likesMax, likes / RANKING.likesPer)
-    - (hentaiOnly ? RANKING.hentaiOnly : 0);
+    - (hentaiOnly ? RANKING.hentaiOnly : 0)
+    + (vr && pmv ? RANKING.vrPmv : 0)
+    - (vr && lengthS > RANKING.longVrMinutes * 60 ? RANKING.longVr : 0);
+}
+
+/** A PMV / HMV / Cock Hero by its tags, title or the scout's `pmv` flag. */
+export function isPmv(c) {
+  return !!c.pmv || (c.tags || []).some((t) => PMV_TAGS.has(tagKey(t))) || PMV_TITLE.test(c.title || '');
+}
+
+/**
+ * The video's length in seconds: `durationS` (SLR scenes, creator posts), `duration` (FapTap),
+ * else the first scene's main script (`durationMs`) or listed video length; null when unknown.
+ */
+export function lengthSeconds(c) {
+  const scene = c.scenes?.[0];
+  const s = Number(c.durationS) || Number(c.duration) || (Number(scene?.durationMs) / 1000) || Number(scene?.video?.duration);
+  return s > 0 ? s : null;
 }
 
 /**
@@ -258,6 +277,7 @@ export function candidateScore(c, { tagScores, favouriteScore = RANKING.favourit
   return +(scoreCandidate({
     vr: !!c.vr, artistInLibrary: !!(c.artistInLibrary || c.favourite), handmadeTwist: hasHandmadeTwist(c),
     likes: Number(c.likes) || 0, hentaiOnly: isHentaiOnly(c), favourite: !!c.favourite, favouriteScore,
+    pmv: isPmv(c), lengthS: lengthSeconds(c),
   }) + tagScoreSum(c.tags, tagScores, {
     monster: named.monster || !!c.monster,
     feet: named.feet || !!c.feet,

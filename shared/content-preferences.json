@@ -26,7 +26,8 @@
   },
   "favourites": ["ScyllaHMV", "Agapilord", "Eternal Enigma", "Cuddle Mocap", "Noodledude", "NoFaceGirl", "Candy Love", "JJULEZ"],
   "animationTags": ["animation", "3d", "hentai", "vam", "sfm", "mmd", "cgi", "cartoon", "blender", "animate", "anime", "koikatsu", "honey-select"],
-  "ranking": { "vr": 3, "artistInLibrary": 2, "favouriteArtist": 5, "multiAxis": 4, "likesPer": 20, "likesMax": 3, "hentaiOnly": 3 },
+  "ranking": { "vr": 3, "artistInLibrary": 2, "favouriteArtist": 5, "multiAxis": 4, "likesPer": 20, "likesMax": 3, "hentaiOnly": 3, "vrPmv": 4, "longVr": 4, "longVrMinutes": 30 },
+  "pmv": { "tags": ["pmv", "hmv", "cock-hero", "fap-hero", "music-video"], "titleWords": ["pmv", "hmv", "cock hero", "cockhero", "fap hero", "faphero"] },
   "tagScoreGroups": [
     { "name": "Creampie", "score": 2, "tags": ["creampie", "anal-creampie"] },
     { "name": "Riding", "score": 2, "tags": ["riding", "cowgirl", "reverse-cowgirl", "sitting-reverse-cowgirl"] },

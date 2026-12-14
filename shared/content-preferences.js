@@ -115,9 +115,9 @@ export const FEED_BACKFILL_SINCE = { real: '2025-01-01' };
  */
 export const SEARCH_FEEDS = { vrbangers: 'vrbangers', slr: 'sexlikereal' };
 /** PMV / HMV / Cock Hero / Fap Hero, by tag … */
-export const PMV_TAGS = new Set(['pmv', 'hmv', 'cock-hero', 'fap-hero', 'music-video']);
-/** … or by title. */
-export const PMV_TITLE = /(?<![\p{L}\p{N}])(pmv|hmv|cock ?hero|fap ?hero)(?![\p{L}\p{N}])/iu;
+export const PMV_TAGS = new Set(data.pmv.tags);
+/** … or by title (`cock hero`, `Cock-Hero`, `cock_hero`). */
+export const PMV_TITLE = wordsPattern(data.pmv.titleWords.map((w) => w.replace(/ /g, '[\\s_-]*')));
 // Both scouts take scenes whatever their axes (user, 2026-11-07: hand-made
 // axes are a preference, not a requirement). Every scene without a hand-made
 // twist gets a generated one; hand-made beats generated per axis. Only a
