@@ -1021,6 +1021,14 @@ function savePixeldrainCaptcha(userData, url, at) {
   if (next) writeAtomic(file, JSON.stringify(next, null, 1));
 }
 
+/** True when pixeldrain says this address is past its free transfer allowance (`/api/misc/rate_limits`); false when it can't be asked. */
+async function pixeldrainThrottled() {
+  try {
+    const d = await (await fetch('https://pixeldrain.com/api/misc/rate_limits', { signal: AbortSignal.timeout(10_000) })).json();
+    return Number(d.transfer_limit) > 0 && Number(d.transfer_limit_used) >= Number(d.transfer_limit);
+  } catch { return false; }
+}
+
 /**
  * One pass over the queue, up to `parallel` scenes at
  * once. A unit is one scene of a post (a packed one: its archive); lib.nextFetchUnit picks the next one in
@@ -1078,6 +1086,12 @@ async function fetchPass(queue, { api, userData, incoming, staging, manualDir, p
     const dir = path.join(incoming, creator, stem);
     return { c, sc, stem, name: `${creator}/${stem}`, dir, video: path.join(dir, stem + path.extname(sc.video.name).toLowerCase()) };
   }));
+  // pixeldrain past its free daily transfer shares one speed cap among all downloads from this
+  // address: its smallest files first then, so more scenes arrive sooner.
+  if (pending.some((u) => u.sc.video.host === 'pixeldrain') && await pixeldrainThrottled()) {
+    lib.smallestFirstOnHost(pending, 'pixeldrain');
+    console.log('pixeldrain: over its free daily transfer (speed capped); its smallest files go first');
+  }
   const running = new Set();
   // A folder another running unit is writing: fetchPacked leaves it alone like one already in the library.
   const busy = (u) => (dir) => [...running].some((o) => o !== u && o.dir === dir);

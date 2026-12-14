@@ -13,7 +13,7 @@ import {
   staleTopicIds, autoFetchPick, feedProgress, notYetHeld, postInfo, topicsMissingInfo, addPostInfo, readSwipes, scoredCandidate,
   contentRuleBreak, isHentaiOnly, judgeFirstPost, lessPreferred, candidateScore, hasHandmadeTwist, isBlockedCreator, hasBlockedTag, namedSubtitleLanguages, markRuleBreaks,
   manualDownloads, manualListText, findLocalCopy, archiveScenes, unpackedScenes, isArchiveName, megaKeyOk, sceneNameOf, vrbangersSceneName, leaveOutSlr,
-  scriptPreview, mainScriptOf, candidatesMissingPreview, HEAT_BINS, IMAGES_VERSION, creatorWants, nextFetchUnit, HOST_SLOTS,
+  scriptPreview, mainScriptOf, candidatesMissingPreview, HEAT_BINS, IMAGES_VERSION, creatorWants, nextFetchUnit, HOST_SLOTS, smallestFirstOnHost,
   megaBandwidthUntil, permanentFailure, pixeldrainFileId, withPixeldrainCaptcha, feedSince, scoutStatus,
   judgePost, topicReplies, replyNote, sceneSidecar, REPLY_CAP, imageUrl, imageFrom,
 } from '../../scripts/eroscripts-scout-lib.mjs';
@@ -1402,6 +1402,15 @@ describe('creatorWants', () => {
   it('adds to what --auto takes', () => {
     const wanted = new Set([...readSwipes({ swipes: { 5: { dir: 'right' } } }).wanted, ...creatorWants({ posts: { 'eroscripts:6': { choice: 'want' } } })]);
     expect([5, 6, 7].filter((id) => autoFetchPick({ id }, wanted))).toEqual([5, 6]);
+  });
+});
+
+describe('smallestFirstOnHost', () => {
+  const u = (name, host, size) => ({ name, sc: { video: { host, size } } });
+
+  it('sorts one host\'s units by size in their own places; other hosts stay put, unknown sizes go last', () => {
+    const pending = [u('a', 'pixeldrain', 7e9), u('m', 'mega', 9e9), u('b', 'pixeldrain'), u('c', 'pixeldrain', 1e8), u('f', 'forum', 1), u('d', 'pixeldrain', 2e8)];
+    expect(smallestFirstOnHost(pending, 'pixeldrain').map((x) => x.name)).toEqual(['c', 'm', 'd', 'a', 'f', 'b']);
   });
 });
 
