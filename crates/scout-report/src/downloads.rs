@@ -49,6 +49,8 @@ pub const DOWNLOAD_JOBS: [(&str, &str); 5] = [
 pub const SLR_JOB: &str = "slr-downloads";
 pub const REJECTED_FILE: &str = "eroscripts-scout-rejected.json";
 pub const CREATOR_STATE_FILE: &str = "creator-scout-state.json";
+/// faptap:scout's scan state: `topics.<id>.verdict`.
+pub const FAPTAP_STATE_FILE: &str = "faptap-scout-state.json";
 /// Fetch tries after which creators:scout gives a post up (creator-scout's `state::MAX_TRIES`;
 /// that crate isn't a dependency of this one).
 const MAX_CREATOR_TRIES: u64 = 5;
@@ -236,6 +238,7 @@ pub fn load(user_data: &Path) -> Downloads {
     }
 
     // Each scene scout's scenes.
+    let faptap_state = report::read_json(user_data, FAPTAP_STATE_FILE, &mut problems);
     for src in Source::ALL {
         let file = report::read_json(user_data, src.file(), &mut problems);
         if src == Source::Slr {
@@ -246,6 +249,11 @@ pub fn load(user_data: &Path) -> Downloads {
         let swipes = report::read_swipes(user_data, src.swipes(), &mut problems);
         for (id, at) in rights(&swipes) {
             let Some(scene) = by_id.get(&id).copied() else {
+                // FapTap's list drops a video once it is downloaded; its scan state calls it
+                // `known` from then on (the scout's own sidecar is in the library).
+                if src == Source::Faptap && verdict(&faptap_state, &id) == Some("known") {
+                    continue;
+                }
                 let item = Item {
                     source: src.name(),
                     site: src.name().into(),
@@ -301,8 +309,17 @@ pub fn load(user_data: &Path) -> Downloads {
         let downloaded = topic
             .and_then(|t| in_library.get(&t))
             .map(|t| video_tags::timefmt::iso_utc(*t));
-        if downloaded.is_none() && flag(post, "inLibrary") {
-            continue; // In the library under another name: nothing to wait for.
+        // In the library under another name (the creators' file, or the EroScripts scout that
+        // was handed the post found it there): nothing to wait for.
+        let held_already = flag(post, "inLibrary")
+            || topic.is_some_and(|t| {
+                matches!(
+                    verdict(&state, &t.to_string()),
+                    Some("in-library" | "known")
+                )
+            });
+        if downloaded.is_none() && held_already {
+            continue;
         }
         // Handed to the EroScripts waiting list: its scenes turned down there count too.
         let (note, none_left) = topic
@@ -506,6 +523,11 @@ fn given_up(state: &Value, key: &str) -> Option<String> {
         Some(e) => format!("given up after {tries} tries: {}", short(&e)),
         None => format!("given up after {tries} tries"),
     })
+}
+
+/// A scout's verdict on a post or video in its scan state (`topics.<id>.verdict`).
+fn verdict<'a>(state: &'a Value, id: &str) -> Option<&'a str> {
+    state.get("topics")?.get(id)?.get("verdict")?.as_str()
 }
 
 fn post_item(
@@ -995,6 +1017,63 @@ mod tests {
         let d = load(&dir);
         assert_eq!(ids(&d.wont), ["creators:eroscripts:41"]);
         assert!(state_problem(&d));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn videos_the_scouts_found_in_the_library_are_not_listed_as_wont_download() {
+        let dir = user_data("held");
+        // FapTap: the list holds waiting videos only; a downloaded one is `known` in the state.
+        write(&dir, Source::Faptap.file(), json!({"candidates": []}));
+        write(
+            &dir,
+            FAPTAP_STATE_FILE,
+            json!({"topics": {"f1": {"verdict": "known"}, "f2": {"verdict": "off-focus"}}}),
+        );
+        write(
+            &dir,
+            swipes::FAPTAP.file,
+            json!({"version": 1, "swipes": {
+            "f1": {"dir": "right", "at": "2026-12-14T00:00:00.000Z"},
+            "f2": {"dir": "right", "at": "2026-12-13T00:00:00.000Z"},
+            "f3": {"dir": "right", "at": "2026-12-12T00:00:00.000Z"}}}),
+        );
+        // Creators: posts the EroScripts scout turned down as held already, and one without a video.
+        write(
+            &dir,
+            crate::creators::FILE,
+            json!({"creators": {"ann": {"name": "Ann", "posts": [
+            {"kind": "eroscripts", "id": 50, "title": "Held", "downloadable": true},
+            {"kind": "eroscripts", "id": 51, "title": "Linked", "downloadable": true},
+            {"kind": "eroscripts", "id": 52, "title": "No video", "downloadable": true}]}}}),
+        );
+        write(
+            &dir,
+            crate::creators::SWIPES_FILE,
+            json!({"version": 1, "creators": {}, "posts": {
+            "eroscripts:50": {"choice": "want", "at": "2026-11-20T00:00:00.000Z", "creator": "ann"},
+            "eroscripts:51": {"choice": "want", "at": "2026-11-19T00:00:00.000Z", "creator": "ann"},
+            "eroscripts:52": {"choice": "want", "at": "2026-11-18T00:00:00.000Z", "creator": "ann"}}}),
+        );
+        write(
+            &dir,
+            report::STATE_FILE,
+            json!({"topics": {"50": {"verdict": "in-library"}, "51": {"verdict": "known"}, "52": {"verdict": "no-video"}}}),
+        );
+        let gave_up =
+            json!({"tries": 5, "error": "eroscripts:scout --add didn't list it (exit 0)"});
+        write(
+            &dir,
+            CREATOR_STATE_FILE,
+            json!({"version": 1, "fetch": {
+            "eroscripts:50": gave_up, "eroscripts:51": gave_up, "eroscripts:52": gave_up}}),
+        );
+        let d = load(&dir);
+        assert_eq!(
+            ids(&d.wont),
+            ["faptap:f2", "faptap:f3", "creators:eroscripts:52"]
+        );
+        assert!(d.waiting.is_empty() && d.recent.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
