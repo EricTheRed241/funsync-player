@@ -1765,6 +1765,21 @@ export function nextFetchUnit(pending, { running = [], parallel = 1, slots = HOS
 }
 
 /**
+ * Reorder `pending` in place so the units on `host` come smallest video first (`sc.video.size`; unknown
+ * sizes last, ties in queue order), in the places units of that host held; other hosts' units don't move.
+ *
+ * @param {{sc: {video: {host: string, size?: number}}}[]} pending
+ * @param {string} host
+ */
+export function smallestFirstOnHost(pending, host) {
+  const at = pending.map((u, i) => (u.sc.video.host === host ? i : -1)).filter((i) => i >= 0);
+  const size = (u) => (Number(u.sc.video.size) > 0 ? Number(u.sc.video.size) : Infinity);
+  const sorted = at.map((i) => pending[i]).sort((a, b) => size(a) - size(b));
+  at.forEach((i, k) => { pending[i] = sorted[k]; });
+  return pending;
+}
+
+/**
  * A candidate scored under `scoring` (candidateScore), with what the scout report's deck shows of it:
  * `tagScores` (its tags that score, postTagScores), `creampie` (in the Creampie group of
  * TAG_SCORE_GROUPS, as the score counts it) and, for a post with subtitles (hasSubtitles),
