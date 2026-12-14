@@ -27,6 +27,9 @@
 //     is turned down; favourites (title, uploader, performer or tag;
 //     scripts/scout-live.mjs) skip that. A library folder named after a
 //     genre (`Cock Hero`, `PMV`) is no creator.
+//   • JAV VR leaves the saved list (contentRuleBreak `jav-vr`: it needs a
+//     creampie and English subtitles, and FapTap has no subtitle files),
+//     except a video already swiped right.
 //   • No audio roleplays.
 //   • Focus, except for favourites: at least FAPTAP_FOCUS_MIN of the
 //     FAPTAP_FOCUS themes.
@@ -466,8 +469,11 @@ export function mergeCookies(jar, setCookies) {
 // The focus rule on a saved candidate (lists saved under older rules may miss it); picks and favourites need none.
 const inFocus = (c) => !!(c.picked || c.favourite) || focusOf(c).length >= FAPTAP_FOCUS_MIN;
 
-/** True when a saved candidate may still be downloaded: in focus, and within the content rules (blocked, live-not-POV; picks too). */
-export const stillWanted = (c) => inFocus(c) && !contentRuleBreak(c);
+/**
+ * True when a saved candidate may still be downloaded: in focus, and within the content rules (blocked, live-not-POV,
+ * JAV VR; picks too). `wanted`: swiped right in the deck, which the JAV VR rule lets through (contentRuleBreak).
+ */
+export const stillWanted = (c, wanted = false) => inFocus(c) && !contentRuleBreak(c, wanted);
 
 /**
  * A saved candidate with its favourite under the current favourites
@@ -515,13 +521,14 @@ export function dropDuplicateCandidates(candidates) {
  * @param {(id: string) => boolean} isDone fetched, or turned down in the app
  * @param {{tagScores?: Object<string, number>, favouriteScore?: number}} [scoring] see candidateScore
  * @param {string[]} [favourites] the current favourite artists (scout-live.mjs scoutPreferences)
+ * @param {Set<string>} [wanted] videos swiped right in the deck (readSwipes)
  */
-export function mergeCandidates(previous, fresh, isDone, scoring = {}, favourites = undefined) {
+export function mergeCandidates(previous, fresh, isDone, scoring = {}, favourites = undefined, wanted = new Set()) {
   const byId = new Map();
   for (const c of [...(previous || []), ...(fresh || [])]) byId.set(String(c.id), c);
   const open = [...byId.values()]
     .map((c) => withCurrentFavourite(c, favourites))
-    .filter((c) => !isDone(String(c.id)) && stillWanted(c))
+    .filter((c) => !isDone(String(c.id)) && stillWanted(c, wanted.has(String(c.id))))
     .map((c) => ({ ...c, score: candidateScore(c, scoring) }));
   return dropDuplicateCandidates(open).kept.sort((a, b) => b.score - a.score);
 }

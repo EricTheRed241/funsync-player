@@ -574,23 +574,44 @@ function scoutContext(config, userData, incoming) {
   return { library, knownTopics, turnedDown, ...live.scoutPreferences(config) };
 }
 
-/** A judged post as a saved candidate, scored with the user's tag scores and favourite artist bonus (lib.scoredCandidate). */
-function makeCandidate({ t, s, author, artistInLibrary, favourite, hosts, scenes, first, picked = false }, scoring) {
+/**
+ * A judged post as a saved candidate, scored with the user's tag scores and favourite artist bonus (lib.scoredCandidate).
+ * `subtitleLanguages`: the languages its title and first post name for its subtitles (lib.judgePost), kept when any.
+ */
+function makeCandidate({ t, s, author, artistInLibrary, favourite, hosts, scenes, first, subtitleLanguages = [], picked = false }, scoring) {
   const c = {
     id: t.id, title: t.title, url: `https://discuss.eroscripts.com/t/${t.id}`, author,
     tags: t.tags, likes: t.likes,
     vr: s.vr, music: s.music, artistInLibrary, hosts, live: s.live, favourite,
     ...(first.monster ? { monster: true } : {}), ...(first.feet ? { feet: true } : {}), ...(first.ffm ? { ffm: true } : {}), ...(picked ? { picked } : {}),
+    ...(subtitleLanguages.length ? { subtitleLanguages } : {}),
     scenes,
   };
   return lib.scoredCandidate(c, scoring);
+}
+
+/**
+ * The waiting list after a scan or `--add` (lib.mergeCandidates), posts swiped right or wanted (`wanted`:
+ * wantedPosts) kept where a rule lets them. Saved posts that break today's content rules leave the list: they are counted here, and
+ * their verdicts in the scan state name the rule (lib.markRuleBreaks; the state is saved again when any changed).
+ */
+function mergeSaved(userData, state, previous, fresh, { turnedDown, scoring, favourites, incoming, wanted }) {
+  const done = fetchedScenes(incoming, userData);
+  const dropped = {};
+  const candidates = lib.mergeCandidates(previous, fresh, (id, video) => done.has(lib.fetchedKey(id, video)), turnedDown, scoring, favourites, { wanted, dropped });
+  const counts = Object.fromEntries(Object.entries(dropped).map(([rule, ids]) => [rule, ids.length]));
+  const total = Object.values(counts).reduce((n, k) => n + k, 0);
+  if (total) console.log(`Dropped ${total} waiting posts that break the content rules ${JSON.stringify(counts)}`);
+  if (lib.markRuleBreaks(state, dropped)) writeScoutState(userData, state);
+  return candidates;
 }
 
 async function scan(opts, { api, userData, config, incoming }) {
   const pacer = createPacer();
   const { library, knownTopics, turnedDown, favourites, scoring } = scoutContext(config, userData, incoming);
   const state = readScoutState(userData);
-  const rejected = { known: 0, excluded: 0, blocked: 0, 'live-not-pov': 0, 'in-library': 0, 'no-video': 0 };
+  const wanted = wantedPosts(userData);
+  const rejected = { known: 0, excluded: 0, blocked: 0, 'live-not-pov': 0, 'jav-vr': 0, 'in-library': 0, 'no-video': 0 };
   const fresh = [];
   let listed = 0;
   let judged = 0;
@@ -634,7 +655,7 @@ async function scan(opts, { api, userData, config, incoming }) {
       let post = null;
       // The replies judgePost read for video links (when it did) give their pictures too: no request is made for pictures.
       const verdict = (v) => { lib.markTopic(state, t.id, v, Date.now(), lib.RULES_VERSION, lib.postInfo(t, data, post?.replies)); judged++; if (v !== 'candidate') rejected[v] = (rejected[v] || 0) + 1; };
-      const s = lib.screenTopic(t, { knownTopics, creators, sceneNames: library.sceneNames, favourites });
+      const s = lib.screenTopic(t, { knownTopics, creators, sceneNames: library.sceneNames, favourites, wanted: wanted.has(t.id) });
       if (!s.ok) { verdict(s.reason); continue; }
       if (!data) {
         await pacer.wait();
@@ -654,7 +675,11 @@ async function scan(opts, { api, userData, config, incoming }) {
       const creator = lib.canonicalArtist(author);
       const artistInLibrary = s.artist || (library.creators.has(creator.toLowerCase()) ? creator : null);
       const favourite = s.favourite || live.favouriteIn([author], favourites);
-      fresh.push(makeCandidate({ t, s, author, artistInLibrary, favourite, hosts, scenes, first }, scoring));
+      const candidate = makeCandidate({ t, s, author, artistInLibrary, favourite, hosts, scenes, first, subtitleLanguages: post.subtitleLanguages }, scoring);
+      // The rule that needs the post's files (JAV VR: its subtitles) is judged on the candidate, as on a saved one.
+      const rule = lib.contentRuleBreak(candidate, wanted.has(t.id));
+      if (rule) { verdict(rule); continue; }
+      fresh.push(candidate);
       verdict('candidate');
       const replies = lib.replyNote(scenes);
       process.stderr.write(`✓ ${t.id} ${t.title.slice(0, 70)}${replies && ` (${replies})`}\n`);
@@ -669,8 +694,7 @@ async function scan(opts, { api, userData, config, incoming }) {
   const out = listPath(userData);
   let previous = [];
   try { previous = JSON.parse(fs.readFileSync(out, 'utf8')).candidates || []; } catch { /* first scan */ }
-  const done = fetchedScenes(incoming, userData);
-  const candidates = lib.mergeCandidates(previous, fresh, (id, video) => done.has(lib.fetchedKey(id, video)), turnedDown, scoring, favourites);
+  const candidates = mergeSaved(userData, state, previous, fresh, { turnedDown, scoring, favourites, incoming, wanted });
   writeScoutList(userData, { generatedAt: new Date().toISOString(), listed, judged, rejected, candidates });
 
   const gb = (c) => c.scenes.reduce((n, sc) => n + (sc.video.size || 0), 0) / 1e9;
@@ -698,6 +722,7 @@ async function addPicked(opts, { api, userData, config, incoming }) {
   const pacer = createPacer();
   const { library, knownTopics, turnedDown, favourites, scoring } = scoutContext(config, userData, incoming);
   const state = readScoutState(userData);
+  const wanted = wantedPosts(userData);
   const fresh = [];
   try {
     for (const id of opts.add) {
@@ -706,7 +731,7 @@ async function addPicked(opts, { api, userData, config, incoming }) {
       if (!data?.post_stream?.posts?.[0]) { console.log(`✗ ${id}: unreadable`); continue; }
       const t = lib.listedTopic(id, data);
       if (data.category_id !== lib.FREE_SCRIPTS_CATEGORY) { console.log(`✗ ${id} ${t.title}: not in Free Scripts`); continue; }
-      const s = lib.screenPick(t, { knownTopics, creators: [...library.creators], sceneNames: library.sceneNames, favourites });
+      const s = lib.screenPick(t, { knownTopics, creators: [...library.creators], sceneNames: library.sceneNames, favourites, wanted: wanted.has(id) });
       if (!s.ok) { console.log(`✗ ${id} ${t.title}: ${s.reason}`); continue; }
       let post;
       try { post = await judgePost(api, pacer, t, data, { vr: s.vr, libraryVideos: library.videos }); } catch (err) {
@@ -720,7 +745,11 @@ async function addPicked(opts, { api, userData, config, incoming }) {
       const creator = lib.canonicalArtist(author);
       const artistInLibrary = s.artist || (library.creators.has(creator.toLowerCase()) ? creator : null);
       const favourite = s.favourite || live.favouriteIn([author], favourites);
-      fresh.push(makeCandidate({ t, s, author, artistInLibrary, favourite, hosts, scenes, first, picked: true }, scoring));
+      const candidate = makeCandidate({ t, s, author, artistInLibrary, favourite, hosts, scenes, first, subtitleLanguages: post.subtitleLanguages, picked: true }, scoring);
+      // A pick is held to the rule that needs the post's files too (JAV VR: its subtitles).
+      const rule = lib.contentRuleBreak(candidate, wanted.has(id));
+      if (rule) { console.log(`✗ ${id} ${t.title}: ${rule}`); continue; }
+      fresh.push(candidate);
       lib.markTopic(state, id, 'candidate', Date.now(), lib.RULES_VERSION, lib.postInfo(t, data, post.replies));
       const kind = scenes.every((sc) => sc.packed) ? 'packed in archives' : lib.hasHandmadeTwist({ scenes }) ? 'hand-made twist' : 'no hand-made twist';
       const on = [...new Set(scenes.map((sc) => sc.video.host).filter(Boolean))].join('+');
@@ -733,8 +762,7 @@ async function addPicked(opts, { api, userData, config, incoming }) {
   const out = listPath(userData);
   let saved = { candidates: [] };
   try { saved = JSON.parse(fs.readFileSync(out, 'utf8')); } catch { /* no list yet */ }
-  const done = fetchedScenes(incoming, userData);
-  const candidates = lib.mergeCandidates(saved.candidates || [], fresh, (id, video) => done.has(lib.fetchedKey(id, video)), turnedDown, scoring, favourites);
+  const candidates = mergeSaved(userData, state, saved.candidates || [], fresh, { turnedDown, scoring, favourites, incoming, wanted });
   writeScoutList(userData, { ...saved, generatedAt: new Date().toISOString(), candidates });
   console.log(`\nAdded ${fresh.length} of ${opts.add.length}.${fresh.length ? ` Download them with: npm run eroscripts:scout -- --fetch --ids ${fresh.map((c) => c.id).join(',')}` : ''}`);
   return 0;
@@ -1263,7 +1291,8 @@ function wantedPosts(userData) {
 }
 
 /**
- * The saved list as a download queue (content-rule breaks dropped, `--ids` applied;
+ * The saved list as a download queue (content-rule breaks dropped, a post swiped right or wanted kept where the
+ * rule lets it: lib.contentRuleBreak; `--ids` applied;
  * `--auto`: only posts swiped right or wanted on the Creators site, wantedPosts and
  * lib.autoFetchPick), checked again against the
  * library as it is now (lib.notYetHeld). Without `--slr` its SexLikeReal scenes are left out (lib.leaveOutSlr):
@@ -1274,15 +1303,15 @@ function savedQueue(opts, { userData, config, incoming }) {
   if (!fs.existsSync(file)) throw new Error(`No scout list at ${file}; run npm run eroscripts:scout first.`);
   const { favourites, scoring } = live.scoutPreferences(config);
   const candidates = JSON.parse(fs.readFileSync(file, 'utf8')).candidates.map((c) => lib.withCurrentFavourite(c, favourites));
+  const wanted = wantedPosts(userData);
   const breaks = {};
   for (const c of candidates) {
-    const rule = lib.contentRuleBreak(c);
+    const rule = lib.contentRuleBreak(c, wanted.has(c.id));
     if (rule) breaks[rule] = (breaks[rule] || 0) + 1;
   }
   const dropped = Object.values(breaks).reduce((n, k) => n + k, 0);
   if (dropped) console.log(`Dropped ${dropped} waiting posts that break the content rules ${JSON.stringify(breaks)}`);
-  const wanted = opts.auto ? wantedPosts(userData) : new Set();
-  const picked = lib.downloadQueue(candidates, scoring, favourites)
+  const picked = lib.downloadQueue(candidates, scoring, favourites, wanted)
     .filter((c) => (!opts.ids || opts.ids.has(c.id)) && (!opts.auto || lib.autoFetchPick(c, wanted)));
   const { library, knownTopics, turnedDown } = scoutContext(config, userData, incoming);
   const ownTopics = new Set();
@@ -1607,10 +1636,10 @@ function status({ userData, config, incoming }) {
   let saved = [];
   try { saved = JSON.parse(fs.readFileSync(path.join(userData, 'eroscripts-scout.json'), 'utf8')).candidates || []; } catch { /* no list yet */ }
   const done = fetchedScenes(incoming, userData);
-  const candidates = lib.downloadQueue(saved, scoring, favourites).filter((c) => c.scenes.some((sc) => !done.has(lib.fetchedKey(c.id, sc.video.name))));
+  const wanted = wantedPosts(userData);
+  const candidates = lib.downloadQueue(saved, scoring, favourites, wanted).filter((c) => c.scenes.some((sc) => !done.has(lib.fetchedKey(c.id, sc.video.name))));
   let daily = null;
   try { daily = JSON.parse(fs.readFileSync(path.join(userData, DAILY_FILE), 'utf8')); } catch { /* no daily run yet */ }
-  const wanted = wantedPosts(userData);
   for (const line of lib.scoutStatus(state, { candidates, scoring, wanted, daily })) console.log(line);
   return 0;
 }

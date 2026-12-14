@@ -19,8 +19,8 @@
 // `slrScout` and `pmvhavenScout` are read by Rust only); change them there: the ratings thresholds, the underage
 // screener, DISK, the VR / flat caps, FAVOURITES, RANKING,
 // TAG_SCORE_GROUPS (whose tag lists MUSIC_TAGS, POV_TAGS, MONSTER_TAGS,
-// FEET_TAGS and FFM_TAGS are), ANIMATION_TAGS and the screening values
-// (EXCLUDED_TEXT's words, BLOCKED_CREATORS, BLOCKED_TAGS, BLOCKED_TITLE's
+// FEET_TAGS and FFM_TAGS are), ANIMATION_TAGS, the JAV VR rule (JAV_TAGS, JAV_TITLE, JAV_VR_KEEP)
+// and the screening values (EXCLUDED_TEXT's words, BLOCKED_CREATORS, BLOCKED_TAGS, BLOCKED_TITLE's
 // words, FURRY_TAGS, SFW_TAGS, MIN_VIDEO_MS).
 // The server keeps its own copy of the library values it needs that aren't in the JSON
 // (artist aliases and playlists, score bands, smart playlists, auto categories and collections:
@@ -159,6 +159,27 @@ export const POV_TAGS = new Set(groupTags('POV'));
 export const POV_TITLE = /(?<![\p{L}\p{N}])pov(?![\p{L}\p{N}])/iu;
 export const NON_POV_TAGS = new Set(['non-pov', 'no-pov', 'not-pov']);
 export const COMPILATION_TITLE = /(?<![\p{L}\p{N}])compilations?(?![\p{L}\p{N}])/iu;
+
+// ── Discovery: JAV VR ───────────────────────────────────────────────────
+
+/**
+ * JAV VR is turned down unless it has a creampie and English subtitles (user, 2026-12-14: "remove
+ * the density of JAV VR cards; lots of them have part 1-2-3 … we only care about those which have
+ * a creampie + English subtitles"). Values in content-preferences.json (`javVr`); the rule is
+ * isJavVr / javVrOut in scripts/eroscripts-scout-lib.mjs. A live-action VR post is JAV VR with a
+ * JAV_TAGS tag (`tags`: `jav`, and `jav-vr`, the forum's own tag, which 171 of the 180 JAV VR
+ * posts waiting on 2026-12-14 carried, 84 of them without `jav`) or a JAV code in its title
+ * (JAV_TITLE, any of `titleCodes`, whole tokens, any case: FC2 numbers, VR studio codes such as
+ * `SIVR-204`, `3dsvr-1786`, `URVRSP-496`, `VRKM-625`, and the general `ABP-554`, which needs its
+ * hyphen and leaves out encode words and years: `VR-180`, `MKX-200`, `SLR-2023`). `japanese`,
+ * `asian` and `censored` aren't signs: Western studios' scenes with Asian performers and censored
+ * hentai carry them. JAV_VR_KEEP (`keep`): what a JAV VR post needs to stay, a tag of the
+ * TAG_SCORE_GROUPS group `tagGroup` and subtitles in `subtitleLanguage` (a SUBTITLE_LANGUAGES code).
+ * Flat JAV is untouched (its tag scores and SUBTITLE_OFFSET_TAGS rank it).
+ */
+export const JAV_TAGS = new Set(data.javVr.tags);
+export const JAV_TITLE = new RegExp(`(?<![a-z0-9])(?:${data.javVr.titleCodes.join('|')})(?![a-z0-9])`, 'i');
+export const JAV_VR_KEEP = data.javVr.keep;
 
 // ── Discovery: ranking ──────────────────────────────────────────────────
 

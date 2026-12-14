@@ -251,7 +251,7 @@ function namingContext(config, userData, incoming) {
 function saveList(userData, fresh, done, { top, listed = 0, judged = 0, rejected = {}, scoring = {}, favourites }) {
   let previous = [];
   try { previous = JSON.parse(fs.readFileSync(listPath(userData), 'utf8')).candidates || []; } catch { /* first scan */ }
-  const candidates = lib.mergeCandidates(previous, fresh, (id) => done.has(lib.fetchedKey(id)), scoring, favourites);
+  const candidates = lib.mergeCandidates(previous, fresh, (id) => done.has(lib.fetchedKey(id)), scoring, favourites, readSwipesFile(userData).wanted);
   fs.writeFileSync(listPath(userData), JSON.stringify({ generatedAt: new Date().toISOString(), listed, judged, rejected, candidates }, null, 1));
   const freshIds = new Set(fresh.map((c) => c.id));
   const mins = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
@@ -475,15 +475,16 @@ async function fetchAll(opts, { userData, config, incoming }) {
   const { favourites, scoring } = live.scoutPreferences(config);
   const candidates = JSON.parse(fs.readFileSync(listPath(userData), 'utf8')).candidates.map((c) => lib.withCurrentFavourite(c, favourites));
   const byScore = (a, b) => scout.candidateScore(b, scoring) - scout.candidateScore(a, scoring);
+  const swiped = readSwipesFile(userData).wanted;
   const breaks = {};
   for (const c of candidates) {
-    const rule = scout.contentRuleBreak(c);
+    const rule = scout.contentRuleBreak(c, swiped.has(String(c.id)));
     if (rule) breaks[rule] = (breaks[rule] || 0) + 1;
   }
   const dropped = Object.values(breaks).reduce((n, k) => n + k, 0);
   if (dropped) console.log(`Dropped ${dropped} waiting videos that break the content rules ${JSON.stringify(breaks)}`);
   // Without --ids, only what the user swiped right in the deck.
-  const { wanted } = opts.ids ? { wanted: new Set() } : readSwipesFile(userData);
+  const wanted = opts.ids ? new Set() : swiped;
   if (!opts.ids) {
     const waiting = candidates.filter((c) => wanted.has(String(c.id))).length;
     console.log(`Swiped right in npm run scout:report: ${wanted.size} FapTap videos, ${waiting} of them on the list (${path.join(userData, lib.SWIPES_FILE)})`);
@@ -492,7 +493,7 @@ async function fetchAll(opts, { userData, config, incoming }) {
       return 0;
     }
   }
-  const queue = candidates.filter(lib.stillWanted).filter((c) => lib.fetchPick(c, { ids: opts.ids, wanted })).sort(byScore);
+  const queue = candidates.filter((c) => lib.stillWanted(c, swiped.has(String(c.id)))).filter((c) => lib.fetchPick(c, { ids: opts.ids, wanted })).sort(byScore);
   console.log(`Queue: ${queue.length} videos → ${incoming}`);
   if (opts.dryRun) {
     for (const c of queue) console.log(`  ${c.id} ${c.quality}p ${c.title}`);
