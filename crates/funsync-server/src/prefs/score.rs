@@ -166,6 +166,8 @@ pub(super) struct Scene<'a> {
     pub favourite: bool,
     /// A subtitle file sits next to the video.
     pub subtitles: bool,
+    /// Its length in seconds (`durationCache`), when known.
+    pub length_s: Option<f64>,
 }
 
 /// `candidateScore`: RANKING plus the tag scores and the subtitles part, two decimals.
@@ -177,6 +179,14 @@ pub(super) fn candidate_score(c: &Scene, eff: &HashMap<String, f64>, favourite_s
     let hentai_only =
         has("flatHentaiTags") && !has("threeDTags") && !RULES.three_d.is_match(c.title);
     let on = |b: bool, x: f64| if b { x } else { 0.0 };
+    let pmv = c
+        .tags
+        .iter()
+        .any(|t| strs(&RULES.prefs["pmv"]["tags"]).contains(t))
+        || RULES.pmv_title.is_match(c.title);
+    let long = c
+        .length_s
+        .is_some_and(|s| s > ranking("longVrMinutes") * 60.0);
     let score = on(c.vr, ranking("vr"))
         + on(
             c.artist_in_library || c.favourite,
@@ -186,6 +196,8 @@ pub(super) fn candidate_score(c: &Scene, eff: &HashMap<String, f64>, favourite_s
         + on(c.handmade_twist, ranking("multiAxis"))
         + ranking("likesMax").min(c.likes / ranking("likesPer"))
         - on(hentai_only, ranking("hentaiOnly"))
+        + on(c.vr && pmv, ranking("vrPmv"))
+        - on(c.vr && long, ranking("longVr"))
         + tag_score_sum(&c.tags, c.title, eff)
         + subtitle_score(&c.tags, c.subtitles, eff);
     (score * 100.0).round() / 100.0
@@ -241,6 +253,7 @@ pub(super) fn preference_scores(lib: &mut Library, cx: &Ctx) {
                     .is_some_and(|a| counts[a.as_str()] >= min_videos),
             favourite,
             subtitles: !v.subtitles.is_empty(),
+            length_s: l["durationCache"][&v.path].as_f64().filter(|s| *s > 0.0),
         };
         scores.insert(
             v.path.clone(),
@@ -367,6 +380,36 @@ mod tests {
             0.0,
             "3D in the title"
         );
+    }
+
+    #[test]
+    fn vr_pmvs_rank_up_and_long_vr_down() {
+        let eff = effective_tag_scores(&json!({}));
+        let score = |title: &str, vr: bool, length_s: Option<f64>| {
+            let s = Scene {
+                title,
+                vr,
+                length_s,
+                ..Default::default()
+            };
+            candidate_score(&s, &eff, 5.0)
+        };
+        assert_eq!(score("Miss Lexa - Cock Hero 3", true, Some(900.0)), 7.0);
+        assert_eq!(score("Hypno_PMV_180_LR", true, None), 7.0);
+        assert_eq!(score("Hypno PMV", false, None), 0.0, "flat PMVs as before");
+        assert_eq!(score("PMVision", true, None), 3.0, "whole words");
+        assert_eq!(score("Scene", true, Some(1801.0)), -1.0);
+        assert_eq!(
+            score("Scene", true, Some(1800.0)),
+            3.0,
+            "30 minutes is not over"
+        );
+        assert_eq!(
+            score("Scene", false, Some(3600.0)),
+            0.0,
+            "long flat as before"
+        );
+        assert_eq!(score("A PMV", true, Some(2400.0)), 3.0, "both");
     }
 
     // The same cases as tests/unit/preference-score-subtitles.test.js and

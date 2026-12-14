@@ -355,6 +355,8 @@ async fn tag_scores(State(st): State<Arc<AppState>>) -> Json<Value> {
             "multiAxis": r["multiAxis"], "vr": r["vr"], "artistInLibrary": r["artistInLibrary"],
             "favouriteArtist": r["favouriteArtist"], "likes": r["likesMax"],
             "hentaiOnly": -r["hentaiOnly"].as_f64().unwrap_or(0.0),
+            "vrPmv": r["vrPmv"],
+            "longVr": -r["longVr"].as_f64().unwrap_or(0.0), "longVrMinutes": r["longVrMinutes"],
         },
     }))
 }

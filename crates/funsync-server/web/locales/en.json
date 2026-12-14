@@ -104,7 +104,9 @@
         "artistInLibrary": "Known artist {score}",
         "favouriteArtist": "Favourite artist {score}",
         "likes": "Likes up to {score}",
-        "hentaiOnly": "2D hentai only {score}"
+        "hentaiOnly": "2D hentai only {score}",
+        "vrPmv": "VR PMV {score}",
+        "longVr": "VR over {minutes} min {score}"
       }
     },
     "artists": {

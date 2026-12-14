@@ -154,6 +154,7 @@ impl Scoring {
                 likes: post.likes as f64,
                 // The post's files aren't read here; its `subtitles` tag counts.
                 subtitles: false,
+                ..Default::default()
             },
             self.likes_per,
         ) + 0.0
