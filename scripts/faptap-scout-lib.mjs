@@ -423,6 +423,8 @@ export function toCandidate(video, screen, scoring = {}) {
     favourite: screen.favourite || null,
     picked: !!screen.picked,
     thumbnail: thumbnailUrl(video),
+    // The deck's recent-years window leaves undated cards out; FapTap's unknown date is year 1.
+    date: /^(19|2\d)\d\d-/.test(video.created_at || '') ? video.created_at : null,
   };
   return { ...c, score: candidateScore(c, scoring) };
 }
