@@ -1,15 +1,19 @@
-//! Preview frames for the swipe deck's SLR scene cards: after a scan, three JPEGs per scene
-//! at 25, 50 and 75 % of SLR's free trailer (`trailerEncodings` in the scene details the scan
+//! Preview frames for the swipe deck's SLR scene cards: after a scan, five JPEGs per scene
+//! at 10, 25, 50, 75 and 90 % of SLR's free trailer (POINTS; with its cover that is more than
+//! the four pictures the deck deals a card at, scout_report::deck::MIN_PICTURES, even when a
+//! frame repeats; until 2026-12-14 three, and a scene with those gets only the two it lacks),
+//! from the trailer (`trailerEncodings` in the scene details the scan
 //! reads anyway, else the `videoPreview` clip; never the full video, which counts against the
 //! weekly download quota), at most MAX_WIDTH wide, one eye for stereo VR (side-by-side and
 //! fisheye: the left half; top-bottom: the top half; mono and flat: the whole frame), into
-//! `<userData>/scout-frames/slr/<id>/{25,50,75}.jpg` (temp file + rename). ffmpeg seeks the
+//! `<userData>/scout-frames/slr/<id>/{10,25,50,75,90}.jpg` (temp file + rename). ffmpeg seeks the
 //! input, so a frame reads a few MB of the trailer. The scene records `frames` (kept across
 //! runs while a file is on disk) or, when no frame came out, `framesFailed`, tried again
 //! after RETRY_DAYS. A blank frame (one colour: a fade, an empty title card) is taken again a
 //! little later, then earlier, and left out when all three are blank (the EroScripts frames'
 //! rule, scripts/scout-frames.mjs). At most `--frames N` scenes a run (default
-//! DEFAULT_PER_SCAN), highest score first, paced; scenes the deck doesn't show are left out
+//! DEFAULT_PER_SCAN), those without frames first, then those short of POINTS, each highest
+//! score first, paced; scenes the deck doesn't show are left out
 //! (downloaded, swiped, or brought by a waiting EroScripts post, which shows its own frames).
 //! scout-report serves the files and adds them to the cards' images.
 
@@ -27,14 +31,16 @@ use video_tags::timefmt;
 
 /// `<userData>/scout-frames/<source>/<id>/` (shared with the EroScripts scout).
 pub const DIR: &str = "scout-frames";
-/// Scenes given frames per scan unless `--frames N` says otherwise.
-pub const DEFAULT_PER_SCAN: usize = 100;
+/// Scenes given frames per scan unless `--frames N` says otherwise (the scan runs once a
+/// week: enough for every scene the SLR tab holds, so none waits weeks for its pictures).
+pub const DEFAULT_PER_SCAN: usize = 300;
 /// A scene whose frames failed is tried again after this many days.
 pub const RETRY_DAYS: u64 = 7;
 /// Widest frame kept, in pixels (one eye).
 pub const MAX_WIDTH: u64 = 1280;
-/// Where in the trailer the frames are taken, in percent of its length.
-pub const POINTS: [u32; 3] = [25, 50, 75];
+/// Where in the trailer the frames are taken, in percent of its length (the EroScripts
+/// frames' points, scripts/scout-frames.mjs FRAME_POINTS).
+pub const POINTS: [u32; 5] = [10, 25, 50, 75, 90];
 /// A JPEG this small for its size is one colour: nothing to see. A black 1280×720 frame is
 /// ~0.006 bytes a pixel, real frames 0.03 and up (scripts/scout-frames.mjs BLANK_BYTES_PER_PIXEL).
 pub const BLANK_BYTES_PER_PIXEL: f64 = 0.012;
@@ -47,12 +53,20 @@ const NET_TIMEOUT_US: &str = "20000000";
 /// A whole ffmpeg / ffprobe run is killed after this long.
 const RUN_DEADLINE: Duration = Duration::from_secs(60);
 
-/// A scene's frames in slr-scout.json: `{at, source, files}` (`source`: `slr: <file name>`).
+/// A scene's frames in slr-scout.json: `{at, source, files, wanted}` (`source`:
+/// `slr: <file name>`; `wanted`: how many frames the pass was after, none on a record from
+/// before 2026-12-14, when a scene got three).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Frames {
     pub at: String,
     pub source: String,
     pub files: Vec<String>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub wanted: usize,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 /// Why a scene has no frames: `{at, reason}`.
@@ -272,8 +286,8 @@ pub fn is_blank(b: &[u8]) -> bool {
 }
 
 /// The frames of `trailer` into `dir` (each through a temp file; a blank one taken again
-/// BLANK_RETRY_SHIFTS % later, then earlier); the names of the files made, in POINTS order,
-/// or why none was.
+/// BLANK_RETRY_SHIFTS % later, then earlier), except those `dir` holds already; the names of
+/// the scene's frame files, in POINTS order, or why there is none.
 pub fn take(media: &dyn Media, dir: &Path, trailer: &Trailer) -> Result<Vec<String>, String> {
     let length = media.duration(&trailer.url)?;
     fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -281,6 +295,10 @@ pub fn take(media: &dyn Media, dir: &Path, trailer: &Trailer) -> Result<Vec<Stri
     let mut why = String::new();
     for p in POINTS {
         let name = format!("{p}.jpg");
+        if dir.join(&name).is_file() {
+            files.push(name);
+            continue;
+        }
         let tmp = dir.join(format!(".{p}.part.jpg"));
         for shift in [0].into_iter().chain(BLANK_RETRY_SHIFTS) {
             let at = length * (f64::from(p) + f64::from(shift)) / 100.0;
@@ -368,10 +386,13 @@ pub struct Outcome {
     pub left: usize,
 }
 
-/// One frames pass over `scenes` (highest score first): each scene with no frames, not
-/// downloaded, not in `skip` (swiped or covered) and no failure in the last RETRY_DAYS gets
-/// frames from its trailer in `trailers`, at most `limit` scenes, one trailer per `pacer`
-/// turn. A scene without a trailer fails at once (no request). Progress goes to `log`.
+/// One frames pass over `scenes` (highest score first): first each scene with no frames (and
+/// no failure in the last RETRY_DAYS), then each with fewer than POINTS frames (one read for
+/// fewer, a record from before 2026-12-14, at once; one that came out short after
+/// RETRY_DAYS), gets them from its trailer in `trailers`, less the frames it has. Not the
+/// scenes downloaded or in `skip` (swiped or covered); at most `limit` scenes, one trailer
+/// per `pacer` turn. A scene without frames and without a trailer fails at once (no
+/// request). Progress goes to `log`.
 #[allow(clippy::too_many_arguments)]
 pub fn pass(
     media: &dyn Media,
@@ -391,46 +412,80 @@ pub fn pass(
     let at = timefmt::iso_utc(now);
     let mut out = Outcome::default();
     let mut tried = 0;
-    for s in scenes.iter_mut() {
-        let due = s.frames.is_none()
-            && s.fetched_at.is_none()
-            && !skip.contains(&s.id)
-            && s.frames_failed
-                .as_ref()
-                .is_none_or(|f| f.at.as_str() < cutoff.as_str());
-        if !due {
-            continue;
-        }
-        let result = match trailers.get(&s.id) {
-            None => Err("no free trailer".to_string()),
-            Some(_) if tried == limit => {
-                out.left += 1;
+    for more in [false, true] {
+        for s in scenes.iter_mut() {
+            let due = s.fetched_at.is_none()
+                && !skip.contains(&s.id)
+                && match &s.frames {
+                    None => {
+                        !more
+                            && s.frames_failed
+                                .as_ref()
+                                .is_none_or(|f| f.at.as_str() < cutoff.as_str())
+                    }
+                    Some(f) => {
+                        more && f.files.len() < POINTS.len()
+                            && (f.wanted < POINTS.len() || f.at.as_str() < cutoff.as_str())
+                    }
+                };
+            if !due {
                 continue;
             }
-            Some(t) => {
-                tried += 1;
-                pacer.wait();
-                take(media, &scene_dir(user_data, s.id), t).map(|files| (t, files))
-            }
-        };
-        match result {
-            Ok((t, files)) => {
-                let _ = writeln!(log, "  frames {}: {} from {}", s.id, files.len(), t.name);
-                s.frames = Some(Frames {
-                    at: at.clone(),
-                    source: format!("slr: {}", t.name),
-                    files,
-                });
-                s.frames_failed = None;
-                out.made += 1;
-            }
-            Err(reason) => {
-                let _ = writeln!(log, "  frames {}: none ({reason})", s.id);
-                s.frames_failed = Some(FramesFailed {
-                    at: at.clone(),
-                    reason,
-                });
-                out.failed += 1;
+            let had = s.frames.as_ref().map_or(0, |f| f.files.len());
+            let result = match trailers.get(&s.id) {
+                // It keeps the frames it has.
+                None if more => continue,
+                None => Err("no free trailer".to_string()),
+                Some(_) if tried == limit => {
+                    out.left += 1;
+                    continue;
+                }
+                Some(t) => {
+                    tried += 1;
+                    pacer.wait();
+                    take(media, &scene_dir(user_data, s.id), t).map(|files| (t, files))
+                }
+            };
+            match result {
+                Ok((t, files)) => {
+                    let before = if had > 0 {
+                        format!(" ({had} from before)")
+                    } else {
+                        String::new()
+                    };
+                    let _ = writeln!(
+                        log,
+                        "  frames {}: {} from {}{before}",
+                        s.id,
+                        files.len(),
+                        t.name
+                    );
+                    s.frames = Some(Frames {
+                        at: at.clone(),
+                        source: format!("slr: {}", t.name),
+                        files,
+                        wanted: POINTS.len(),
+                    });
+                    s.frames_failed = None;
+                    out.made += 1;
+                }
+                Err(reason) => {
+                    let _ = writeln!(log, "  frames {}: none ({reason})", s.id);
+                    match &mut s.frames {
+                        // The trailer can't be read now: its frames stay, the next try waits.
+                        Some(f) => {
+                            f.at = at.clone();
+                            f.wanted = POINTS.len();
+                        }
+                        None => {
+                            s.frames_failed = Some(FramesFailed {
+                                at: at.clone(),
+                                reason,
+                            });
+                        }
+                    }
+                    out.failed += 1;
+                }
             }
         }
     }
@@ -573,10 +628,10 @@ mod tests {
         let media = FakeMedia::default();
         // 25 % (30 s) is blank, so 30 % (36 s) is taken; 50 % (60 s) too, so 55 % (66 s).
         let files = take(&media, &dir.join("1"), &trailer_for("https://cdn/fade.mp4")).unwrap();
-        assert_eq!(files, ["25.jpg", "50.jpg", "75.jpg"]);
+        assert_eq!(files, FIVE);
         assert_eq!(
             media.grabs.borrow().iter().map(|g| g.1).collect::<Vec<_>>(),
-            [30.0, 36.0, 60.0, 66.0, 90.0]
+            [12.0, 30.0, 36.0, 60.0, 66.0, 90.0, 108.0]
         );
         assert_eq!(
             fs::read_to_string(dir.join("1/25.jpg")).unwrap(),
@@ -606,15 +661,18 @@ mod tests {
         }
     }
 
+    /// A scene's frame files, in POINTS order.
+    const FIVE: [&str; 5] = ["10.jpg", "25.jpg", "50.jpg", "75.jpg", "90.jpg"];
+
     #[test]
-    fn takes_three_frames_through_temp_files() {
+    fn takes_five_frames_through_temp_files() {
         let dir = temp_dir("take");
         let media = FakeMedia::default();
         let files = take(&media, &dir.join("7"), &trailer_for("https://cdn/7.mp4")).unwrap();
-        assert_eq!(files, ["25.jpg", "50.jpg", "75.jpg"]);
+        assert_eq!(files, FIVE);
         assert_eq!(
             media.grabs.borrow().iter().map(|g| g.1).collect::<Vec<_>>(),
-            [30.0, 60.0, 90.0]
+            [12.0, 30.0, 60.0, 90.0, 108.0]
         );
         assert_eq!(
             fs::read_to_string(dir.join("7/50.jpg")).unwrap(),
@@ -625,10 +683,10 @@ mod tests {
             .map(|e| e.unwrap().file_name().into_string().unwrap())
             .collect();
         names.sort();
-        assert_eq!(names, ["25.jpg", "50.jpg", "75.jpg"]);
-        // One frame failing leaves the other two.
+        assert_eq!(names, FIVE);
+        // One frame failing leaves the others.
         let files = take(&media, &dir.join("8"), &trailer_for("https://cdn/half.mp4")).unwrap();
-        assert_eq!(files, ["25.jpg", "75.jpg"]);
+        assert_eq!(files, ["10.jpg", "25.jpg", "75.jpg", "90.jpg"]);
         assert!(!dir.join("8/50.jpg").exists() && !dir.join("8/.50.part.jpg").exists());
         // A refused trailer: no frame, no folder.
         let e = take(&media, &dir.join("9"), &trailer_for("https://cdn/403.mp4")).unwrap_err();
@@ -656,9 +714,10 @@ mod tests {
         let kept = Frames {
             at: day(2),
             source: "slr: old.mp4".into(),
-            files: vec!["25.jpg".into()],
+            files: FIVE.map(String::from).to_vec(),
+            wanted: POINTS.len(),
         };
-        scenes[4].frames = Some(kept.clone()); // 5: has frames
+        scenes[4].frames = Some(kept.clone()); // 5: has its frames
         let trailers: HashMap<u64, Trailer> = [1, 2, 3, 4, 5, 6, 8]
             .into_iter()
             .map(|id| (id, trailer_for(&format!("https://cdn/{id}.mp4"))))
@@ -690,9 +749,9 @@ mod tests {
         let f = scenes[0].frames.as_ref().unwrap();
         assert_eq!(
             (f.at.as_str(), f.source.as_str(), f.files.len()),
-            (timefmt::iso_utc(now).as_str(), "slr: 1.mp4", 3)
+            (timefmt::iso_utc(now).as_str(), "slr: 1.mp4", POINTS.len())
         );
-        assert!(ud.join("scout-frames/slr/1/75.jpg").is_file());
+        assert!(ud.join("scout-frames/slr/1/90.jpg").is_file());
         assert!(scenes[1].frames.is_none() && scenes[1].frames_failed.is_none());
         assert_eq!(scenes[2].frames_failed.as_ref().unwrap().at, day(3));
         let failed = scenes[3].frames_failed.as_ref().unwrap();
@@ -709,7 +768,7 @@ mod tests {
         assert!(
             String::from_utf8(log)
                 .unwrap()
-                .contains("frames 1: 3 from 1.mp4")
+                .contains("frames 1: 5 from 1.mp4")
         );
 
         // A success clears an old failure.
@@ -730,6 +789,89 @@ mod tests {
         );
         assert_eq!(out.made, 1);
         assert!(scenes[7].frames.is_some() && scenes[7].frames_failed.is_none());
+        let _ = fs::remove_dir_all(&ud);
+    }
+
+    #[test]
+    fn a_scene_with_the_three_frames_of_before_gets_the_two_it_lacks() {
+        let ud = temp_dir("more");
+        let media = FakeMedia::default();
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_794_700_000);
+        let day = |d: u64| timefmt::iso_utc(now - Duration::from_secs(d * 86_400));
+        let old = |at: String, wanted: usize| Frames {
+            at,
+            source: "slr: old.mp4".into(),
+            files: ["25.jpg", "50.jpg", "75.jpg"].map(String::from).to_vec(),
+            wanted,
+        };
+        let mut scenes: Vec<Scene> = (1..=4).map(scene).collect();
+        // 1: three frames from before a scene got five, made yesterday; 2: none yet; 3: read
+        // for five two days ago and short; 4: the same, eight days ago.
+        scenes[0].frames = Some(old(day(1), 0));
+        scenes[2].frames = Some(old(day(2), POINTS.len()));
+        scenes[3].frames = Some(old(day(8), POINTS.len()));
+        for id in [1, 3, 4] {
+            let dir = scene_dir(&ud, id);
+            fs::create_dir_all(&dir).unwrap();
+            for name in ["25.jpg", "50.jpg", "75.jpg"] {
+                fs::write(dir.join(name), b"old").unwrap();
+            }
+        }
+        let trailers: HashMap<u64, Trailer> = (1..=4)
+            .map(|id| (id, trailer_for(&format!("https://cdn/{id}.mp4"))))
+            .collect();
+        let mut log = Vec::new();
+        let out = pass(
+            &media,
+            &ud,
+            &mut scenes,
+            &trailers,
+            &HashSet::new(),
+            10,
+            &mut Pacer::new(Duration::ZERO),
+            now,
+            &mut log,
+        );
+        assert_eq!(out.made, 3);
+        // The scene without frames goes first; then only the points 1 and 4 lack are read.
+        let grabs: Vec<(String, f64)> = media
+            .grabs
+            .borrow()
+            .iter()
+            .map(|g| (g.0.replace("https://cdn/", ""), g.1))
+            .collect();
+        let read = |name: &str, at: &[f64]| -> Vec<(String, f64)> {
+            at.iter().map(|t| (name.to_string(), *t)).collect()
+        };
+        assert_eq!(
+            grabs,
+            [
+                read("2.mp4", &[12.0, 30.0, 60.0, 90.0, 108.0]),
+                read("1.mp4", &[12.0, 108.0]),
+                read("4.mp4", &[12.0, 108.0])
+            ]
+            .concat()
+        );
+        let f = scenes[0].frames.as_ref().unwrap();
+        assert_eq!(
+            (f.files.as_slice(), f.wanted),
+            (&FIVE.map(String::from)[..], 5)
+        );
+        assert_eq!(fs::read(scene_dir(&ud, 1).join("50.jpg")).unwrap(), b"old");
+        assert_eq!(scenes[2].frames, Some(old(day(2), POINTS.len())));
+        assert!(
+            String::from_utf8(log)
+                .unwrap()
+                .contains("frames 1: 5 from 1.mp4 (3 from before)")
+        );
+        // A record from before reads as it was written.
+        let parsed: Frames =
+            serde_json::from_value(json!({"at": "t", "source": "s", "files": ["25.jpg"]})).unwrap();
+        assert_eq!(parsed.wanted, 0);
+        assert_eq!(
+            serde_json::to_value(&parsed).unwrap(),
+            json!({"at": "t", "source": "s", "files": ["25.jpg"]})
+        );
         let _ = fs::remove_dir_all(&ud);
     }
 
@@ -760,6 +902,7 @@ mod tests {
             at: "2026-11-14T00:00:00.000Z".into(),
             source: "slr: x.mp4".into(),
             files: files.iter().map(|f| f.to_string()).collect(),
+            wanted: 0,
         };
         let mut old: Vec<Scene> = (1..=3).map(scene).collect();
         old[0].frames = Some(frames(&["25.jpg", "50.jpg"]));
@@ -837,10 +980,7 @@ mod tests {
             crop: Crop::Left,
         };
         let out = dir.join("frames");
-        assert_eq!(
-            take(&Ffmpeg, &out, &t).unwrap(),
-            ["25.jpg", "50.jpg", "75.jpg"]
-        );
+        assert_eq!(take(&Ffmpeg, &out, &t).unwrap(), FIVE);
         // The left half (1360 px) scaled to 1280 px wide.
         assert_eq!(dimensions(&out.join("50.jpg")), "1280x302");
         let top = Trailer {

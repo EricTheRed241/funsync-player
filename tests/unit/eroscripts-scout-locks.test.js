@@ -101,7 +101,7 @@ describe('eroscripts:scout with other runs going', () => {
     expect(r.code).toBe(0);
     expect(r.out).toMatch(/took in 2 records from the scan state and 1 frames folders without a record/);
     // 102 (swiped right) and 103 (swiped left) aren't taken; 101 is, and has no free source (an archive).
-    expect(r.out).toMatch(/Frames: 1 unswiped waiting posts show fewer than 3 images/);
+    expect(r.out).toMatch(/Frames: 1 unswiped waiting posts to read \(1 whose card is short of the deck's 4 pictures/);
     expect(r.out).toMatch(/skipped, no free source: archive 1/);
     const made = read(ud, FRAMES_FILE);
     expect(made.version).toBe(1);

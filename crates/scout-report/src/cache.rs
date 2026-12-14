@@ -2,8 +2,11 @@
 //! only what changed. Each userData file is held parsed with its stamp (size, modification
 //! time, inode): a request stats them all and reads again only those whose stamp moved (a
 //! swipe rewrites its swipes file, a scan the scout's file). Each tab's scored, sorted deck
-//! (crate::deck::build) is kept until one of its inputs changes; the seed, the years window and
-//! `exclude` are applied per request (crate::deck::Deck::dealt).
+//! (crate::deck::build) with its cards' pictures (crate::deck::picture: which frame and creator
+//! picture files are on disk is looked up then, and again when a file it comes from changes:
+//! a scout writes its frames before the record that lists them) is kept until one of its
+//! inputs changes; the seed, the years window and `exclude` are applied per request
+//! (crate::deck::Deck::dealt).
 //!
 //! Which posts are in the library (crate::library::topic_videos) walks the library sources,
 //! a slow external drive: it is taken once (the first request waits for it), then taken again
@@ -118,15 +121,14 @@ struct Inputs {
 
 /// What a deck request deals from.
 pub struct Snapshot {
-    /// The tab's every card in score order (crate::deck::build).
+    /// The tab's cards with MIN_PICTURES pictures, in score order, with their pictures
+    /// (crate::deck::build, crate::deck::picture).
     pub deck: Arc<Deck>,
     pub files: Files,
     /// eroscripts-scout-frames.json.
     pub frames: Arc<Value>,
     pub hosts: Arc<Hosts>,
     pub rejected: Arc<Rejected>,
-    /// deck-picture-checks.json: applied to the dealt cards' pictures, not the built deck.
-    pub checks: Arc<Checks>,
     /// Every input's problems, in the order the files are read.
     pub problems: Vec<String>,
 }
@@ -209,6 +211,7 @@ pub fn snapshot(user_data: &Path, stack: Stack) -> Snapshot {
         .flatten()
         .cloned(),
     );
+    generations.extend([made.generation, checks.generation]);
     let (frames, hosts, rejected, checks) = (
         made.value.clone(),
         hosts.value.clone(),
@@ -218,7 +221,10 @@ pub fn snapshot(user_data: &Path, stack: Stack) -> Snapshot {
     let deck = match i.decks.get(&stack) {
         Some((built_from, deck)) if *built_from == generations => deck.clone(),
         _ => {
-            let deck = Arc::new(deck::build(&files, stack));
+            let mut deck = deck::build(&files, stack);
+            let rule = (deck::MIN_PICTURES, deck::MAX_IMAGES);
+            deck::picture(&mut deck, user_data, &files, &frames, &checks, rule);
+            let deck = Arc::new(deck);
             i.decks.insert(stack, (generations, deck.clone()));
             deck
         }
@@ -229,7 +235,6 @@ pub fn snapshot(user_data: &Path, stack: Stack) -> Snapshot {
         frames,
         hosts,
         rejected,
-        checks,
         problems,
     }
 }
@@ -338,6 +343,14 @@ mod tests {
                 .map(deck::DeckCard::key)
                 .collect::<Vec<_>>()
         };
+        // Every card with the pictures a deal takes (deck::MIN_PICTURES).
+        let pics = |tag: &str| {
+            (0..deck::MIN_PICTURES)
+                .map(|n| format!("https://x/{tag}-{n}.jpg"))
+                .collect::<Vec<_>>()
+        };
+        let state = json!({"topics": {"1": {"images": pics("1")}, "2": {"images": pics("2")}, "3": {"images": pics("3")}}});
+        std::fs::write(dir.join(report::STATE_FILE), state.to_string()).unwrap();
         std::fs::write(dir.join(report::WAITING_FILE), waiting(&[1, 2]).to_string()).unwrap();
         let a = snapshot(&dir, Stack::Flat);
         assert_eq!(keys(&a), ["eroscripts:2", "eroscripts:1"]);
@@ -362,7 +375,7 @@ mod tests {
         // A scene scout's file too, and a broken one is a problem.
         std::fs::write(
             dir.join(scenes::Source::Pmvhaven.file()),
-            json!({"scenes": [{"id": "p9", "score": 9.0}]}).to_string(),
+            json!({"scenes": [{"id": "p9", "score": 9.0, "images": pics("p9")}]}).to_string(),
         )
         .unwrap();
         assert_eq!(
@@ -376,6 +389,31 @@ mod tests {
             d.problems[0].starts_with("pmvhaven-scout.json"),
             "{:?}",
             d.problems
+        );
+        // A post's frames made (the frames file written): the deck is rebuilt, and a card that
+        // was short of pictures comes in.
+        std::fs::write(
+            dir.join(report::WAITING_FILE),
+            waiting(&[1, 3, 4]).to_string(),
+        )
+        .unwrap();
+        let short = snapshot(&dir, Stack::Flat);
+        assert_eq!(keys(&short), ["eroscripts:3", "eroscripts:1"]);
+        assert_eq!(short.deck.short.len(), 1);
+        let files = ["10.jpg", "25.jpg", "50.jpg", "75.jpg"];
+        let frames_dir = dir.join("scout-frames/eroscripts/4");
+        std::fs::create_dir_all(&frames_dir).unwrap();
+        for f in files {
+            std::fs::write(frames_dir.join(f), b"jpeg").unwrap();
+        }
+        std::fs::write(
+            dir.join(frames::EROSCRIPTS_FILE),
+            json!({"version": 1, "topics": {"4": {"frames": {"at": "t", "source": "s", "files": files}}}}).to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            keys(&snapshot(&dir, Stack::Flat)),
+            ["eroscripts:4", "eroscripts:3", "eroscripts:1"]
         );
         // Another tab builds its own deck from the same inputs.
         assert!(snapshot(&dir, Stack::Vr).deck.cards.is_empty());

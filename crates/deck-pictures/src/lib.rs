@@ -1,5 +1,6 @@
-//! `npm run deck:pictures`: look at every picture the swipe deck's download tabs show (Twist,
-//! VR, Flat and SLR, every card of every year) and record what each is in
+//! `npm run deck:pictures`: look at every picture the swipe deck's download tabs could show
+//! (Twist, VR, Flat and SLR, every card of every year, the cards still short of the deck's
+//! four pictures and the pictures past a card's first five too) and record what each is in
 //! `<userData>/deck-picture-checks.json` (scout_report::picture_checks), which the deck reads
 //! on every deal to leave out the broken, blank, strip and repeated ones. Each picture is
 //! checked once, by the URL its card lists: a host's picture is downloaded with `curl` (a GIF
@@ -42,8 +43,10 @@ Options:
                        (default $FUNSYNC_USER_DATA, else ~/Library/Application Support/funsync-player)
   -h, --help           This text
 
-Every picture of every card on the Twist, VR, Flat and SLR tabs is checked once and
-recorded in <userData>/deck-picture-checks.json (scout-report reads it on every deal):
+Every picture of every card on the Twist, VR, Flat and SLR tabs (the cards still short
+of the four pictures the deck deals a card at, and the pictures past the five a card
+shows, too) is checked once and recorded in <userData>/deck-picture-checks.json
+(scout-report reads it for every deal):
 its size, whether it is broken (the host answered 404 or 410), blank (one colour) and
 its fingerprint. A card leaves out the broken and blank pictures, strips (more than 4
 times wider than tall or taller than wide: script heatmaps, banners) and pictures that
@@ -285,10 +288,11 @@ fn is_gif_file(file: &Path) -> bool {
         && (&head == b"GIF87a" || &head == b"GIF89a")
 }
 
-/// Every picture the download tabs' cards show, unfiltered, by the host's URL (not its copy),
-/// each once, in deck order.
+/// Every picture the download tabs' cards could show, unfiltered (scout_report::deck's
+/// load_unchecked: the cards waiting for pictures and each card's every picture, so the deck
+/// counts only pictures that were looked at), by the host's URL (not its copy), each once, in
+/// deck order.
 pub fn deck_pictures(user_data: &Path) -> Vec<String> {
-    let none = Checks::default();
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for stack in STACKS {
@@ -299,12 +303,8 @@ pub fn deck_pictures(user_data: &Path) -> Vec<String> {
             stack,
             ..Deal::default()
         };
-        for card in deck::load_with(user_data, &deal, &none).cards {
-            let images = match &card {
-                deck::DeckCard::Post(p) => &p.images,
-                deck::DeckCard::Scene(s) => &s.images,
-            };
-            for img in images {
+        for card in deck::load_unchecked(user_data, &deal).cards {
+            for img in card.images() {
                 if seen.insert(img.url.clone()) {
                     out.push(img.url.clone());
                 }
@@ -844,6 +844,31 @@ mod tests {
         let s = check_all(&fake, &ud, &pictures[1..], 10, 2).unwrap();
         assert_eq!(s.copies_dropped, 1);
         assert!(!copy("https://x/a.jpg") && copy("https://x/older.gif"));
+        let _ = fs::remove_dir_all(&ud);
+    }
+
+    #[test]
+    fn every_picture_a_card_could_show_is_looked_at() {
+        let ud = temp("deck");
+        let pics = |tag: &str, n: usize| -> Vec<String> {
+            (0..n).map(|i| format!("https://x/{tag}{i}.jpg")).collect()
+        };
+        // Post 1 has seven pictures (a card shows five), post 2 two (the deck doesn't deal it
+        // before it has four).
+        fs::write(
+            ud.join("eroscripts-scout-state.json"),
+            serde_json::json!({"topics": {"1": {"images": pics("a", 7)}, "2": {"images": pics("b", 2)}}})
+                .to_string(),
+        )
+        .unwrap();
+        fs::write(
+            ud.join("eroscripts-scout.json"),
+            serde_json::json!({"candidates": [{"id": 1, "score": 2}, {"id": 2, "score": 1}]})
+                .to_string(),
+        )
+        .unwrap();
+        let expected: Vec<String> = pics("a", 7).into_iter().chain(pics("b", 2)).collect();
+        assert_eq!(deck_pictures(&ud), expected);
         let _ = fs::remove_dir_all(&ud);
     }
 

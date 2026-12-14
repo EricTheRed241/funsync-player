@@ -393,10 +393,10 @@ impl Creators {
         })
     }
 
-    /// Name the creators in a dealt `card` (`people`, at most MAX_PEOPLE; named) and add each
-    /// one's picture to its images (`creator`, last, each once), making room for them within
-    /// deck::MAX_IMAGES: the card's own last pictures give way.
-    pub fn add_people(&self, user_data: &Path, card: &mut deck::DeckCard) {
+    /// Name the creators in `card` (`people`, at most MAX_PEOPLE; named) and add each one's
+    /// picture to its images (`creator`, last, each once), making room for them within `max`
+    /// pictures (deck::MAX_IMAGES on a dealt card): the card's own last pictures give way.
+    pub fn add_people(&self, user_data: &Path, card: &mut deck::DeckCard, max: usize) {
         let people: Vec<Person> = self
             .named(card)
             .into_iter()
@@ -413,7 +413,7 @@ impl Creators {
                 new.push(&p.picture);
             }
         }
-        images.truncate(deck::MAX_IMAGES.saturating_sub(new.len()));
+        images.truncate(max.saturating_sub(new.len()));
         images.extend(
             new.into_iter()
                 .map(|url| deck::Image::new(url, deck::Origin::Creator)),
@@ -556,7 +556,9 @@ impl Creators {
 
     /// A creator card for post `p` (of `kind`) of creator `who`: the post's picture only. Her
     /// own pictures would repeat on every card of hers, and other posts' pictures show other
-    /// scenes; add_people still adds her best one, with her chip.
+    /// scenes; add_people still adds her best one, with her chip. That is two pictures (three
+    /// with another creator named on it), fewer than deck::MIN_PICTURES: a creator card isn't
+    /// dealt until its post has more pictures of its own (creators.json gives a post one).
     fn card(&self, who: &Who, p: &Value, kind: &str, id: String, vr: bool) -> SceneCard {
         let slug = who.slug.as_str();
         let post_score = p.get("score").and_then(Value::as_f64);
@@ -805,7 +807,7 @@ mod tests {
             on_disk_pictures(&dir, slug, &["ig-1.jpg"]);
         }
         let names = |mut card: deck::DeckCard| {
-            c.add_people(&dir, &mut card);
+            c.add_people(&dir, &mut card, deck::MAX_IMAGES);
             let deck::DeckCard::Scene(s) = card else {
                 unreachable!()
             };
@@ -858,7 +860,7 @@ mod tests {
 
         // Her picture joins the card's images, once, with where it comes from.
         let mut card = scene("vrb", "v1", "Sweetie Fox", &["Sweetie Fox"]);
-        c.add_people(&dir, &mut card);
+        c.add_people(&dir, &mut card, deck::MAX_IMAGES);
         let deck::DeckCard::Scene(s) = card else {
             unreachable!()
         };
@@ -879,7 +881,7 @@ mod tests {
                 .map(|i| deck::Image::new(format!("frames/slr/2/{i}.jpg"), deck::Origin::Frame))
                 .collect();
         }
-        c.add_people(&dir, &mut card);
+        c.add_people(&dir, &mut card, deck::MAX_IMAGES);
         let deck::DeckCard::Scene(s) = card else {
             unreachable!()
         };
@@ -989,7 +991,7 @@ mod tests {
             .into_iter()
             .map(|s| {
                 let mut card = deck::DeckCard::Scene(s);
-                c.add_people(&dir, &mut card);
+                c.add_people(&dir, &mut card, deck::MAX_IMAGES);
                 let deck::DeckCard::Scene(s) = card else {
                     unreachable!()
                 };

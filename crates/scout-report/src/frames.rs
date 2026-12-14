@@ -1,6 +1,6 @@
 //! Preview frames the scouts took from the videos, so every post and scene shows its video:
-//! `<userData>/scout-frames/eroscripts/<topic id>/` (by eroscripts:scout: at 25, 50 and 75 % of
-//! a post's video as `25.jpg` …, or spread over a post's videos, its n-th video's as
+//! `<userData>/scout-frames/eroscripts/<topic id>/` (by eroscripts:scout: at 10, 25, 50, 75
+//! and 90 % of a post's video as `10.jpg` …, or spread over a post's videos, its n-th video's as
 //! `<n>-<point>.jpg`; listed in the post's record of `eroscripts-scout-frames.json`,
 //! EROSCRIPTS_FILE) and `<userData>/scout-frames/slr/<scene id>/` (by slr:scout, in the scene's
 //! `frames.files` in slr-scout.json). Served at `/frames/<source>/<id>/<name>`, frame names

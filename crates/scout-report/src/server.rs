@@ -3,10 +3,11 @@
 //! `GET /swipe` (the deck page), `GET /downloads` and `GET /api/downloads` (every right swipe:
 //! waiting, downloaded lately or turned down, and the download job, crate::downloads),
 //! `GET /api/deck?stack=twist|vr|flat|slr|free|dupes&limit=N&seed=N&exclude=<source>:<id>,…`
-//! (the next cards of a tab, every source mixed, crate::deck; `free` is the Free space tab's
+//! (the next cards of a tab, every source mixed, crate::deck: only cards with four pictures,
+//! `waitingPictures` counting the rest; `free` is the Free space tab's
 //! library videos, crate::free_space; `dupes` the Duplicates tab's pairs, crate::duplicates),
 //! `GET /api/drive` (the library drive's free space and whether swiping is off, crate::drive),
-//! `GET /frames/<eroscripts|slr>/<id>/<25|50|75>.jpg` (the scouts' preview frames,
+//! `GET /frames/<eroscripts|slr>/<id>/<point>.jpg` (the scouts' preview frames,
 //! crate::frames), `GET /pictures/<slug>/<file>` (the creators' pictures,
 //! crate::creator_pictures), `POST /api/swipe {id, dir}` and `POST /api/swipe/undo {id}` (waiting
 //! posts), `POST /api/scenes/<slr|vrb|pmvhaven|faptap>/swipe {id, dir}` and `…/undo {id}`
@@ -815,12 +816,20 @@ mod tests {
             std::env::temp_dir().join(format!("scout-report-route-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
+        let topic = |id: u64| json!({"verdict": "known", "rules": 1, "at": "2026-11-01T00:00:00Z", "images": pics(&id.to_string())});
         std::fs::write(
             dir.join(report::STATE_FILE),
-            br#"{"version":1,"topics":{"7":{"verdict":"known","rules":1,"at":"2026-11-01T00:00:00Z"}},"feeds":{}}"#,
+            json!({"version": 1, "topics": {"7": topic(7), "8": topic(8), "9": topic(9)}, "feeds": {}}).to_string(),
         )
         .unwrap();
         dir
+    }
+
+    /// deck::MIN_PICTURES pictures of a test card's own, so the deck deals it.
+    fn pics(tag: &str) -> Vec<String> {
+        (1..=deck::MIN_PICTURES)
+            .map(|n| format!("https://pics/{tag}-{n}.jpg"))
+            .collect()
     }
 
     fn with_waiting(name: &str) -> std::path::PathBuf {
@@ -1151,23 +1160,24 @@ mod tests {
         write(
             Source::Slr,
             json!({"quota": {"scripts": {"remaining": 1, "total": 3}}, "quotaError": "session expired",
-                   "scenes": [{"id": 8, "score": 1, "vr": true}, {"id": 66249, "score": 6, "vr": true}]}),
+                   "scenes": [{"id": 8, "score": 1, "vr": true, "images": pics("s8")},
+                              {"id": 66249, "score": 6, "vr": true, "images": pics("s66249")}]}),
         );
         write(
             Source::Vrb,
             json!({"version": 1, "scenes": [
                 {"id": "6accfc2cff316f0c39086f52", "site": "vrbangers", "score": 5, "vr": true,
-                 "url": "https://vrbangers.com/video/x/", "script": {"axes": []}},
-                {"id": "b2", "site": "vrconk", "score": 20, "vr": true, "script": {"axes": ["twist"]}}]}),
+                 "url": "https://vrbangers.com/video/x/", "script": {"axes": []}, "images": pics("b1")},
+                {"id": "b2", "site": "vrconk", "score": 20, "vr": true, "script": {"axes": ["twist"]}, "images": pics("b2")}]}),
         );
         write(
             Source::Pmvhaven,
-            json!({"version": 1, "scenes": [{"id": "p1", "score": 2, "vr": false}]}),
+            json!({"version": 1, "scenes": [{"id": "p1", "score": 2, "vr": false, "images": pics("p1")}]}),
         );
         write(
             Source::Faptap,
-            json!({"candidates": [{"id": "1957860091331874817", "score": 3, "vr": false},
-                                  {"id": "f2", "score": 4, "vr": true}]}),
+            json!({"candidates": [{"id": "1957860091331874817", "score": 3, "vr": false, "images": pics("f1")},
+                                  {"id": "f2", "score": 4, "vr": true, "images": pics("f2")}]}),
         );
         dir
     }
@@ -1417,19 +1427,20 @@ mod tests {
         let dir = with_waiting("frame-cards");
         let frames = |files: &[&str]| json!({"at": "2026-11-14T00:00:00.000Z", "source": "MEGA: a.mp4", "files": files});
         let state = json!({"version": 1, "topics": {
-            "7": {"verdict": "candidate", "images": []},
+            "7": {"verdict": "candidate", "images": ["https://x/7a.jpg", "https://x/7b.jpg"]},
             "8": {"verdict": "candidate", "image": "https://x/8a.jpg",
                   "images": [{"url": "https://x/8d.jpg", "from": "reply"}, "https://x/8a.jpg", "https://x/8b.jpg", "https://x/8c.jpg"]},
             // 9 and 41: frames on disk listed only where --frames kept them before
             // eroscripts-scout-frames.json: they don't count.
-            "9": {"verdict": "candidate", "image": "https://x/9.jpg", "images": ["https://x/9.jpg"],
+            "9": {"verdict": "candidate", "image": "https://x/9.jpg",
+                  "images": ["https://x/9.jpg", "https://x/9b.jpg", "https://x/9c.jpg", "https://x/9d.jpg"],
                   "frames": frames(&["25.jpg"])},
-            "40": {"verdict": "candidate"},
+            "40": {"verdict": "candidate", "images": ["https://x/40a.jpg", "https://x/40b.jpg", "https://x/40c.jpg"]},
             "41": {"verdict": "candidate", "frames": frames(&["25.jpg"])}
         }});
         std::fs::write(dir.join(report::STATE_FILE), state.to_string()).unwrap();
         let made = json!({"version": 1, "topics": {
-            // 7: no images, three frames listed, two on disk.
+            // 7: three frames listed, two on disk, then its two images.
             "7": {"frames": frames(&["25.jpg", "50.jpg", "75.jpg"])},
             // 8: two frames, then four images: capped at five, the reply's left out.
             "8": {"frames": frames(&["25.jpg", "50.jpg"])},
@@ -1460,7 +1471,7 @@ mod tests {
         std::fs::write(
             dir.join(Source::Slr.file()),
             json!({"scenes": [
-                {"id": 77, "score": 3, "vr": true, "thumbnail": "https://cdn/77.webp",
+                {"id": 77, "score": 3, "vr": true, "thumbnail": "https://cdn/77.webp", "images": ["https://cdn/77b.webp"],
                  "frames": frames(&["25.jpg", "50.jpg", "75.jpg"])},
                 {"id": 78, "score": 2, "vr": true, "frames": frames(&["25.jpg"])}
             ]})
@@ -1487,14 +1498,24 @@ mod tests {
                 pic("https://x/8c.jpg", "post")
             ])
         );
-        assert_eq!(images(&v, 1), json!([pic(&copy_url, "post")]));
+        assert_eq!(
+            images(&v, 1),
+            json!([
+                pic(&copy_url, "post"),
+                pic("https://x/9b.jpg", "post"),
+                pic("https://x/9c.jpg", "post"),
+                pic("https://x/9d.jpg", "post")
+            ])
+        );
         let r = route("GET", &format!("/{copy_url}"), b"", &dir);
         assert_eq!((r.status, r.body), (200, b"small jpeg".to_vec()));
         assert_eq!(
             images(&v, 2),
             json!([
                 pic("frames/eroscripts/7/25.jpg", "frame"),
-                pic("frames/eroscripts/7/75.jpg", "frame")
+                pic("frames/eroscripts/7/75.jpg", "frame"),
+                pic("https://x/7a.jpg", "post"),
+                pic("https://x/7b.jpg", "post")
             ])
         );
 
@@ -1503,7 +1524,12 @@ mod tests {
         assert_eq!(v["cards"][0]["id"], 40);
         assert_eq!(
             images(&v, 0),
-            json!([pic("frames/eroscripts/40/50.jpg", "frame")])
+            json!([
+                pic("frames/eroscripts/40/50.jpg", "frame"),
+                pic("https://x/40a.jpg", "post"),
+                pic("https://x/40b.jpg", "post"),
+                pic("https://x/40c.jpg", "post")
+            ])
         );
         assert_eq!(
             (&v["cards"][1]["id"], &v["cards"][1]["source"]),
@@ -1514,11 +1540,15 @@ mod tests {
             json!([
                 pic("frames/slr/77/25.jpg", "frame"),
                 pic("frames/slr/77/50.jpg", "frame"),
-                pic("https://cdn/77.webp", "scene")
+                pic("https://cdn/77.webp", "scene"),
+                pic("https://cdn/77b.webp", "scene")
             ])
         );
-        // 78's frame isn't on disk.
-        assert_eq!(images(&v, 2), json!([]));
+        // 78's frame isn't on disk: without a picture it waits, counted, not dealt.
+        assert_eq!(
+            (&v["cards"][2], &v["remaining"], &v["waitingPictures"]),
+            (&Value::Null, &json!(2), &json!(1))
+        );
         // Every frame URL a card lists is served.
         assert_eq!(route("GET", "/frames/slr/77/50.jpg", b"", &dir).status, 200);
         let _ = std::fs::remove_dir_all(&dir);
@@ -1593,7 +1623,7 @@ mod tests {
     }
 
     #[test]
-    fn creator_cards_swipe_into_creator_swipes_json_and_serve_her_pictures() {
+    fn creator_posts_swipe_into_creator_swipes_json_and_her_pictures_are_served() {
         let dir = user_data("creator-cards");
         std::fs::write(
             dir.join(creators::FILE),
@@ -1606,13 +1636,12 @@ mod tests {
         let pics = dir.join(creator_pictures::DIR).join("ann");
         std::fs::create_dir_all(&pics).unwrap();
         std::fs::write(pics.join("ig-1.jpg"), b"jpeg").unwrap();
+        // Her post's card has her picture only (a creator card: its post's picture and hers):
+        // short of the pictures a deal takes, it waits.
         let deck = get_json("/api/deck?stack=flat", &dir);
-        assert_eq!(deck["cards"][0]["source"], "creators");
-        assert_eq!(deck["cards"][0]["id"], "eroscripts-500");
-        assert_eq!(deck["cards"][0]["creator"], "Ann");
         assert_eq!(
-            deck["cards"][0]["images"][0],
-            json!({"url": "pictures/ann/ig-1.jpg", "from": "creator"})
+            (&deck["cards"], &deck["remaining"], &deck["waitingPictures"]),
+            (&json!([]), &json!(0), &json!(1))
         );
         let r = route("GET", "/pictures/ann/ig-1.jpg", b"", &dir);
         assert_eq!(
@@ -1623,9 +1652,6 @@ mod tests {
             route("GET", "/pictures/ann/../x.jpg", b"", &dir).status,
             404
         );
-        // The page leaves out the cards it holds, creator cards too.
-        let left = get_json("/api/deck?stack=flat&exclude=creators:eroscripts-500", &dir);
-        assert_eq!(left["cards"], json!([]));
 
         let post = |path: &str, body: &str| route("POST", path, body.as_bytes(), &dir).status;
         assert_eq!(
@@ -1642,8 +1668,12 @@ mod tests {
         assert_eq!(on_disk["posts"]["eroscripts:500"]["creator"], "ann");
         let deck = get_json("/api/deck?stack=flat", &dir);
         assert_eq!(
-            (deck["remaining"].as_u64(), deck["wanted"].as_u64()),
-            (Some(0), Some(1))
+            (
+                &deck["remaining"],
+                &deck["wanted"],
+                &deck["waitingPictures"]
+            ),
+            (&json!(0), &json!(1), &json!(0))
         );
         // Bea isn't yes; a bad id is no card.
         assert_eq!(
@@ -1667,7 +1697,7 @@ mod tests {
             ),
             200
         );
-        assert_eq!(get_json("/api/deck?stack=flat", &dir)["remaining"], 1);
+        assert_eq!(get_json("/api/deck?stack=flat", &dir)["waitingPictures"], 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1680,21 +1710,24 @@ mod tests {
         )
         .unwrap();
         std::fs::write(
-            dir.join(Source::Pmvhaven.file()),
-            json!({"version": 1, "scenes": [{"id": "p1", "score": 1, "title": "Tribute",
-                   "actors": ["Swéetie Fox"], "thumbnail": "https://pmvhaven.test/p1.jpg"}]})
-            .to_string(),
+            dir.join(report::STATE_FILE),
+            json!({"version": 1, "topics": {"11": {"verdict": "candidate", "images": pics("11")}}})
+                .to_string(),
         )
         .unwrap();
         std::fs::write(
-            dir.join(creators::FILE),
-            br#"{"creators":{"sweetie":{"name":"Sweetie Fox","pictures":[
-                {"file":"ig-1.jpg","source":"instagram","url":"https://www.instagram.com/p/A/","likes":5}]}}}"#,
+            dir.join(Source::Pmvhaven.file()),
+            json!({"version": 1, "scenes": [{"id": "p1", "score": 1, "title": "Tribute",
+                   "actors": ["Swéetie Fox"], "images": pics("p1")}]})
+            .to_string(),
         )
         .unwrap();
-        let pics = dir.join(creator_pictures::DIR).join("sweetie");
-        std::fs::create_dir_all(&pics).unwrap();
-        std::fs::write(pics.join("ig-1.jpg"), b"jpeg").unwrap();
+        let creators_file = br#"{"creators":{"sweetie":{"name":"Sweetie Fox","pictures":[
+                {"file":"ig-1.jpg","source":"instagram","url":"https://www.instagram.com/p/A/","likes":5}]}}}"#;
+        std::fs::write(dir.join(creators::FILE), creators_file).unwrap();
+        let her_dir = dir.join(creator_pictures::DIR).join("sweetie");
+        std::fs::create_dir_all(&her_dir).unwrap();
+        std::fs::write(her_dir.join("ig-1.jpg"), b"jpeg").unwrap();
         let deck = get_json("/api/deck?stack=flat", &dir);
         assert_eq!(keys(&deck), ["eroscripts:11", "pmvhaven:p1"]);
         let person = json!({"name": "Sweetie Fox", "slug": "sweetie", "picture": "pictures/sweetie/ig-1.jpg",
@@ -1702,16 +1735,32 @@ mod tests {
         let post = &deck["cards"][0];
         assert_eq!(post["people"], json!([person]));
         let her = json!({"url": "pictures/sweetie/ig-1.jpg", "from": "creator"});
-        assert_eq!(post["images"], json!([her]));
+        let own = |tag: &str, from: &str| -> Vec<Value> {
+            pics(tag)
+                .into_iter()
+                .map(|url| json!({"url": url, "from": from}))
+                .collect()
+        };
+        // Her picture comes last, after the card's own.
+        let with_her = |mut own: Vec<Value>| {
+            own.push(her.clone());
+            Value::Array(own)
+        };
+        assert_eq!(post["images"], with_her(own("11", "post")));
         let scene = &deck["cards"][1];
         assert_eq!(scene["people"], json!([person]));
-        let p1 = json!({"url": "https://pmvhaven.test/p1.jpg", "from": "scene"});
-        assert_eq!(scene["images"], json!([p1, her]));
-        // Without her picture, nobody: no `people` at all.
-        std::fs::remove_file(pics.join("ig-1.jpg")).unwrap();
+        assert_eq!(scene["images"], with_her(own("p1", "scene")));
+        // Without her picture (creators:scout dropped it and wrote its file), nobody: no
+        // `people` at all.
+        std::fs::remove_file(her_dir.join("ig-1.jpg")).unwrap();
+        std::fs::write(
+            dir.join(creators::FILE),
+            [&creators_file[..], b"\n"].concat(),
+        )
+        .unwrap();
         let deck = get_json("/api/deck?stack=flat", &dir);
         assert_eq!(deck["cards"][1].get("people"), None);
-        assert_eq!(deck["cards"][1]["images"], json!([p1]));
+        assert_eq!(deck["cards"][1]["images"], Value::Array(own("p1", "scene")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -187,6 +187,30 @@ pub fn day(epoch_s: i64) -> Option<String> {
     Some(iso[..10].to_string())
 }
 
+/// Stills kept per scene, after its cover (the swipe deck deals a card once it has four
+/// pictures and shows five: these and the trailer frames leave room for the ones its checks
+/// drop, e.g. a fixed-camera VR trailer's frames, which all look the same).
+pub const IMAGES: usize = 7;
+
+/// The scene's own stills in its details (`images[]`: the card-sized `previewUrl`, else the
+/// original `imageUrl`), https only, each once, at most IMAGES.
+fn stills(d: &Value) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for img in d["images"].as_array().into_iter().flatten() {
+        let url = [&img["previewUrl"], &img["imageUrl"]]
+            .into_iter()
+            .filter_map(Value::as_str)
+            .find(|u| u.starts_with("https://"));
+        if let Some(url) = url
+            && out.len() < IMAGES
+            && !out.iter().any(|u| u == url)
+        {
+            out.push(url.to_string());
+        }
+    }
+    out
+}
+
 /// A scene from its details; `None` without an id or label. Not scored.
 pub fn scene(d: &Value) -> Option<Scene> {
     let id = d["id"].as_u64()?;
@@ -219,6 +243,7 @@ pub fn scene(d: &Value) -> Option<Scene> {
         date: d["date"].as_i64().and_then(day),
         duration_s: d["fullVideoLength"].as_u64(),
         thumbnail: d["thumbnailUrl"].as_str().map(str::to_string),
+        images: stills(d),
         vr: d["isFlatScreenType"].as_bool() != Some(true),
         fps: d["fps"].as_number().cloned(),
         passthrough: passthrough(&d["passthrough"]),
@@ -408,6 +433,9 @@ mod tests {
             "date": 1777071600, "fullVideoLength": 1629, "fps": 60,
             "passthrough": {"chromaKey": {"enabled": false}, "alpha": {"enabled": false}, "aiAlpha": {"enabled": true}},
             "thumbnailUrl": "https://cdn-vr.sexlikereal.com/x.webp",
+            "images": [{"imageUrl": "https://cdn-vr.sexlikereal.com/1-original.webp", "previewUrl": "https://cdn-vr.sexlikereal.com/1.webp"},
+                       {"imageUrl": "https://cdn-vr.sexlikereal.com/2-original.webp"},
+                       {"imageUrl": "http://insecure/3.webp"}, {"previewUrl": "https://cdn-vr.sexlikereal.com/1.webp"}],
             "quantity": {"favorites": 1123}, "studio": {"name": "Miss Lexa VR"},
             "actors": [{"name": "Miss Lexa"}],
             "scripts": [{"id": 1, "scriptAI": true, "author": "scriptai"},
@@ -428,6 +456,14 @@ mod tests {
         );
         assert_eq!(s.date.as_deref(), Some("2026-04-24"));
         assert_eq!(s.duration_s, Some(1629));
+        // Its own stills: the card-sized copy, else the original; https only, each once.
+        assert_eq!(
+            s.images,
+            [
+                "https://cdn-vr.sexlikereal.com/1.webp",
+                "https://cdn-vr.sexlikereal.com/2-original.webp"
+            ]
+        );
         assert_eq!(s.studio.as_deref(), Some("Miss Lexa VR"));
         assert_eq!(s.actors, ["Miss Lexa"]);
         assert!(s.vr && s.creampie && s.ai_script && !s.passthrough && !s.pmv && !s.compilation);

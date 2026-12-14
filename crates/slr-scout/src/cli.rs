@@ -20,7 +20,7 @@ Options:
   --actor <name>        Scout only this performer, as SLR spells her (repeatable)
   --no-forum            Don't search EroScripts for hand-made scripts (matches from the
                         previous run are kept)
-  --frames <n>          Take preview frames for at most n scenes this scan (default 100;
+  --frames <n>          Take preview frames for at most n scenes this scan (default 300;
                         0: none)
   --fetch               Download the SLR queue: the right swipes that download from
                         SexLikeReal (the Downloads page's SLR tab), in its order
@@ -51,12 +51,14 @@ a hand-made twist when one is known, likes from SLR favourites at slrScout.popul
 the slrScout bonuses (hand-made script, PMV, compilation). scriptSource says where a
 download takes the script from: a free EroScripts post, else SLR's hand-crafted
 script, else its AI script. fetchedAt is kept from the previous file.
-After the scan, preview frames for the swipe deck: for up to --frames scenes (highest
-score first) without frames that aren't downloaded or swiped, three JPEGs at 25, 50 and
-75 % of SLR's free trailer (never the full video: no quota is spent), one eye of stereo
-VR, at most 1280 px wide, in <userData>/scout-frames/slr/<id>/ (ffmpeg seeks, so each
-frame reads a few MB; 500 ms between scenes). frames is kept across runs; a scene that
-got none records framesFailed and is tried again after 7 days.
+After the scan, preview frames for the swipe deck (which deals a card once it has four
+pictures): for up to --frames scenes that aren't downloaded or swiped (those without
+frames first, then those with fewer than five; each highest score first), five JPEGs at
+10, 25, 50, 75 and 90 % of SLR's free trailer (never the full video: no quota is spent),
+one eye of stereo VR, at most 1280 px wide, in <userData>/scout-frames/slr/<id>/ (ffmpeg
+seeks, so each frame reads a few MB; 500 ms between scenes). frames is kept across runs,
+and a scene with the three frames of before gets only the two it lacks; a scene that got
+none records framesFailed and is tried again after 7 days.
 The quota (hand-crafted scripts, AI scripts, videos) needs a session; when it can't
 be read, the previous quota is kept and quotaError says why.
 
