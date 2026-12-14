@@ -1,7 +1,8 @@
 // Frames for the swipe deck (npm run scout:report): every waiting post nobody
-// swiped yet gets JPEG frames of its videos, at least FRAMES_WANTED a post:
-// one video gives three (at 25, 50 and 75 % of its length), a post with more
-// videos one of each (frameShares; at most MAX_FRAMES, the card's pictures),
+// swiped yet gets JPEG frames of its videos, FRAMES_WANTED a post, so its card
+// has the deck's MIN_PICTURES by its frames alone even when one is a repeat:
+// one video gives five (at 10, 25, 50, 75 and 90 % of its length), a post
+// with more videos shares them out (frameShares; at most MAX_FRAMES videos),
 // in `<userData>/scout-frames/eroscripts/<topicId>/` as `<point>.jpg` (the
 // first video) and `<n>-<point>.jpg` (the n-th; frameName), which the deck
 // serves as `/frames/eroscripts/<id>/<name>`, recorded in
@@ -36,6 +37,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { Readable, Transform } from 'node:stream';
 import { imageUrl, isVideoName } from './eroscripts-scout-lib.mjs';
+import { DECK_RECENCY } from '../shared/content-preferences.js';
 import { PMVHAVEN_HOST, RULE34VIDEO_HEADERS, RULE34VIDEO_HOST } from './stream-hosts.mjs';
 import { SLR_HOST, SLR_UA } from './slr-host.mjs';
 import { VRBANGERS_HOST } from './vrbangers-host.mjs';
@@ -45,17 +47,49 @@ import { GOFILE_HOST } from './gofile-host.mjs';
 
 /** Where the frames go, under userData: `scout-frames/eroscripts/<topicId>/` (the SLR scout writes `scout-frames/slr/<sceneId>/`). */
 export const FRAMES_DIR = 'scout-frames';
-/** Frames a post's card gets at least: of one video, at 25, 50 and 75 % of its length. */
-export const FRAMES_WANTED = 3;
-/** Frames a post gets at most: one of each video when it has more than FRAMES_WANTED (the card's pictures: crates/scout-report deck.rs MAX_IMAGES). */
+/** Pictures a card needs before the swipe deck deals it (crates/scout-report deck.rs MIN_PICTURES; user, 2026-12-14). */
+export const MIN_PICTURES = 4;
+/**
+ * Frames a post's card gets when its videos can be read: one more than MIN_PICTURES, so the card reaches the
+ * deck's four by its frames alone even when the deck's checks leave one out (a repeat, a blank). Until
+ * 2026-12-14: three.
+ */
+export const FRAMES_WANTED = 5;
+/** Videos of a post that give frames, at most: one frame each then (the card's pictures: crates/scout-report deck.rs MAX_IMAGES). */
 export const MAX_FRAMES = 5;
-/** Points of a video's length (%) `n` frames are taken at, evenly spread: 50; 33, 67; 25, 50, 75. */
-export const framePoints = (n) => Array.from({ length: n }, (_, i) => Math.round(100 * (i + 1) / (n + 1)));
-/** The points of a post with one video (and the names of a stills gallery's files). */
-export const FRAME_POINTS = framePoints(FRAMES_WANTED);
+/**
+ * The points (% of its length) a post's one video gives its FRAMES_WANTED frames at: spread over the video,
+ * clear of the first and last tenth (titles, credits), and holding the three of before (25, 50, 75), so a post
+ * with those gets only the two new ones. Also the names of a stills gallery's files.
+ */
+export const FRAME_POINTS = Object.freeze([10, 25, 50, 75, 90]);
+/** Points of a video's length (%) `n` frames are taken at: FRAME_POINTS for all five, else evenly spread: 50; 33, 67; 25, 50, 75; 20, 40, 60, 80. */
+export const framePoints = (n) => (n >= FRAME_POINTS.length ? [...FRAME_POINTS] : Array.from({ length: n }, (_, i) => Math.round(100 * (i + 1) / (n + 1))));
+/**
+ * The points to take so a video with frames at `have` (points) has `n`: framePoints for one with none; else
+ * those of FRAME_POINTS farthest from the frames it has and from both ends, one at a time (25, 50, 75 → 10, 90;
+ * 33, 67 → 50; 50 → 25, then 75). Never a point it has: nothing is read twice.
+ */
+export function morePoints(have, n) {
+  if (!have.length) return framePoints(n);
+  const taken = [...have];
+  const out = [];
+  while (taken.length < n) {
+    let best = null;
+    let room = 0;
+    for (const p of FRAME_POINTS) {
+      const gap = Math.min(p, 100 - p, ...taken.map((t) => Math.abs(t - p)));
+      if (gap > room) { best = p; room = gap; }
+    }
+    if (best === null) break;
+    taken.push(best);
+    out.push(best);
+  }
+  return out.sort((a, b) => a - b);
+}
 /**
  * How many frames each of a post's `videos` gives: one each, and the first ones more until the post has
- * FRAMES_WANTED: [3]; [2, 1]; [1, 1, 1]; … (callers pass at most MAX_FRAMES videos).
+ * FRAMES_WANTED: [5]; [3, 2]; [2, 2, 1]; [2, 1, 1, 1]; [1, 1, 1, 1, 1] (callers pass at most MAX_FRAMES videos).
  */
 export function frameShares(videos) {
   const shares = Array.from({ length: videos }, () => 1);
@@ -70,6 +104,8 @@ export const frameVideo = (name) => {
   const m = FRAME_NAME_RE.exec(String(name));
   return m ? (m[1] ? Number(m[1]) - 1 : 0) : -1;
 };
+/** The point (% of its video's length) a frame file is of; NaN for another name. */
+export const framePoint = (name) => Number(FRAME_NAME_RE.exec(String(name))?.[2] ?? NaN);
 /** Frame files in card order: by video, then by point. */
 export const sortFrames = (names) => [...new Set(names)].filter((n) => FRAME_NAME_RE.test(n)).sort((a, b) => (frameVideo(a) - frameVideo(b)) || a.localeCompare(b));
 /**
@@ -247,9 +283,10 @@ export function recentlyFailed(rec, now = Date.now()) {
 
 /**
  * True when a post that has frames (`frames`, its frames file record) should be read again: one of its videos
- * was never tried (a record from before frames were spread over a post's videos tried the first only), or it
- * came out short (fewer than FRAMES_WANTED frames, or none of one of its videos) and the last try is
- * FAILED_RETRY_MS old.
+ * was never tried (a record from before frames were spread over a post's videos tried the first only), it was
+ * read for fewer frames than FRAMES_WANTED (`wanted`; none on a record from before 2026-12-14, when a post got
+ * three), or it came out short (fewer than FRAMES_WANTED frames, or none of one of its videos) and the last
+ * try is FAILED_RETRY_MS old.
  */
 export function wantsMoreFrames(c, frames, now = Date.now()) {
   const videos = frameSources(c).length;
@@ -257,23 +294,101 @@ export function wantsMoreFrames(c, frames, now = Date.now()) {
   if ((Number(frames?.videos) > 0 ? frames.videos : 1) < videos) return true;
   const files = sortFrames(frames?.files || []);
   if (files.length >= FRAMES_WANTED && new Set(files.map(frameVideo)).size >= videos) return false;
+  if (!(Number(frames?.wanted) >= FRAMES_WANTED)) return true;
   const at = Date.parse(frames?.at);
   return !(Number.isFinite(at) && now - at < FAILED_RETRY_MS);
+}
+
+/** A picture this many times wider than tall, or taller than wide, is a strip (crates/scout-report picture_checks.rs STRIP_RATIO). */
+export const STRIP_RATIO = 4;
+
+/** Two checked pictures are the same when their difference hashes differ in at most SAME_BITS bits and their 8 × 8 grey levels by at most SAME_GRAY on average (picture_checks.rs). */
+export const SAME_BITS = 5;
+export const SAME_GRAY = 8;
+
+/**
+ * True for a picture the deck leaves out by its check (`check`: its record in deck-picture-checks.json,
+ * written by npm run deck:pictures; crates/scout-report picture_checks.rs Check::useless): broken, blank or a
+ * strip. A picture nobody checked counts.
+ */
+export function uselessPicture(check) {
+  if (!check) return false;
+  const w = Number(check.width) || 0;
+  const h = Number(check.height) || 0;
+  return !!check.broken || check.blank === true || (w > 0 && h > 0 && (w > STRIP_RATIO * h || h > STRIP_RATIO * w));
+}
+
+/** Whether two checked pictures show the same thing (picture_checks.rs same_picture): both fingerprinted (`hash`, `gray`), within SAME_BITS and SAME_GRAY. */
+export function samePicture(a, b) {
+  const hex = /^[0-9a-f]+$/i;
+  if (![a?.hash, b?.hash, a?.gray, b?.gray].every((v) => typeof v === 'string' && hex.test(v)) || a.gray.length !== b.gray.length) return false;
+  let bits = 0;
+  for (let x = BigInt(`0x${a.hash}`) ^ BigInt(`0x${b.hash}`); x; x >>= 1n) bits += Number(x & 1n);
+  if (bits > SAME_BITS) return false;
+  let diff = 0;
+  for (let i = 0; i < a.gray.length; i += 2) diff += Math.abs(parseInt(a.gray.slice(i, i + 2), 16) - parseInt(b.gray.slice(i, i + 2), 16));
+  return diff <= SAME_GRAY * (a.gray.length / 2);
+}
+
+/**
+ * How many of a card's pictures (`urls`, in the card's order) the deck keeps (picture_checks.rs Checks::keep
+ * with `checks`, the checks by URL): those not useless and not the same as one kept before them; a picture
+ * nobody checked counts.
+ */
+export function keptPictures(urls, checks = {}) {
+  const kept = [];
+  let n = 0;
+  for (const url of urls) {
+    const c = checks[url];
+    if (c && (uselessPicture(c) || kept.some((k) => samePicture(k, c)))) continue;
+    if (c) kept.push(c);
+    n++;
+  }
+  return n;
+}
+
+/** The deck's picture checks, written by npm run deck:pictures (crates/scout-report picture_checks.rs FILE). */
+export const PICTURE_CHECKS_FILE = 'deck-picture-checks.json';
+
+/** `<userData>/deck-picture-checks.json`'s checks by picture URL; none when the file is missing or can't be read. */
+export function readPictureChecks(userData) {
+  try {
+    const pictures = JSON.parse(fs.readFileSync(path.join(userData, PICTURE_CHECKS_FILE), 'utf8'))?.pictures;
+    return pictures && typeof pictures === 'object' ? pictures : {};
+  } catch { return {}; }
+}
+
+/**
+ * The swipe deck's bonus for a card created at `created` (ISO), as crates/scout-report deck.rs deals it:
+ * `maxBonus` points for one dated today, halving every `halfLifeDays` of age (whole UTC days), rounded to a
+ * tenth; 0 without a date.
+ */
+export function recencyBonus(created, now = Date.now(), { maxBonus, halfLifeDays } = DECK_RECENCY) {
+  const at = Date.parse(created);
+  if (!Number.isFinite(at)) return 0;
+  const age = Math.max(0, Math.floor(now / 86_400_000) - Math.floor(at / 86_400_000));
+  return Math.round(maxBonus * 0.5 ** (age / halfLifeDays) * 10) / 10;
 }
 
 /**
  * The waiting posts that need frames, in the order `--frames` takes them: every post on the list with a state
  * record (its images), not in the library (`inLibrary(c)`), not swiped at all (`swiped`: right or left; user,
  * 2026-11-14), and in the frames file (`framesFile`, FRAMES_FILE) no frames (and no failed try in the last
- * FAILED_RETRY_MS) or frames that want more (`more`: wantsMoreFrames). Posts without frames first: those
- * whose card has the fewest usable images of its own (none, one, two, then the rest), then by score (best
- * first), then newest; then the posts that want more, in the same order.
+ * FAILED_RETRY_MS) or frames that want more (`more`: wantsMoreFrames).
+ *
+ * The order is the swipe deck's (user, 2026-12-14: the cards dealt next get their pictures first): the posts
+ * whose card is short of MIN_PICTURES, which the deck holds back, before those that have them; within each,
+ * by score plus the deck's bonus for new posts (recencyBonus of the record's `created`), best first; at the
+ * same rank the post closest to MIN_PICTURES first (one frame away before one with no picture), then newest.
+ * A post's `pictures` are what its card shows of its own: its recorded frames (by their card URL,
+ * `frames/eroscripts/<id>/<name>`), then its usable images, less those the deck's checks leave out
+ * (keptPictures with `checks`, readPictureChecks). The creators' pictures the deck adds aren't counted.
  *
  * @param {object[]} candidates the saved list's candidates
- * @param {{state: object, framesFile?: {topics: object}, swiped?: Set<number>, inLibrary?: (c: object) => boolean, now?: number}} o
- * @returns {{c: object, images: number, more: boolean}[]}
+ * @param {{state: object, framesFile?: {topics: object}, swiped?: Set<number>, inLibrary?: (c: object) => boolean, checks?: object, recency?: {maxBonus: number, halfLifeDays: number}, now?: number}} o
+ * @returns {{c: object, pictures: number, rank: number, more: boolean}[]}
  */
-export function framesQueue(candidates, { state, framesFile = emptyFramesFile(), swiped = new Set(), inLibrary = () => false, now = Date.now() }) {
+export function framesQueue(candidates, { state, framesFile = emptyFramesFile(), swiped = new Set(), inLibrary = () => false, checks = {}, recency = DECK_RECENCY, now = Date.now() }) {
   const counts = imageCounts(state);
   const out = [];
   for (const c of candidates) {
@@ -282,12 +397,15 @@ export function framesQueue(candidates, { state, framesFile = emptyFramesFile(),
     if (!rec || swiped.has(c.id) || recentlyFailed(made, now) || inLibrary(c)) continue;
     const more = !!made?.frames;
     if (more && !wantsMoreFrames(c, made.frames, now)) continue;
-    out.push({ c, images: usableImages(rec, counts).length, more });
+    const pictures = keptPictures([...sortFrames(made?.frames?.files || []).map((f) => `frames/eroscripts/${c.id}/${f}`), ...usableImages(rec, counts)], checks);
+    const rank = (Number.isFinite(c.score) ? c.score : -Infinity) + recencyBonus(rec.created, now, recency);
+    out.push({ c, pictures, rank, more });
   }
-  const score = (x) => (Number.isFinite(x.c.score) ? x.c.score : -Infinity);
-  return out.sort((a, b) => (Number(a.more) - Number(b.more))
-    || (Math.min(a.images, FRAMES_WANTED) - Math.min(b.images, FRAMES_WANTED))
-    || (score(b) - score(a))
+  const short = (x) => Number(x.pictures >= MIN_PICTURES);
+  const cmp = (a, b) => (a === b ? 0 : a - b);
+  return out.sort((a, b) => (short(a) - short(b))
+    || cmp(b.rank, a.rank)
+    || (Math.abs(MIN_PICTURES - a.pictures) - Math.abs(MIN_PICTURES - b.pictures))
     || (b.c.id - a.c.id));
 }
 
@@ -383,11 +501,13 @@ export function slrTrailer(scene, { minHeight = MIN_STEREO_HEIGHT } = {}) {
 }
 
 /**
- * Up to `count` stills of a VRBangers scene (`findScene` of its public page): gallery images spread over
- * the gallery (three: at 25, 50 and 75 % of it), else the poster and slider image; each the largest preview
- * at most MAX_FRAME_WIDTH wide, else the original. Absolute URLs.
+ * A still of a VRBangers scene (`findScene` of its public page) for each of `points` (% of FRAME_POINTS): the
+ * gallery image at that point of the gallery (one with fewer images than FRAME_POINTS: its images in order,
+ * one per point of FRAME_POINTS, so a point asked for later never repeats a still), else the poster and
+ * slider image; each the largest preview at most MAX_FRAME_WIDTH wide, else the original. Absolute URLs, in
+ * the points' order; fewer than `points` when the scene has no more.
  */
-export function vrbangersGallery(scene, count = FRAMES_WANTED) {
+export function vrbangersGallery(scene, points = FRAME_POINTS) {
   const abs = (p) => (typeof p !== 'string' || !p ? null : /^https?:\/\//.test(p) ? p : `${VRBANGERS_CONTENT}${p.startsWith('/') ? '' : '/'}${p}`);
   const best = (img) => {
     const fits = (Array.isArray(img?.previews) ? img.previews : [])
@@ -396,28 +516,27 @@ export function vrbangersGallery(scene, count = FRAMES_WANTED) {
     return abs(fits[0]?.permalink || img?.permalink);
   };
   const gallery = (Array.isArray(scene?.galleryImages) ? scene.galleryImages : []).map(best).filter(Boolean);
-  let picks = gallery.length > count
-    ? [...new Set(framePoints(count).map((p) => gallery[Math.floor(gallery.length * p / 100)]))]
-    : gallery;
-  if (!picks.length) picks = [scene?.poster, scene?.sliderImage].map(best).filter(Boolean);
-  return [...new Set(picks)].slice(0, count);
+  const stills = gallery.length ? gallery : [scene?.poster, scene?.sliderImage].map(best).filter(Boolean);
+  const at = (p) => (stills.length > FRAME_POINTS.length ? stills[Math.floor(stills.length * p / 100)] : stills[FRAME_POINTS.indexOf(p)]);
+  return [...new Set(points.map(at).filter(Boolean))];
 }
 
-/** VRBangers' public scene page (HTML) → its stills (vrbangersGallery); [] when the page has no scene data. */
-export function vrbangersPageImages(html, slug, count = FRAMES_WANTED) {
+/** VRBangers' public scene page (HTML) → its stills for `points` (vrbangersGallery); [] when the page has no scene data. */
+export function vrbangersPageImages(html, slug, points = FRAME_POINTS) {
   const flat = nuxtDataOf(html);
   if (!flat) return [];
   const scene = findScene(reviveNuxt(flat), slug);
-  return scene ? vrbangersGallery(scene, count) : [];
+  return scene ? vrbangersGallery(scene, points) : [];
 }
 
 // ── The frames file ─────────────────────────────────────────────────────
 
 /**
  * What `--frames` did per post, in userData: `{version: 1, topics: {"<id>": {frames: {at, source, files,
- * videos}} | {framesFailed: {at, reason}}}, read: {day, bytes: {"<host>": n}}}`: `files` in card order
+ * videos, wanted}} | {framesFailed: {at, reason}}}, read: {day, bytes: {"<host>": n}}}`: `files` in card order
  * (sortFrames), `videos` how many of the post's videos were tried (none: the first only, a record from
- * before frames were spread over a post's videos); `read` what was read today from the hosts with a daily
+ * before frames were spread over a post's videos), `wanted` the frames the run was after (FRAMES_WANTED;
+ * none: a record from before 2026-12-14, when it was three); `read` what was read today from the hosts with a daily
  * share (HOST_DAY_BYTES). Written (atomically) only by `--frames`, which holds its own run lock, so it runs
  * beside a scan or a download; read by npm run scout:report (crates/scout-report frames.rs).
  * Until 2026-11-14 these records sat on the scan state's records (migrateFrames brings them over).
@@ -450,11 +569,11 @@ export function writeFramesFile(userData, file) {
 }
 
 /**
- * Frames made for post `id`: its record becomes `{frames: {at, source: '<host>: <video>; …', files, videos}}`
- * (an earlier failure is forgotten).
+ * Frames made for post `id`: its record becomes `{frames: {at, source: '<host>: <video>; …', files, videos,
+ * wanted: FRAMES_WANTED}}` (an earlier failure is forgotten).
  */
 export function recordFrames(file, id, { source, files, videos = 1, now = Date.now() }) {
-  file.topics[id] = { frames: { at: new Date(now).toISOString(), source, files: [...files], videos } };
+  file.topics[id] = { frames: { at: new Date(now).toISOString(), source, files: [...files], videos, wanted: FRAMES_WANTED } };
 }
 
 /** A failed try on post `id`: its record becomes `{framesFailed: {at, reason}}`; not tried again for FAILED_RETRY_MS. */
@@ -850,10 +969,11 @@ export function rule34videoPoster(url) {
 
 /**
  * Frames for one post, into `dir`: each of its videos with a free source (frameSources) gives its share
- * (frameShares: three of one video, one each of three or more), and when that leaves the post short of
- * FRAMES_WANTED (a video that can't be read), the videos that gave theirs give more. `have`: the frame files
- * the post has already (a post read again, wantsMoreFrames): a video that has its share isn't read, and
- * nothing is removed; without them the folder's earlier frames are cleared first.
+ * (frameShares: five of one video, three and two of two, one each of five), and when that leaves the post
+ * short of FRAMES_WANTED (a video that can't be read), the videos that gave theirs give more. `have`: the
+ * frame files the post has already (a post read again, wantsMoreFrames): a video that has its share isn't
+ * read, one short of it is read only at the points it lacks (morePoints), and nothing is removed; without
+ * them the folder's earlier frames are cleared first.
  *
  * `deps`: `fetch`, `File` (megajs), `rule34video` (stream-hosts createRule34video: `page(url)`), `pmvhaven`
  * (stream-hosts createPmvhaven: `fresh(file)`), `ytdlp` (`{hanime1, iwara}`: ytdlp-hosts createYtDlpSite,
@@ -897,10 +1017,11 @@ export async function postFrames(c, dir, deps, { have = [] } = {}) {
       if (failure.stopHost) stopHosts.add(plan.host);
     }
   };
+  const lacking = (i, n) => morePoints(files[i].map(framePoint), n);
   for (const [i, plan] of plans.entries()) {
     if (files[i].length < shares[i]) {
       if (off(plan.host)) continue;
-      await take(i, framePoints(shares[i]));
+      await take(i, lacking(i, shares[i]));
     }
     videos++;
   }
@@ -909,8 +1030,7 @@ export async function postFrames(c, dir, deps, { have = [] } = {}) {
     const short = FRAMES_WANTED - count();
     if (short <= 0) break;
     if (files[i].length < shares[i] || off(plan.host)) continue;
-    // The middle first: it's the farthest from the two a video with a share of two gave.
-    const points = [50, 25, 75].filter((p) => !files[i].includes(frameName(i, p))).slice(0, short);
+    const points = lacking(i, files[i].length + short);
     if (points.length) await take(i, points);
   }
   if (!count()) throw Object.assign(error || new FrameError(`${plans[0].host}: left for a later run`, { stopHost: true }), { stopHosts: [...stopHosts] });
@@ -944,7 +1064,7 @@ async function videoFrames(plan, dir, deps, { video, points }) {
     const resp = await fetch(plan.url, { headers: { 'User-Agent': UA, Accept: 'text/html' }, signal: AbortSignal.timeout(timeoutMs) });
     if (!resp.ok) { await resp.body?.cancel?.().catch(() => {}); throw new FrameError(`vrbangers: HTTP ${resp.status} for the scene page`); }
     const slug = plan.slug || /\/video\/([^/?#]+)/.exec(plan.url)?.[1] || '';
-    const urls = vrbangersPageImages(await resp.text(), slug, points.length);
+    const urls = vrbangersPageImages(await resp.text(), slug, points);
     if (!urls.length) throw new FrameError('vrbangers: no gallery images on the scene page');
     const r = await grabImages({ urls, headers: { 'User-Agent': UA }, dir, points, video, clear: false, run, timeoutMs });
     if (!r.files.length) throw new FrameError(`vrbangers: ${r.errors[0] || 'no image saved'}`);

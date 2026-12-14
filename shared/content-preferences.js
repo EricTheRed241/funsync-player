@@ -31,9 +31,10 @@
 // `swipeDeck.yesCreatorBonus` (JSON only, read by crates/scout-report): score points the swipe
 // deck adds to cards of the creators you said yes to on the Creators site (swiped yes,
 // favourites, pornstar list).
-// `swipeDeck.recency` (JSON only, read by crates/scout-report): the swipe deck's bonus for new
-// cards, `maxBonus` points for one dated today, halving every `halfLifeDays` (by a post's
-// creation or a scene's release date), so every tab leads with the best and the newest.
+// `swipeDeck.recency` (read by crates/scout-report; DECK_RECENCY here, for the order
+// eroscripts:scout --frames works in): the swipe deck's bonus for new cards, `maxBonus` points
+// for one dated today, halving every `halfLifeDays` (by a post's creation or a scene's release
+// date), so every tab leads with the best and the newest.
 
 import data from './content-preferences.json' with { type: 'json' };
 
@@ -126,6 +127,9 @@ export const PMV_TITLE = /(?<![\p{L}\p{N}])(pmv|hmv|cock ?hero|fap ?hero)(?![\p{
 // FapTap has no multi-axis scripts, so none of its scenes has one.
 /** The library drive's free space rule, in percent of its size: downloads keep `minFreePercent` free, below `warnFreePercent` the swipe page and downloads box warn. */
 export const DISK = data.disk;
+
+/** The swipe deck's bonus for new cards (`swipeDeck.recency`: `maxBonus`, `halfLifeDays`), which `eroscripts:scout --frames` orders its work by. */
+export const DECK_RECENCY = data.swipeDeck.recency;
 /** FapTap (single-axis only): a video needs at least FAPTAP_FOCUS_MIN of these themes, by tag or title (VR also by FapTap's flag); favourites need none. */
 export const FAPTAP_FOCUS = [
   { name: 'PMV / HMV', tags: [...PMV_TAGS], title: PMV_TITLE },

@@ -166,8 +166,10 @@ pub struct Detail {
     pub passthrough: bool,
 }
 
-/// Stills kept per scene, after the thumbnail.
-pub const IMAGES: usize = 4;
+/// Stills kept per scene, after the thumbnail: more than the swipe deck shows (five pictures
+/// a card), so a card keeps the four it is dealt at (scout_report::deck::MIN_PICTURES) when
+/// the deck's checks leave some out (two stills that look the same).
+pub const IMAGES: usize = 7;
 
 /// The fps lookup of a digest (`data.digest.videoFps: [{id, name}]`).
 pub fn fps_table(v: &Value) -> BTreeMap<u64, f64> {
@@ -348,7 +350,8 @@ mod tests {
                 {"permalink": "/u/2.jpg", "previews": [{"sizeAlias": "L", "permalink": "/u/2_L.jpg"}]},
                 {"permalink": "/u/3.jpg"},
                 {"permalink": "http://insecure/4.jpg"},
-                {"permalink": "/u/5.jpg"}, {"permalink": "/u/6.jpg"}],
+                {"permalink": "/u/5.jpg"}, {"permalink": "/u/6.jpg"}, {"permalink": "/u/7.jpg"},
+                {"permalink": "/u/8.jpg"}, {"permalink": "/u/9.jpg"}],
             "videoTechBar": {"fps": [2, 1]},
             "videoSettings": {"transparency": {"mode": 0}}
         }}});
@@ -361,9 +364,13 @@ mod tests {
                 "https://content.vrbangers.com/u/1_XL.jpg",
                 "https://content.vrbangers.com/u/2_L.jpg",
                 "https://content.vrbangers.com/u/3.jpg",
-                "https://content.vrbangers.com/u/5.jpg"
+                "https://content.vrbangers.com/u/5.jpg",
+                "https://content.vrbangers.com/u/6.jpg",
+                "https://content.vrbangers.com/u/7.jpg",
+                "https://content.vrbangers.com/u/8.jpg"
             ]
         );
+        assert_eq!(d.images.len(), IMAGES);
         assert_eq!(d.fps, Some(60.0));
         assert!(!d.passthrough);
         let ar = json!({"status": {"code": 1}, "data": {"item": {"videoSettings": {"transparency": {"mode": 2}}}}});

@@ -15,8 +15,10 @@ use slr_scout::text;
 use std::collections::{BTreeMap, HashSet};
 use std::io::Write;
 
-/// Stills after the thumbnail in a scene card.
-pub const IMAGES: usize = 4;
+/// Stills after the thumbnail in a scene card: more than the swipe deck shows (five pictures
+/// a card), so a card keeps the four it is dealt at (scout_report::deck::MIN_PICTURES) when
+/// the deck's checks leave some out (PMVHaven's timeline stills are sometimes blank).
+pub const IMAGES: usize = 7;
 /// Details read between saves of the detail cache.
 pub const CHECKPOINT: usize = 100;
 

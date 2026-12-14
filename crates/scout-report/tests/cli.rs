@@ -166,15 +166,21 @@ fn with_a_pin_this_mac_still_gets_in_and_logins_set_the_cookie() {
     assert!(String::from_utf8_lossy(&body).contains("Wrong PIN"));
 }
 
+/// Four pictures (the deck deals a card once it has that many): `<stem>-<n>.jpg`.
+fn four(stem: &str) -> Vec<String> {
+    (1..=4).map(|n| format!("{stem}-{n}.jpg")).collect()
+}
+
 #[test]
 fn swipes_through_the_deck() {
     let tmp = TempDir::new("swipe");
     let ud = tmp.0.join("userData");
     fs::create_dir_all(&ud).unwrap();
     let state = json!({"version": 1, "topics": {
-        "31": {"verdict": "candidate", "title": "Thirty-one", "image": "https://x/31.jpg",
-               "images": ["https://x/31.jpg", "https://x/31b.jpg"]},
-        "32": {"verdict": "candidate", "title": "Thirty-two"}
+        "31": {"verdict": "candidate", "title": "Thirty-one", "image": "https://x/31-1.jpg",
+               "images": four("https://x/31")},
+        "32": {"verdict": "candidate", "title": "Thirty-two", "images": four("https://x/32")},
+        "33": {"verdict": "candidate", "images": four("https://x/33")}
     }});
     let waiting = json!({"candidates": [
         {"id": 31, "title": "L31", "score": 9.5, "vr": true, "creampie": true,
@@ -230,7 +236,7 @@ fn swipes_through_the_deck() {
     assert_eq!(
         deck["cards"][0],
         json!({"source": "eroscripts", "id": 31, "url": "https://discuss.eroscripts.com/t/31", "title": "Thirty-one", "author": null,
-               "images": [{"url": "https://x/31.jpg", "from": "post"}, {"url": "https://x/31b.jpg", "from": "post"}], "score": 9.5, "vr": true,
+               "images": four("https://x/31").iter().map(|u| json!({"url": u, "from": "post"})).collect::<Vec<_>>(), "score": 9.5, "vr": true,
                "handmadeTwist": true, "videos": 1, "creampie": true,
                "topTags": [{"tag": "pov", "score": 3.0}],
                "tags": [{"tag": "pov", "score": 3.0}, {"tag": "anal", "score": -2.0}],
@@ -331,6 +337,7 @@ fn every_source_deals_into_the_tabs_and_swipes_into_its_own_file() {
     "scenes": [
         {"id": 66249, "title": "Same video as post 34", "score": 8, "vr": true},
         {"id": 51207, "title": "Scene", "score": 6, "vr": true, "tags": ["milf"], "tagScores": {"milf": 2},
+         "images": four("https://slr/51207"),
          "scriptSource": "slr-handcrafted", "scoreParts": {"vr": 2, "tag:milf": 2}},
         {"id": 70001, "title": "Downloaded", "score": 9, "vr": true, "fetchedAt": "2026-11-13T19:00:00.000Z"}
     ]});
@@ -339,18 +346,33 @@ fn every_source_deals_into_the_tabs_and_swipes_into_its_own_file() {
          "title": "Same as post 35", "score": 50, "vr": true, "script": {"axes": []}},
         {"id": "7b", "site": "vrconk", "url": "https://vrconk.com/video/hand-made/", "title": "Hand-made twist",
          "studio": "VRConk", "score": 7, "vr": true, "script": {"url": "https://mov/x.funscript", "axes": ["twist", "roll"]},
-         "thumbnail": "https://content/7b.jpg", "images": ["https://content/7b-2.jpg"]},
+         "thumbnail": "https://content/7b.jpg", "images": ["https://content/7b-2.jpg", "https://content/7b-3.jpg", "https://content/7b-4.jpg"]},
         {"id": "8c", "site": "vrbangers", "url": "https://vrbangers.com/video/in-library/", "score": 70, "vr": true,
          "inLibrary": true}
     ]});
     let pmvhaven = json!({"version": 1, "scenes": [
         {"id": "pmv1", "site": "pmvhaven", "url": "https://pmvhaven.com/video/x_pmv1", "title": "Flat PMV",
-         "score": 2, "vr": false, "pmv": true, "script": {"axes": []}}
+         "score": 2, "vr": false, "pmv": true, "script": {"axes": []}, "images": four("https://pmv/1")}
     ]});
     let faptap = json!({"generatedAt": "2026-11-15T00:00:00.000Z", "candidates": [
         {"id": "1957860091331874817", "title": "FapTap flat", "url": "https://faptap.net/v/1957860091331874817",
-         "author": "scripter", "score": 3, "vr": false, "duration": 300, "projection": "MONO_FLAT", "quality": 1080}
+         "author": "scripter", "score": 3, "vr": false, "duration": 300, "projection": "MONO_FLAT", "quality": 1080,
+         "images": four("https://faptap/1")}
     ]});
+    let topics: serde_json::Map<String, Value> = [31, 34, 35, 36, 37, 38]
+        .into_iter()
+        .map(|id| {
+            (
+                id.to_string(),
+                json!({"images": four(&format!("https://x/{id}"))}),
+            )
+        })
+        .collect();
+    fs::write(
+        ud.join("eroscripts-scout-state.json"),
+        json!({"version": 1, "topics": topics}).to_string(),
+    )
+    .unwrap();
     fs::write(ud.join("eroscripts-scout.json"), waiting.to_string()).unwrap();
     for (name, v) in [
         ("slr-scout.json", &slr),
@@ -385,7 +407,10 @@ fn every_source_deals_into_the_tabs_and_swipes_into_its_own_file() {
     assert_eq!(cards(&twist), ["eroscripts:31", "vrb:7b"]);
     assert_eq!(
         twist["cards"][1]["images"],
-        json!([{"url": "https://content/7b.jpg", "from": "scene"}, {"url": "https://content/7b-2.jpg", "from": "scene"}])
+        json!(
+            ["", "-2", "-3", "-4"]
+                .map(|n| json!({"url": format!("https://content/7b{n}.jpg"), "from": "scene"}))
+        )
     );
     assert_eq!(twist["cards"][1]["axes"], json!(["twist", "roll"]));
     // The page's Hand-made twist chip: the card's own flag, on posts and scenes.

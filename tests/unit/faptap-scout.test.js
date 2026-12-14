@@ -8,7 +8,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   tagSlug, videoTags, screenVideo, pickSource, csvToFunscript, vrSuffix, toCandidate, mergeCandidates, fetchedKey, FAPTAP_RULES_VERSION,
-  livePerformerNames, hasLivePerformer, mergeCookies, withPerformers, faptapArtist, faptapSceneName, thumbnailUrl, stillWanted, listVideos, FEED,
+  livePerformerNames, hasLivePerformer, mergeCookies, withPerformers, faptapArtist, faptapSceneName, thumbnailUrl, bunnyStills, stillWanted, listVideos, FEED,
 } from '../../scripts/faptap-scout-lib.mjs';
 import { emptyScoutState, listFeed, markTopic, seenTopic, RULES_VERSION } from '../../scripts/eroscripts-scout-lib.mjs';
 import { DEFAULT_TAG_SCORES as D } from '../../shared/preference-score.js';
@@ -67,6 +67,24 @@ describe('thumbnailUrl', () => {
     expect(thumbnailUrl({ thumbnail_url: 'https://vz-1.b-cdn.net/abc/thumbnail.jpg' })).toBe('https://vz-1.b-cdn.net/abc/thumbnail.jpg');
     expect(thumbnailUrl({ thumbnail_url: '../secrets' })).toBeNull();
     expect(thumbnailUrl({})).toBeNull();
+  });
+  it('a video on Bunny brings its five numbered stills, so its swipe card has the four pictures it is dealt at', () => {
+    const v = { id: 7, name: 'T', thumbnail_url: 'https://vz-3d77bc0a-a87.b-cdn.net/51b76972-f8c9/thumbnail.jpg' };
+    const stills = [1, 2, 3, 4, 5].map((n) => `https://vz-3d77bc0a-a87.b-cdn.net/51b76972-f8c9/thumbnail_${n}.jpg`);
+    expect(bunnyStills(v.thumbnail_url)).toEqual(stills);
+    const c = toCandidate(v, screenVideo(v));
+    expect(c.images).toEqual(stills);
+    expect(new Set([c.thumbnail, ...c.images]).size).toBeGreaterThanOrEqual(4);
+    // A candidate saved before stills were kept gets them from its thumbnail when the list is merged.
+    const old = { id: '7', likes: 10, tags: ['creampie', 'hmv'], title: 'T', thumbnail: c.thumbnail };
+    expect(mergeCandidates([old], [], () => false)[0].images).toEqual(stills);
+    expect(mergeCandidates([{ ...old, images: ['https://x/kept.jpg'] }], [], () => false)[0].images).toEqual(['https://x/kept.jpg']);
+    // An uploaded thumbnail, another host or none: no stills to name.
+    const uploaded = { id: 8, name: 'U', thumbnail_url: 'thumbnails/17692.webp' };
+    expect(toCandidate(uploaded, screenVideo(uploaded)).images).toEqual([]);
+    expect(bunnyStills('https://evil.example/vz-1.b-cdn.net/abc/thumbnail.jpg')).toEqual([]);
+    expect(bunnyStills('https://vz-1.b-cdn.net/abc/other.jpg')).toEqual([]);
+    expect(bunnyStills(null)).toEqual([]);
   });
 });
 

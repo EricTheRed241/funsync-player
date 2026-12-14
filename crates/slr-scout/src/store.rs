@@ -74,6 +74,10 @@ pub struct Scene {
     pub date: Option<String>,
     pub duration_s: Option<u64>,
     pub thumbnail: Option<String>,
+    /// The scene's own stills (its details' `images`), https, at most `slr::IMAGES`: the
+    /// card's pictures after its cover (scout-report's scene cards read `images`).
+    #[serde(default)]
+    pub images: Vec<String>,
     pub vr: bool,
     pub fps: Option<serde_json::Number>,
     pub passthrough: bool,
@@ -244,6 +248,7 @@ mod tests {
             date: Some("2026-04-24".into()),
             duration_s: Some(1629),
             thumbnail: None,
+            images: Vec::new(),
             vr: true,
             fps: Some(60.into()),
             passthrough: false,
@@ -320,6 +325,7 @@ mod tests {
             at: "2026-11-14T00:00:00.000Z".into(),
             source: "slr: 1_1080p.mp4".into(),
             files: vec!["25.jpg".into(), "75.jpg".into()],
+            wanted: 5,
         });
         s.frames_failed = Some(FramesFailed {
             at: "2026-11-01T00:00:00.000Z".into(),
@@ -329,7 +335,7 @@ mod tests {
         assert!(text.contains(r#""scoreParts":{"handmadeScript":4,"popularity":1.12}"#));
         assert!(text.contains(r#""score":5.12"#));
         assert!(text.contains(
-            r#""frames":{"at":"2026-11-14T00:00:00.000Z","source":"slr: 1_1080p.mp4","files":["25.jpg","75.jpg"]}"#
+            r#""frames":{"at":"2026-11-14T00:00:00.000Z","source":"slr: 1_1080p.mp4","files":["25.jpg","75.jpg"],"wanted":5}"#
         ));
         assert!(text.contains(r#""framesFailed":{"at":"2026-11-01T00:00:00.000Z","reason":"x"}"#));
         let file = ScoutFile {

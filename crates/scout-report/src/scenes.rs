@@ -209,7 +209,7 @@ pub struct SceneCard {
     /// The studio, uploader or FapTap author: shown where a post shows its author.
     pub author: Option<String>,
     pub actors: Vec<String>,
-    /// Up to deck::MAX_IMAGES (deck::card_images): (SLR) its preview frames on disk
+    /// Up to deck::MAX_IMAGES (deck::picture): (SLR) its preview frames on disk
     /// (`frames/slr/…`), then the https thumbnail and the scene's other https stills (the site's
     /// own, `scene`), then the creators' pictures; each with where it comes from.
     pub images: Vec<deck::Image>,
@@ -291,15 +291,13 @@ fn scene_tags(s: &Value) -> (Vec<SceneTag>, Vec<TagScore>) {
 }
 
 /// The scene's https pictures, the site's own stills: `thumbnail` (FapTap's older lists:
-/// `thumbnailUrl`), then `images`, each once, at most deck::MAX_IMAGES.
+/// `thumbnailUrl`), then `images`, each once (deck::card_images cuts to deck::MAX_IMAGES after
+/// the picture checks, so a blank or repeated still makes room for the next).
 fn scene_images(s: &Value) -> Vec<deck::Image> {
     let thumb = https(str_of(s, "thumbnail").or_else(|| str_of(s, "thumbnailUrl")));
     let rest = strings_of(s, "images").unwrap_or_default();
     let mut out: Vec<deck::Image> = Vec::new();
     for url in thumb.into_iter().chain(rest) {
-        if out.len() == deck::MAX_IMAGES {
-            break;
-        }
         if url.starts_with("https://") && !out.iter().any(|i| i.url == url) {
             out.push(deck::Image::new(url, deck::Origin::Scene));
         }
@@ -527,7 +525,7 @@ mod tests {
                 "source": "vrb", "site": "vrconk", "id": "6accfc2cff316f0c39086f52",
                 "url": "https://vrconk.com/video/wet-and-wild/", "title": "Wet & Wild",
                 "author": "VRConk", "actors": ["Angel Youngs"],
-                "images": (["t", "1", "3", "4", "5"].map(|n| json!({"url": format!("https://c/{n}.jpg"), "from": "scene"}))),
+                "images": (["t", "1", "3", "4", "5", "6"].map(|n| json!({"url": format!("https://c/{n}.jpg"), "from": "scene"}))),
                 "score": 7.5, "scoreParts": {"vr": 3, "tag:creampie": 2}, "vr": true, "creampie": true,
                 "runtimeMs": 4_041_000, "date": "2026-10-14", "fps": 60.0, "passthrough": true,
                 "pmv": false, "compilation": false, "likes": 3233,

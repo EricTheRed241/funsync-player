@@ -35,7 +35,7 @@ pub struct Scene {
     pub date: Option<String>,
     pub duration_s: Option<u64>,
     pub thumbnail: Option<String>,
-    /// Timeline stills, at most 4.
+    /// Timeline stills, at most scan::IMAGES.
     pub images: Vec<String>,
     pub vr: bool,
     /// The layout's file-name suffix (`classify::vr_suffix`; empty when flat).

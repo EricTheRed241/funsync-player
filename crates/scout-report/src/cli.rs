@@ -47,6 +47,12 @@ tab deals the last year first (DECK_YEARS) and, while that holds fewer than 100 
 (DECK_MIN), goes on with the best older ones, so a tab only runs out when it's empty. A
 request naming its window gets just that (/api/deck?years=N, 0 = every card; the deck's
 `older` says what the next window back adds).
+A tab deals a card only once it has 4 pictures that pass the picture checks (MIN_PICTURES:
+frames of its video, the post's own and its replies', a scene's stills, the creators'
+pictures). A card with fewer waits: it isn't dealt or counted in `remaining`, the deck says
+how many of its window wait (`waitingPictures`; the counter: 212 left · 340 waiting for
+pictures), and it comes in by itself once its pictures exist (the hourly deck-frames job,
+the scouts' scans).
 On a wide window (900 px and up) the card puts the image on the left and every
 detail beside it: all tags with their tag scores, likes, hosts, size, dates and the
 scene list (a scene: performers, studio, script, score parts). Right = wanted: the
@@ -76,7 +82,7 @@ share, amber when low, red when full; it links to the Downloads page. On a phone
 and narrower) the drive bar and Last scanned fold into it; a tap on its drive part opens
 them. An empty Twist, VR, Flat or SLR tab lists the scan jobs that bring its cards
 (deploy/jobs.json: eroscripts-scout, vrb-scout, pmvhaven-scout, faptap-scout, creators,
-slr-downloads; /api/jobs) with their next run and a Scan now button, which asks the job
+slr-downloads, and deck-frames, whose frames bring in the cards waiting for pictures; /api/jobs) with their next run and a Scan now button, which asks the job
 runner's scheduler to run it now (POST /api/jobs/start {job}, as npm run jobs -- start
 <job> does; scan jobs only).
 

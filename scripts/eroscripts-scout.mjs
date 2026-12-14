@@ -185,11 +185,13 @@ Rename:
                          with --ids, only those posts' scenes
 Frames (for the swipe deck's cards; free reads only):
   --frames [N]           every waiting post not in the library and not swiped yet (either way) gets frames of its
-                         videos, at least ${frames.FRAMES_WANTED} a post: one video gives three (at 25, 50 and 75 % of its length), a
-                         post with more videos one of each (at most ${frames.MAX_FRAMES}); one eye for stereo VR, card-sized (≤ ${frames.MAX_FRAME_WIDTH} px
-                         wide), in <userData>/${frames.FRAMES_DIR}/eroscripts/<id>/. Posts with the fewest images of their own
-                         first, then by score; then posts whose frames came out short or whose other videos weren't
-                         read yet; at most N posts (default ${frames.DEFAULT_FRAME_POSTS}).
+                         videos, ${frames.FRAMES_WANTED} a post (the swipe deck deals a card once it has ${frames.MIN_PICTURES} pictures): one video gives
+                         them at ${frames.FRAME_POINTS.join(', ')} % of its length, more videos share them out (at most ${frames.MAX_FRAMES} videos);
+                         a post with frames from before gets only the ones it lacks. One eye for stereo VR,
+                         card-sized (≤ ${frames.MAX_FRAME_WIDTH} px wide), in <userData>/${frames.FRAMES_DIR}/eroscripts/<id>/. In the deck's order:
+                         posts whose card is short of ${frames.MIN_PICTURES} pictures first, then the rest; within each by score
+                         plus the deck's bonus for new posts, the one closest to ${frames.MIN_PICTURES} pictures first at the same
+                         score; at most N posts (default ${frames.DEFAULT_FRAME_POSTS}).
                          Hosts: forum, rule34video, pmvhaven, hanime1 and iwara (the direct file yt-dlp finds), gofile
                          (the guest account), pixeldrain (a hotlink-protected file fails), MEGA (stops at its
                          bandwidth limit), SexLikeReal's free trailer (never an account download), VRBangers' public
@@ -1506,8 +1508,9 @@ async function planGofile(queue, { userData, incoming }) {
  * `--frames N`: frames for the swipe deck (scripts/scout-frames.mjs). First the frames file
  * (`<userData>/eroscripts-scout-frames.json`) takes in what earlier runs left (frames.migrateFrames:
  * records still on the scan state, folders on disk without a record). Then the waiting posts
- * frames.framesQueue picks (not in the library: lib.notYetHeld and the scout's own sidecars; not swiped
- * either way; no frames or a failure older than a week, or frames that want more: frames.wantsMoreFrames),
+ * frames.framesQueue picks, in the swipe deck's order (not in the library: lib.notYetHeld and the scout's own
+ * sidecars; not swiped either way; no frames or a failure older than a week, or frames that want more:
+ * frames.wantsMoreFrames; a picture the deck's checks leave out doesn't count as one of a post's),
  * at most `opts.frames` of them read (none started later than `opts.minutes` into the run), each recorded
  * in the frames file (`frames` / `framesFailed`) as it's done. The scan state and the list are only read, so
  * this runs beside a scan or a download (its own lock). A host whose allowance runs out (MEGA's bandwidth)
@@ -1533,11 +1536,14 @@ async function makeFrames(opts, { api, userData, config, incoming }) {
   const ownTopics = new Set();
   fetchedScenes(incoming, userData, ownTopics);
   const open = new Set(lib.notYetHeld(candidates, { knownTopics, turnedDown, libraryVideos: library.videos }).queue.map((c) => c.id));
+  const checks = frames.readPictureChecks(userData);
   const queue = frames.framesQueue(candidates.filter((c) => !opts.ids || opts.ids.has(c.id)), {
     state, framesFile, swiped: new Set([...wanted, ...hidden]), inLibrary: (c) => ownTopics.has(c.id) || !open.has(c.id),
+    checks,
   });
   const again = queue.filter((q) => q.more).length;
-  console.log(`Frames: ${queue.length - again} unswiped waiting posts without frames${again ? `, ${again} to read again (another video, or short of ${frames.FRAMES_WANTED})` : ''}; reading at most ${opts.frames}${opts.minutes ? ` in ${opts.minutes} min` : ''}`);
+  const short = queue.filter((q) => q.pictures < frames.MIN_PICTURES).length;
+  console.log(`Frames: ${queue.length} unswiped waiting posts to read (${short} whose card is short of the deck's ${frames.MIN_PICTURES} pictures: those first; ${again} with frames from before, short of ${frames.FRAMES_WANTED} or of a video); reading at most ${opts.frames}${opts.minutes ? ` in ${opts.minutes} min` : ''}`);
   const { File } = await import('megajs');
   const cookie = api._headers().Cookie;
   const stopped = new Map();
@@ -1566,7 +1572,7 @@ async function makeFrames(opts, { api, userData, config, incoming }) {
     const secs = () => `${((Date.now() - t0) / 1000).toFixed(1)} s`;
     try {
       const r = await frames.postFrames(c, dir, deps, { have });
-      frames.recordFrames(framesFile, c.id, { source: [was?.source, r.source].filter(Boolean).join('; '), files: r.files, videos: r.videos });
+      frames.recordFrames(framesFile, c.id, { source: [...new Set([was?.source, r.source].filter(Boolean).flatMap((src) => src.split('; ')))].join('; '), files: r.files, videos: r.videos });
       for (const [host, n] of Object.entries(r.read)) frames.addHostBytes(framesFile, host, n);
       made++;
       frameCount += r.files.length - have.length;

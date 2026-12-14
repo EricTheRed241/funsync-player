@@ -20,14 +20,16 @@ use std::path::Path;
 
 /// The jobs whose runs bring new cards, with the name the page shows: the scouts' scans
 /// (eroscripts-scout, vrb-scout, pmvhaven-scout and faptap-scout hourly; creators by its Orca
-/// automation) and the daily SLR run, which scans SLR before it downloads.
-pub const SCAN_JOBS: [(&str, &str); 6] = [
+/// automation), the daily SLR run, which scans SLR before it downloads, and the hourly frames
+/// run, which gives waiting posts the pictures a card is dealt at (crate::deck::MIN_PICTURES).
+pub const SCAN_JOBS: [(&str, &str); 7] = [
     ("eroscripts-scout", "EroScripts"),
     ("vrb-scout", "VRBangers"),
     ("pmvhaven-scout", "PMVHaven"),
     ("faptap-scout", "FapTap"),
     ("creators", "Creators"),
     ("slr-downloads", "SLR"),
+    ("deck-frames", "Frames"),
 ];
 
 #[derive(Debug, Serialize)]

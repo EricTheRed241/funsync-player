@@ -16,13 +16,21 @@
 //! names its window (`years`) gets exactly that window; the deck says what an older window
 //! would add to what it deals (`older`). Scores, tag scores and
 //! creampie come from the scouts' files (`score`, `tagScores`, `creampie`); Rust only adds
-//! the yes-creator bonus (`swipeDeck.yesCreatorBonus`) to a yes creator's cards. Dealt cards
-//! name the creators in them (`people`, crate::creators::Creators::add_people), each with her
+//! the yes-creator bonus (`swipeDeck.yesCreatorBonus`) to a yes creator's cards. Every card
+//! names the creators in it (`people`, crate::creators::Creators::add_people), each with her
 //! best picture, which also joins the card's images; dealt posts say what the next download
 //! would do with each of their videos (`download`, crate::hosts).
 //!
-//! Each tab's scored deck is kept between requests until one of its files changes
-//! (crate::cache); a request only applies its seed, years window and `exclude`.
+//! A swipe tab deals a card only once it has MIN_PICTURES pictures that pass the picture
+//! checks (user, 2026-12-14: "only add a card to the stack after it has at least 4 thumbnails,
+//! derived from any source"): frames, the post's or scene's own, its replies', the creators'
+//! (`picture`). A card with fewer waits: it isn't dealt or counted in `remaining`, the deal
+//! says how many of its window wait (`waitingPictures`), and it comes in by itself once its
+//! pictures exist (eroscripts:scout --frames, the scene scouts' stills).
+//!
+//! Each tab's scored deck, with its cards' pictures, is kept between requests until one of
+//! its files changes (crate::cache); a request only applies its seed, years window and
+//! `exclude`.
 
 use crate::creators::{Creators, Person};
 use crate::hosts::{self, Download};
@@ -58,8 +66,13 @@ pub const DECK_MIN: usize = 100;
 /// Most years a deck request may ask for (`years=N`; 0 = every card, undated ones too).
 pub const MAX_YEARS: u32 = 100;
 const DAYS_PER_YEAR: i64 = 365;
-/// Images per card (the scouts save at most this many).
+/// Images per card.
 pub const MAX_IMAGES: usize = 5;
+/// Pictures a card needs before a swipe tab (Twist, VR, Flat, SLR) deals it: the ones that
+/// pass the picture checks (crate::picture_checks), whatever they come from (user,
+/// 2026-12-14: "lots of cards with only one still"). scripts/scout-frames.mjs MIN_PICTURES
+/// and crates/slr-scout frames.rs take enough frames for a card to get there by them alone.
+pub const MIN_PICTURES: usize = 4;
 /// Scenes listed per card; the rest only count (`moreScenes`).
 pub const MAX_SCENES: usize = 20;
 const TOP_TAGS: usize = 3;
@@ -170,8 +183,15 @@ impl Default for Deal {
 pub struct Deck {
     /// Cards left to swipe in this deal (all it can reach, not just the ones returned): the
     /// tab's cards within the years window, plus the older ones a short default window goes
-    /// on with.
+    /// on with. Only cards with MIN_PICTURES pictures.
     pub remaining: usize,
+    /// Cards of this deal's years window (of the whole tab without one) that aren't dealt or
+    /// counted in `remaining` because they have fewer than MIN_PICTURES pictures yet.
+    pub waiting_pictures: usize,
+    /// A built deck's cards short of MIN_PICTURES (`picture`): the day each dates from (None:
+    /// undated), which is all a deal needs of them.
+    #[serde(skip)]
+    pub short: Vec<Option<i64>>,
     /// Right swipes in this tab still to download, every source: waiting posts not in the
     /// library (the next `eroscripts:scout --fetch --auto`) and scenes not fetched or in the
     /// library (each scout's `--fetch`).
@@ -275,6 +295,13 @@ impl DeckCard {
     /// `<source>:<id>`: the card's identity across sources (`exclude` takes these).
     pub fn key(&self) -> String {
         format!("{}:{}", self.source(), self.id())
+    }
+
+    pub fn images(&self) -> &[Image] {
+        match self {
+            DeckCard::Post(p) => &p.images,
+            DeckCard::Scene(s) => &s.images,
+        }
     }
 
     pub fn score(&self) -> f64 {
@@ -478,41 +505,13 @@ impl Files {
     }
 }
 
-/// Deal the cards `deal` asks for from the files (crate::cache). Every dealt card's pictures are
-/// its frames first (a post's record in frames::EROSCRIPTS_FILE, an SLR scene's `frames` in
-/// slr-scout.json), then its own, less those deck:pictures found useless or repeated
-/// (crate::picture_checks; card_images), then every dealt card names the creators in it
-/// (`people`) and adds their pictures, and every dealt post gets its videos' download states
-/// (`download`).
+/// Deal the cards `deal` asks for from the files (crate::cache), whose decks come with every
+/// card's pictures and without the cards short of MIN_PICTURES (`picture`). Every dealt post
+/// gets its videos' download states (`download`), and a host's picture with a card-sized copy
+/// is listed as that copy (crate::thumbs).
 pub fn load(user_data: &Path, deal: &Deal) -> Deck {
     let snap = cache::snapshot(user_data, deal.stack);
-    load_from(user_data, &snap, deal, &snap.checks, true)
-}
-
-/// `load` with these picture checks and the hosts' URLs of every picture, not their card-sized
-/// copies (deck:pictures passes no checks, to see every picture).
-pub fn load_with(user_data: &Path, deal: &Deal, checks: &Checks) -> Deck {
-    load_from(
-        user_data,
-        &cache::snapshot(user_data, deal.stack),
-        deal,
-        checks,
-        false,
-    )
-}
-
-/// The dealt cards (see load); `copies`: a host's picture with a card-sized copy is listed as
-/// that copy (crate::thumbs).
-fn load_from(
-    user_data: &Path,
-    snap: &cache::Snapshot,
-    deal: &Deal,
-    checks: &Checks,
-    copies: bool,
-) -> Deck {
     let mut deck = snap.deck.dealt(deal);
-    let files = &snap.files;
-    let slr = files.scene_file(scenes::Source::Slr);
     let dealt_posts: HashSet<u64> = deck
         .cards
         .iter()
@@ -521,13 +520,13 @@ fn load_from(
             DeckCard::Scene(_) => None,
         })
         .collect();
-    let post_scenes: HashMap<u64, &[Value]> = candidates(&files.waiting)
+    let post_scenes: HashMap<u64, &[Value]> = candidates(&snap.files.waiting)
         .filter(|(id, _)| dealt_posts.contains(id))
         .map(|(id, cand)| (id, cand_scenes(cand)))
         .collect();
     let now = now_ms();
     for card in &mut deck.cards {
-        let (images, made_frames) = match card {
+        let images = match card {
             DeckCard::Post(p) => {
                 p.download = hosts::status(
                     p.id,
@@ -536,20 +535,71 @@ fn load_from(
                     &snap.rejected,
                     now,
                 );
-                let made = frames::urls(
-                    user_data,
-                    frames::Source::Eroscripts,
-                    p.id,
-                    frames::post_record(&snap.frames, p.id),
-                );
+                &mut p.images
+            }
+            DeckCard::Scene(s) => &mut s.images,
+        };
+        for img in images.iter_mut() {
+            if let Some(local) = crate::thumbs::served(user_data, &img.url) {
+                img.url = local;
+            }
+        }
+    }
+    deck.problems = snap.problems.clone();
+    deck
+}
+
+/// Every card `deal` reaches with every picture it could show, by the hosts' URLs: no picture
+/// checks, no MAX_IMAGES and no MIN_PICTURES. deck:pictures looks at them all, so a card's
+/// pictures are checked before it is dealt and the ones past its first five too.
+pub fn load_unchecked(user_data: &Path, deal: &Deal) -> Deck {
+    let snap = cache::snapshot(user_data, deal.stack);
+    let mut deck = build(&snap.files, deal.stack);
+    picture(
+        &mut deck,
+        user_data,
+        &snap.files,
+        &snap.frames,
+        &Checks::default(),
+        (0, usize::MAX),
+    );
+    let mut deck = deck.dealt(deal);
+    deck.problems = snap.problems.clone();
+    deck
+}
+
+/// Give every card of a built deck its pictures: its frames first (those on disk of a post's
+/// record in `made`, frames::EROSCRIPTS_FILE, or of an SLR scene's `frames` in
+/// slr-scout.json), then its own, less those `checks` found useless or repeated
+/// (card_images), then the pictures of the creators it names (`people`). `(min, max)`: a card
+/// keeps at most `max` pictures, and one left with fewer than `min` leaves the deck (`short`
+/// keeps its day; `remaining` counts the rest): a tab's deck takes (MIN_PICTURES, MAX_IMAGES).
+pub fn picture(
+    deck: &mut Deck,
+    user_data: &Path,
+    files: &Files,
+    made: &Value,
+    checks: &Checks,
+    (min, max): (usize, usize),
+) {
+    let slr = scenes::Source::Slr;
+    let slr_scenes: HashMap<String, &Value> = if deck.cards.iter().any(|c| c.source() == slr.name())
+    {
+        scenes::scenes(slr, files.scene_file(slr)).collect()
+    } else {
+        HashMap::new()
+    };
+    let mut ready = Vec::with_capacity(deck.cards.len());
+    for mut card in deck.cards.drain(..) {
+        let (images, made_frames) = match &mut card {
+            DeckCard::Post(p) => {
+                let rec = frames::post_record(made, p.id);
+                let made = frames::urls(user_data, frames::Source::Eroscripts, p.id, rec);
                 (&mut p.images, made)
             }
             DeckCard::Scene(s) => {
-                let slr_frames = match s.id.parse::<u64>() {
-                    Ok(id) if s.source == scenes::Source::Slr.name() => {
-                        let rec = scenes::scenes(scenes::Source::Slr, slr)
-                            .find(|(sid, _)| *sid == s.id)
-                            .map_or(&Value::Null, |(_, rec)| rec);
+                let slr_frames = match (s.id.parse::<u64>(), slr_scenes.get(&s.id)) {
+                    (Ok(id), Some(rec)) if s.source == slr.name() => {
                         frames::urls(user_data, frames::Source::Slr, id, rec)
                     }
                     _ => Vec::new(),
@@ -561,18 +611,17 @@ fn load_from(
             .into_iter()
             .map(|url| Image::new(url, Origin::Frame))
             .collect();
-        card_images(made_frames, images, checks);
-        if copies {
-            for img in images.iter_mut() {
-                if let Some(local) = crate::thumbs::served(user_data, &img.url) {
-                    img.url = local;
-                }
-            }
+        card_images(made_frames, images, checks, max);
+        files.creators.add_people(user_data, &mut card, max);
+        if card.images().len() < min {
+            deck.short.push(card.day());
+        } else {
+            ready.push(card);
         }
-        files.creators.add_people(user_data, card);
     }
-    deck.problems = snap.problems.clone();
-    deck
+    deck.cards = ready;
+    deck.remaining = deck.cards.len();
+    deck.waiting_pictures = deck.short.len();
 }
 
 impl Deck {
@@ -583,6 +632,7 @@ impl Deck {
     /// what the next window back adds to it). Order: score + recency bonus (+ the seeded
     /// jitter), the window's cards before the older ones. Then leave out `exclude`
     /// (`remaining` still counts them), and keep the first `limit`. Only those are copied.
+    /// `waitingPictures` counts the cards short of pictures (`short`) the same window holds.
     pub fn dealt(&self, deal: &Deal) -> Deck {
         self.dealt_with(deal, Recency::shared())
     }
@@ -654,6 +704,14 @@ impl Deck {
             older = next_window(&left_out);
             remaining = picked.len();
         }
+        let waiting_pictures = match (window, deal.today) {
+            (Some((_, years)), Some(today)) => {
+                let days = i64::from(years) * DAYS_PER_YEAR;
+                let within = |day: &&Option<i64>| day.is_some_and(|d| today - d < days);
+                self.short.iter().filter(within).count()
+            }
+            _ => self.short.len(),
+        };
         let cards = picked
             .into_iter()
             .filter(|&i| deal.exclude.is_empty() || !deal.exclude.contains(&self.cards[i].key()))
@@ -668,6 +726,8 @@ impl Deck {
             .collect();
         Deck {
             remaining,
+            waiting_pictures,
+            short: Vec::new(),
             wanted: self.wanted,
             last_scan_at: self.last_scan_at.clone(),
             generated_at: self.generated_at.clone(),
@@ -824,6 +884,8 @@ pub fn build(f: &Files, stack: Stack) -> Deck {
     let slr = f.scene_file(scenes::Source::Slr);
     Deck {
         remaining: cards.len(),
+        waiting_pictures: 0,
+        short: Vec::new(),
         wanted,
         last_scan_at: str_of(&f.state, "lastScanAt"),
         generated_at,
@@ -1017,13 +1079,13 @@ impl AsRef<str> for Image {
 
 /// A card's pictures in the order it shows them: `frames` first (a card's pictures are mostly
 /// its video's), then `own` (a post's first post's, then its replies'; a scene's stills), less
-/// what `checks` (crate::picture_checks) found useless or repeated, at most MAX_IMAGES. The
+/// what `checks` (crate::picture_checks) found useless or repeated, at most `max`. The
 /// creators' pictures come last (crate::creators::Creators::add_people makes room for them).
-pub fn card_images(frames: Vec<Image>, own: &mut Vec<Image>, checks: &Checks) {
+pub fn card_images(frames: Vec<Image>, own: &mut Vec<Image>, checks: &Checks, max: usize) {
     let mut all = frames;
     all.append(own);
     checks.keep(&mut all);
-    all.truncate(MAX_IMAGES);
+    all.truncate(max);
     *own = all;
 }
 
@@ -1085,16 +1147,14 @@ fn image_counts(state: &Value) -> HashMap<&str, usize> {
 }
 
 /// The record's images (record_images): https only, deduped, without uploads that
-/// SHARED_IMAGE_POSTS or more posts show, the first post's before the replies', at most
-/// MAX_IMAGES. An empty `images` stays empty: the scout found nothing worth showing.
+/// SHARED_IMAGE_POSTS or more posts show, the first post's before the replies' (the scout keeps
+/// up to eight; card_images cuts to MAX_IMAGES after the picture checks). An empty `images`
+/// stays empty: the scout found nothing worth showing.
 fn images(rec: &Value, shared: &HashMap<&str, usize>) -> Vec<Image> {
     let mut found = record_images(rec);
     found.sort_by_key(|(_, from)| *from);
     let mut out: Vec<Image> = Vec::new();
     for (url, from) in found {
-        if out.len() == MAX_IMAGES {
-            break;
-        }
         let key = image_key(url);
         if !url.starts_with("https://")
             || shared.get(key).is_some_and(|&n| n >= SHARED_IMAGE_POSTS)
@@ -1287,6 +1347,13 @@ mod tests {
         }
     }
 
+    /// MIN_PICTURES picture URLs, `<stem>-<n>.jpg`: what a card needs to be dealt.
+    fn four(stem: &str) -> Vec<String> {
+        (1..=MIN_PICTURES)
+            .map(|n| format!("{stem}-{n}.jpg"))
+            .collect()
+    }
+
     fn keys(d: &Deck) -> Vec<String> {
         d.cards.iter().map(DeckCard::key).collect()
     }
@@ -1463,7 +1530,7 @@ mod tests {
                 "source": "eroscripts",
                 "id": 10, "url": "https://discuss.eroscripts.com/t/10", "title": "Ten from state",
                 "author": "a",
-                "images": (["a", "b", "c", "d", "e"].map(|n| json!({"url": format!("https://x/{n}.jpg"), "from": "post"}))),
+                "images": (["a", "b", "c", "d", "e", "f"].map(|n| json!({"url": format!("https://x/{n}.jpg"), "from": "post"}))),
                 "score": 5.0, "vr": true, "handmadeTwist": true, "videos": 2, "creampie": true,
                 "topTags": [{"tag": "pov", "score": 2.0}, {"tag": "vr", "score": 1.0}, {"tag": "toys", "score": 0.5}],
                 "tags": [{"tag": "pov", "score": 2.0}, {"tag": "vr", "score": 1.0}, {"tag": "toys", "score": 0.5},
@@ -1644,7 +1711,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        card_images(frames, &mut own, &checks);
+        card_images(frames, &mut own, &checks, MAX_IMAGES);
         // Frames first; the broken one left out; capped at MAX_IMAGES.
         assert_eq!(
             urls(&own),
@@ -1897,7 +1964,9 @@ mod tests {
 
         std::fs::write(dir.join(report::WAITING_FILE), waiting().to_string()).unwrap();
         std::fs::write(dir.join(report::STATE_FILE), state().to_string()).unwrap();
-        std::fs::write(dir.join(Source::Vrb.file()), vrb().to_string()).unwrap();
+        let mut scenes = vrb();
+        scenes["scenes"][1]["images"] = json!(four("https://v/a2"));
+        std::fs::write(dir.join(Source::Vrb.file()), scenes.to_string()).unwrap();
         let d = load(
             &dir,
             &Deal {
@@ -1906,8 +1975,10 @@ mod tests {
             },
         );
         // The default Twist tab: post 10 and scene a2 (post 17 is on SLR), both dealt.
-        assert_eq!(d.remaining, 2);
+        assert_eq!((d.remaining, d.waiting_pictures), (2, 0));
         assert_eq!(keys(&d), ["vrb:a2", "eroscripts:10"]);
+        // A dealt card keeps MAX_IMAGES of its pictures.
+        assert_eq!(post(&d, 10).images.len(), MAX_IMAGES);
 
         // Broken files are problems; the rest still deals.
         std::fs::write(dir.join(swipes::EROSCRIPTS.file), b"nope").unwrap();
@@ -1950,6 +2021,11 @@ mod tests {
                 scene("f.mp4", "forum", "https://discuss.eroscripts.com/uploads/f.mp4")
             ]}]})
             .to_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join(report::STATE_FILE),
+            json!({"topics": {"40": {"images": four("https://x/40")}}}).to_string(),
         )
         .unwrap();
         std::fs::write(
@@ -2137,6 +2213,8 @@ mod tests {
     fn deck_of(cards: Vec<DeckCard>) -> Deck {
         Deck {
             remaining: cards.len(),
+            waiting_pictures: 0,
+            short: Vec::new(),
             wanted: 0,
             last_scan_at: None,
             generated_at: BTreeMap::new(),
@@ -2422,5 +2500,181 @@ mod tests {
                 })
             )
         );
+    }
+
+    /// `picture` with a tab's rule: MIN_PICTURES to be dealt, MAX_IMAGES kept.
+    fn pictured(mut deck: Deck, dir: &Path, f: &Files, made: &Value, checks: &Checks) -> Deck {
+        picture(&mut deck, dir, f, made, checks, (MIN_PICTURES, MAX_IMAGES));
+        deck
+    }
+
+    #[test]
+    fn a_card_is_dealt_once_it_has_four_pictures_from_any_source() {
+        let dir =
+            std::env::temp_dir().join(format!("scout-report-deck-min-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let frame = |id: u64, name: &str| {
+            let d = dir.join(format!("scout-frames/eroscripts/{id}"));
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join(name), b"jpeg").unwrap();
+        };
+        let her = dir.join("creator-pictures/ann");
+        std::fs::create_dir_all(&her).unwrap();
+        std::fs::write(her.join("ig-1.jpg"), b"jpeg").unwrap();
+        let own = |n: usize, tag: &str| -> Vec<Value> {
+            (0..n)
+                .map(|i| json!({"url": format!("https://x/{tag}-{i}.jpg"), "from": "post"}))
+                .collect()
+        };
+        let reply = |tag: &str| json!({"url": format!("https://x/{tag}-r.jpg"), "from": "reply"});
+        let with = |mut own: Vec<Value>, more: Value| {
+            own.push(more);
+            own
+        };
+        let f = Files {
+            waiting: Arc::new(json!({"candidates": (1..=8u64)
+                .map(|id| json!({"id": id, "score": 10 - id, "title": if id == 5 { "Ann Fox rides" } else { "x" }}))
+                .collect::<Vec<_>>()})),
+            state: Arc::new(json!({"topics": {
+                // Three pictures: one short.
+                "1": {"images": own(3, "a")},
+                // Four.
+                "2": {"images": own(4, "b")},
+                // Four, one of them dead: it doesn't count.
+                "3": {"images": own(4, "c")},
+                // Three of the first post and one a reply shows.
+                "4": {"images": with(own(3, "d"), reply("d"))},
+                // Three and the picture of the creator its title names.
+                "5": {"images": own(3, "e")},
+                // One and three frames on disk.
+                "6": {"images": own(1, "f")},
+                // One and three frames, one of them not on disk.
+                "7": {"images": own(1, "g")},
+                // None at all.
+                "8": {}
+            }})),
+            creators: Arc::new(Creators::new(
+                json!({"creators": {"ann": {"name": "Ann Fox",
+                    "pictures": [{"file": "ig-1.jpg", "source": "instagram"}]}}}),
+                Value::Null,
+                4.0,
+            )),
+            ..Files::default()
+        };
+        let frames = json!({"at": "t", "source": "s", "files": ["25.jpg", "50.jpg", "75.jpg"]});
+        let made = json!({"topics": {"6": {"frames": frames}, "7": {"frames": frames}}});
+        for name in ["25.jpg", "50.jpg", "75.jpg"] {
+            frame(6, name);
+        }
+        frame(7, "25.jpg");
+        frame(7, "75.jpg");
+        let mut checks = Checks::default();
+        checks.pictures.insert(
+            "https://x/c-2.jpg".into(),
+            crate::picture_checks::Check {
+                broken: Some("http 404".into()),
+                ..Default::default()
+            },
+        );
+        let built = build(&f, Stack::Flat);
+        assert_eq!(built.cards.len(), 8);
+        let deck = pictured(built, &dir, &f, &made, &checks);
+        let d = deck.dealt(&Deal {
+            stack: Stack::Flat,
+            limit: MAX_LIMIT,
+            ..Deal::default()
+        });
+        // 2, 4 (a reply's picture), 5 (the creator's) and 6 (frames) are dealt; 1, 3, 7 and 8
+        // wait, counted apart: every card is in one count or the other.
+        assert_eq!(ids(&d), [2, 4, 5, 6]);
+        assert_eq!((d.remaining, d.waiting_pictures), (4, 4));
+        let from =
+            |id: u64| -> Vec<Origin> { post(&d, id).images.iter().map(|i| i.from).collect() };
+        assert_eq!(from(4)[3], Origin::Reply);
+        assert_eq!(from(5)[3], Origin::Creator);
+        assert_eq!(from(6)[..3], [Origin::Frame; 3]);
+        // With the checks gone, 3 has its four.
+        let d = pictured(build(&f, Stack::Flat), &dir, &f, &made, &Checks::default());
+        assert_eq!((d.remaining, d.waiting_pictures), (5, 3));
+        assert!(d.cards.iter().any(|c| c.key() == "eroscripts:3"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_top_up_and_the_counts_take_only_cards_with_pictures() {
+        // `n` cards `prefix<i>` dated `date`, each with `pictures` of its own.
+        let group = |prefix: &'static str, n: usize, pictures: usize, date: &'static str| {
+            (0..n).map(move |i| {
+                let mut c = dated(&format!("{prefix}{i}"), 1.0, Some(date));
+                if let DeckCard::Scene(s) = &mut c {
+                    s.images = (0..pictures)
+                        .map(|p| {
+                            Image::new(format!("https://x/{prefix}{i}-{p}.jpg"), Origin::Scene)
+                        })
+                        .collect();
+                }
+                c
+            })
+        };
+        // The last year: 10 cards with four pictures, 30 with three. Older: 200 and 50, and 5
+        // undated ones with none.
+        let cards: Vec<DeckCard> = group("w", 10, 4, "2026-10-01")
+            .chain(group("x", 30, 3, "2026-10-01"))
+            .chain(group("o", 200, 4, "2025-08-01"))
+            .chain(group("p", 50, 3, "2025-08-01"))
+            .chain((0..5).map(|i| dated(&format!("u{i}"), 1.0, None)))
+            .collect();
+        let deck = pictured(
+            deck_of(cards),
+            Path::new("/nowhere"),
+            &Files::default(),
+            &Value::Null,
+            &Checks::default(),
+        );
+        assert_eq!((deck.cards.len(), deck.short.len()), (210, 85));
+        let deal = |years: Option<u32>| {
+            deck.dealt_with(
+                &Deal {
+                    stack: Stack::Flat,
+                    today: day_of("2026-11-26"),
+                    limit: MAX_LIMIT,
+                    years,
+                    ..Deal::default()
+                },
+                Recency {
+                    max_bonus: 8.0,
+                    half_life_days: 120.0,
+                },
+            )
+        };
+        // The default deal: the window's 10, topped up to DECK_MIN with 90 older cards that have
+        // their pictures; the window's 30 short ones wait.
+        let d = deal(None);
+        assert_eq!((d.remaining, d.waiting_pictures), (DECK_MIN, 30));
+        assert_eq!(
+            (
+                count_of(&d.cards, "w"),
+                count_of(&d.cards, "o"),
+                d.cards.len()
+            ),
+            (10, 90, DECK_MIN)
+        );
+        // What the next window back adds counts only cards a deal takes.
+        assert_eq!(
+            d.older,
+            Some(Older {
+                years: 2,
+                count: 110
+            })
+        );
+        // An asked-for window: its cards, in one count or the other.
+        let d = deal(Some(1));
+        assert_eq!((d.remaining, d.waiting_pictures), (10, 30));
+        let d = deal(Some(2));
+        assert_eq!((d.remaining, d.waiting_pictures), (210, 80));
+        // Every card: the undated ones too.
+        let d = deal(Some(0));
+        assert_eq!((d.remaining, d.waiting_pictures), (210, 85));
+        assert_eq!(d.remaining + d.waiting_pictures, 295);
     }
 }

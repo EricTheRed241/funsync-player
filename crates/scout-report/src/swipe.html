@@ -34,6 +34,7 @@ a:hover { text-decoration: underline; }
 .bar .downloads { font-size: 14px; white-space: nowrap; flex: none; }
 .counter { color: var(--muted); margin-right: auto; font-variant-numeric: tabular-nums; white-space: nowrap;
   min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.counter .narrow { display: none; }
 .bar button { background: none; border: none; padding: 0 4px; color: var(--accent); font: inherit; font-size: 20px;
   line-height: 1; cursor: pointer; white-space: nowrap; touch-action: manipulation; flex: none; }
 /* The status line (GET /api/summary): downloads waiting, files to save by hand, the drive's free space; amber below
@@ -254,6 +255,8 @@ a.badge { color: var(--fg); }
   .bar { column-gap: 8px; padding-left: 12px; padding-right: 12px; }
   .bar h1 { font-size: 17px; }
   .counter { font-size: 13px; }
+  .counter .wide { display: none; }
+  .counter .narrow { display: inline; }
   .bar button { padding: 0 2px; }
   .bar .status button { cursor: pointer; }
   .bar .status button::after { content: ' ▾'; }
@@ -366,10 +369,10 @@ const STACK_NAMES = { twist: 'Twist', vr: 'VR', flat: 'Flat', slr: 'SLR', free: 
 // The scan jobs (deploy/jobs.json, GET /api/jobs) whose runs fill each tab: an empty tab lists
 // them with their next run and a Scan now button (POST /api/jobs/start).
 const TAB_JOBS = {
-  twist: ['eroscripts-scout', 'vrb-scout', 'pmvhaven-scout', 'creators'],
-  vr: ['eroscripts-scout', 'vrb-scout', 'pmvhaven-scout', 'faptap-scout', 'creators'],
-  flat: ['eroscripts-scout', 'pmvhaven-scout', 'faptap-scout', 'creators'],
-  slr: ['slr-downloads', 'eroscripts-scout', 'creators'],
+  twist: ['eroscripts-scout', 'deck-frames', 'vrb-scout', 'pmvhaven-scout', 'creators'],
+  vr: ['eroscripts-scout', 'deck-frames', 'vrb-scout', 'pmvhaven-scout', 'faptap-scout', 'creators'],
+  flat: ['eroscripts-scout', 'deck-frames', 'pmvhaven-scout', 'faptap-scout', 'creators'],
+  slr: ['slr-downloads', 'eroscripts-scout', 'deck-frames', 'creators'],
   free: [],
   dupes: [],
 };
@@ -1323,12 +1326,21 @@ async function startJob(e) {
   loadJobs();
 }
 
+/** What "waiting for pictures" means: the counter's tooltip and the empty tab's line. */
+const WAITING_PICTURES = 'A card joins the deck once it has 4 pictures (frames of its video, the post\'s or the site\'s own, the creators\'); the frames and scan jobs bring them';
+/** How many cards of the last deal's window wait for pictures (0 on Free space and Duplicates). */
+const waitingPictures = () => (lastDeck && lastDeck.waitingPictures) || 0;
+
 function renderCounter() {
   const marked = deletes(stack) ? ` · ${wanted} marked · ${fmtBytes(markedBytes)}` : ` · ${wanted} wanted`;
   // "100+": older cards wait behind this deal and join it as swipes make room.
   const plus = lastDeck && lastDeck.older ? '+' : '';
-  $('counter').textContent = loaded ? `${remaining}${plus}${stack === 'dupes' ? ' pairs' : ''} left${marked}` : 'Loading…';
-  $('counter').title = plus ? 'Older cards join the deck as you swipe' : '';
+  // Cards the tab holds back until they have 4 pictures (deck.rs MIN_PICTURES, `waitingPictures`); a phone's
+  // bar has room for the short wording only.
+  const waiting = waitingPictures();
+  const held = waiting ? [el('span', { class: 'wide' }, ` · ${waiting} waiting for pictures`), el('span', { class: 'narrow' }, ` · ${waiting} need pics`)] : [];
+  $('counter').replaceChildren(...(loaded ? [`${remaining}${plus}${stack === 'dupes' ? ' pairs' : ''} left`, ...held, marked] : ['Loading…']));
+  $('counter').title = [plus && 'Older cards join the deck as you swipe', waiting && WAITING_PICTURES].filter(Boolean).join('. ');
   $('undo').disabled = !undoStack.length;
   $('skip').disabled = !queue.length;
   $('nope').disabled = $('like').disabled = $('distinct').disabled = !queue.length || swipeBlocked();
@@ -1363,7 +1375,8 @@ function render(enterFrom) {
           + (lastDeck ? `Pairs under ${Math.round(lastDeck.floorConfidence)}% confidence aren't shown.` : '')),
         el('span', {}, 'The duplicate check after each download run measures frames of same-length videos, which makes the confidence surer.')]
       : [`Nothing left to swipe on ${STACK_NAMES[stack]}.`,
-        el('span', {}, 'New cards come from these scans:'),
+        waitingPictures() ? el('span', {}, `${waitingPictures()} waiting for pictures. ${WAITING_PICTURES}.`) : null,
+        el('span', {}, 'New cards come from these runs:'),
         jobsNode(TAB_JOBS[stack])];
     // replaceChildren would print a null as "null".
     empty.replaceChildren(...parts.filter((p) => p != null));
