@@ -37,14 +37,20 @@ pmvhavenScout.popularityPer a point); pmv / compilation from pmvWords /
 compilationWords add those tags. fetchedAt is kept from the previous file.
 
 --fetch takes each right-swiped video (highest score first) that isn't fetched or in
-the library: the mp4 into <library parent>/_staging as a .part, then
-<Other>/<artist>/<Artist> - <Title> (PMVHaven)<VR suffix>/ with the script (and its
-axis companions) and a pmvhaven.json sidecar; generated twist / roll / pitch
+the library. It reads the video's details again and picks the script from what
+PMVHaven lists now (scripts are deleted and replaced after a scan). The script (and
+its axis companions) downloads first; one whose file isn't a funscript is passed over
+for the next best and never picked again (brokenScripts in
+pmvhaven-scout-cache.json), and a video left without a script fails before any of
+its mp4 is read and leaves the list at the next scan. Then the mp4 into
+<library parent>/_staging as a .part, then
+<Other>/<artist>/<Artist> - <Title> (PMVHaven)<VR suffix>/ with the scripts and a
+pmvhaven.json sidecar; generated twist / roll / pitch
 (scripts/upgrade-multi-axis.mjs); fetchedAt in pmvhaven-scout.json; at the end the
 app is asked to rescan. A video only downloads when the library drive keeps
 disk.minFreePercent (5%, content-preferences.json) of its size free after it; one
-that doesn't fit is left for later and the next tried (--dry-run
-prints the check).
+that doesn't fit is left for later and the next tried. --dry-run prints the check
+and the script the scan picked; it reads nothing from PMVHaven.
 
 Exit codes: 0 ok, 1 error, 2 rate limited (HTTP 429) or work left (details still
 to read, --limit reached, a video left for lack of disk space).

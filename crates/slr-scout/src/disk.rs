@@ -6,6 +6,10 @@
 //! lets the download go. A video that doesn't fit is left for later (the fetch goes on with
 //! the next, which may be smaller, and exits 2); scripts are too small to check. GB are 10^9
 //! bytes, as on the swipe page.
+//!
+//! A download that can wait (an SLR video without its script) keeps the drive's spare room
+//! instead: `disk.warnFreePercent` (10) free after it ([`gate_spare`]), so it never takes the
+//! space of the downloads that come complete.
 
 use scout_report::drive::DiskLimits;
 use std::io::Write;
@@ -26,17 +30,32 @@ pub struct Space {
     pub total: u64,
 }
 
-/// Whether a download of `bytes` (None: size unknown) into `dir` leaves the library drive
-/// its minimum free space; the reason when it doesn't. `dir` must exist to be measured.
-pub fn room(dir: &Path, bytes: Option<u64>) -> Result<(), String> {
-    let space = scout_report::free_space::drives(&[dir.to_path_buf()])
+fn measured(dir: &Path) -> Option<Space> {
+    scout_report::free_space::drives(&[dir.to_path_buf()])
         .into_iter()
         .map(|d| Space {
             free: d.free,
             total: d.total,
         })
-        .next();
-    room_with(space, scout_report::drive::limits()?, bytes)
+        .next()
+}
+
+/// Whether a download of `bytes` (None: size unknown) into `dir` leaves the library drive
+/// its minimum free space; the reason when it doesn't. `dir` must exist to be measured.
+pub fn room(dir: &Path, bytes: Option<u64>) -> Result<(), String> {
+    verdict(dir, bytes, false, false)
+}
+
+/// [`room`], keeping the warning line free rather than the minimum when `spare`; with canned
+/// network (`fake`, tests) the free space comes from [`FAKE_FREE_ENV`] and
+/// [`FAKE_TOTAL_ENV`] rather than the real drive.
+pub fn verdict(dir: &Path, bytes: Option<u64>, fake: bool, spare: bool) -> Result<(), String> {
+    let mut limits = scout_report::drive::limits()?;
+    if spare {
+        limits.min_free_percent = limits.warn_free_percent;
+    }
+    let space = if fake { fake_space() } else { measured(dir) };
+    room_with(space, limits, bytes)
 }
 
 /// The free space a canned-network run (tests) takes: [`FAKE_FREE_ENV`] and
@@ -65,11 +84,25 @@ pub fn gate(
     dry_run: bool,
     out: &mut dyn Write,
 ) -> std::io::Result<bool> {
-    let verdict = if fake {
-        scout_report::drive::limits().and_then(|l| room_with(fake_space(), l, bytes))
-    } else {
-        room(dir, bytes)
-    };
+    report(verdict(dir, bytes, fake, false), dry_run, out)
+}
+
+/// [`gate`] for a download that can wait: it keeps the drive's spare room.
+pub fn gate_spare(
+    dir: &Path,
+    bytes: Option<u64>,
+    fake: bool,
+    dry_run: bool,
+    out: &mut dyn Write,
+) -> std::io::Result<bool> {
+    report(verdict(dir, bytes, fake, true), dry_run, out)
+}
+
+fn report(
+    verdict: Result<(), String>,
+    dry_run: bool,
+    out: &mut dyn Write,
+) -> std::io::Result<bool> {
     match (verdict, dry_run) {
         (Ok(()), false) => Ok(true),
         (Ok(()), true) => writeln!(out, "  disk space: enough").map(|()| true),

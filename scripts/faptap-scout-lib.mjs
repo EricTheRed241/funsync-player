@@ -27,6 +27,9 @@
 //     is turned down; favourites (title, uploader, performer or tag;
 //     scripts/scout-live.mjs) skip that. A library folder named after a
 //     genre (`Cock Hero`, `PMV`) is no creator.
+//   • JAV VR leaves the saved list (contentRuleBreak `jav-vr`: it needs a
+//     creampie and English subtitles, and FapTap has no subtitle files),
+//     except a video already swiped right.
 //   • No audio roleplays.
 //   • Focus, except for favourites: at least FAPTAP_FOCUS_MIN of the
 //     FAPTAP_FOCUS themes.
@@ -56,9 +59,9 @@
 
 import {
   candidateScore, canonicalArtist, contentRuleBreak, coreName, hasBlockedTag, hasExcludedText, isBlockedCreator, isCreatorLabel, isHentaiOnly, liveNotPov,
-  normName, sameVideo,
+  listFeed, normName, sameVideo,
   sceneTitle,
-  titleArtist,
+  seenTopic, titleArtist,
 } from './eroscripts-scout-lib.mjs';
 import {
   ANIMATION_TAGS, AUDIO_TITLE, FAPTAP_ANIMATION_TAGS, FAPTAP_FOCUS, FAPTAP_FOCUS_MIN, FLAT_MAX_HEIGHT, FURRY_TAGS, LIVE_TAGS,
@@ -69,10 +72,36 @@ import { firstDuplicate, titleWords } from './scene-dedupe-lib.mjs';
 
 export const FAPTAP_ORIGIN = 'https://faptap.net';
 export const SIDECAR = 'faptap.json';
-/** Bump when the screening rules change, so every video is judged again (10: no sex rule). */
+/** Bump when the screening rules change, so every video is judged again (listVideos; 10: no sex rule). */
 export const FAPTAP_RULES_VERSION = 10;
 /** The one feed: every video, newest first. */
 export const FEED = 'all';
+
+/**
+ * The videos a scan looks at: FEED's newest pages until one holds nothing to
+ * judge (at most `pages`), then `backfill` older pages from the feed's cursor
+ * (listFeed). That cursor only moves on, but videos to judge also turn up
+ * above it: more new ones than `pages` pages hold after a pause, and every
+ * video once FAPTAP_RULES_VERSION is bumped. So when the newest pages end
+ * with their oldest video still to judge (newest first: so is what follows),
+ * the older pages are read again from right below them (`restarted`).
+ *
+ * @param {object} state scan state (mutated: FEED's cursor)
+ * @param {(feed: string, page: number) => Promise<{topics: {id: string}[], more: boolean}>} listPage
+ * @param {{pages: number, backfill: number, full?: boolean}} o
+ * @returns {Promise<{topics: object[], pagesRead: number, restarted: boolean}>}
+ */
+export async function listVideos(state, listPage, { pages, backfill, full = false }) {
+  const o = { full, rules: FAPTAP_RULES_VERSION };
+  let last = null;
+  const newest = await listFeed(state, FEED, async (feed, page) => (last = await listPage(feed, page)), { ...o, maxNew: pages, backfill: 0 });
+  const oldest = last?.topics.at(-1);
+  // Only a pass cut off at `pages` ends on a page with more below and a video to judge.
+  const restarted = !!last?.more && !!oldest && !seenTopic(state, oldest.id, FAPTAP_RULES_VERSION);
+  if (restarted) Object.assign(state.feeds[FEED], { backfillPage: pages, exhausted: false });
+  const older = await listFeed(state, FEED, listPage, { ...o, maxNew: 0, backfill });
+  return { topics: [...newest.topics, ...older.topics], pagesRead: newest.pagesRead + older.pagesRead, restarted };
+}
 
 // FapTap spelling → the tag the library already uses.
 const TAG_ALIASES = Object.fromEntries(Object.entries({
@@ -176,6 +205,22 @@ export function thumbnailUrl(video) {
   if (!t) return null;
   if (/^https:\/\//i.test(t)) return t;
   return /^[\w./-]+$/.test(t) && !t.includes('..') ? `${FAPTAP_ORIGIN}/api/assets/${t.replace(/^\/+/, '')}` : null;
+}
+
+/** Stills Bunny Stream makes of every video beside its thumbnail: `thumbnail_1.jpg` … `thumbnail_5.jpg` in the video's folder. */
+export const BUNNY_STILLS = 5;
+
+/**
+ * A FapTap video's other stills: Bunny's numbered frames next to its thumbnail
+ * (`https://vz-….b-cdn.net/<video id>/thumbnail_<n>.jpg`; one of them is the
+ * thumbnail itself, which the swipe deck's picture checks leave out as a
+ * repeat). With the thumbnail they are the four pictures the deck deals a card
+ * at (crates/scout-report deck.rs MIN_PICTURES). [] for a thumbnail that isn't
+ * Bunny's (an uploaded one).
+ */
+export function bunnyStills(video) {
+  const m = /^(https:\/\/vz-[\w-]+\.b-cdn\.net\/[\w-]+)\/thumbnail\.jpg$/i.exec(String(video?.thumbnail_url || '').trim());
+  return m ? Array.from({ length: BUNNY_STILLS }, (_, i) => `${m[1]}/thumbnail_${i + 1}.jpg`) : [];
 }
 
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -394,6 +439,7 @@ export function toCandidate(video, screen, scoring = {}) {
     favourite: screen.favourite || null,
     picked: !!screen.picked,
     thumbnail: thumbnailUrl(video),
+    images: bunnyStills(video),
   };
   return { ...c, score: candidateScore(c, scoring) };
 }
@@ -466,8 +512,11 @@ export function mergeCookies(jar, setCookies) {
 // The focus rule on a saved candidate (lists saved under older rules may miss it); picks and favourites need none.
 const inFocus = (c) => !!(c.picked || c.favourite) || focusOf(c).length >= FAPTAP_FOCUS_MIN;
 
-/** True when a saved candidate may still be downloaded: in focus, and within the content rules (blocked, live-not-POV; picks too). */
-export const stillWanted = (c) => inFocus(c) && !contentRuleBreak(c);
+/**
+ * True when a saved candidate may still be downloaded: in focus, and within the content rules (blocked, live-not-POV,
+ * JAV VR; picks too). `wanted`: swiped right in the deck, which the JAV VR rule lets through (contentRuleBreak).
+ */
+export const stillWanted = (c, wanted = false) => inFocus(c) && !contentRuleBreak(c, wanted);
 
 /**
  * A saved candidate with its favourite under the current favourites
@@ -515,13 +564,14 @@ export function dropDuplicateCandidates(candidates) {
  * @param {(id: string) => boolean} isDone fetched, or turned down in the app
  * @param {{tagScores?: Object<string, number>, favouriteScore?: number}} [scoring] see candidateScore
  * @param {string[]} [favourites] the current favourite artists (scout-live.mjs scoutPreferences)
+ * @param {Set<string>} [wanted] videos swiped right in the deck (readSwipes)
  */
-export function mergeCandidates(previous, fresh, isDone, scoring = {}, favourites = undefined) {
+export function mergeCandidates(previous, fresh, isDone, scoring = {}, favourites = undefined, wanted = new Set()) {
   const byId = new Map();
   for (const c of [...(previous || []), ...(fresh || [])]) byId.set(String(c.id), c);
   const open = [...byId.values()]
     .map((c) => withCurrentFavourite(c, favourites))
-    .filter((c) => !isDone(String(c.id)) && stillWanted(c))
+    .filter((c) => !isDone(String(c.id)) && stillWanted(c, wanted.has(String(c.id))))
     .map((c) => ({ ...c, score: candidateScore(c, scoring) }));
   return dropDuplicateCandidates(open).kept.sort((a, b) => b.score - a.score);
 }

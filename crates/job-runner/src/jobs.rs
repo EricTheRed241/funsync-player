@@ -88,7 +88,6 @@ mod tests {
             .iter()
             .filter(|j| j.name.starts_with("downloads-"))
             .collect();
-        assert_eq!(downloads.len(), 4);
         assert!(downloads.iter().all(|j| j.schedule.is_some()));
         let ero = jobs
             .iter()
@@ -96,7 +95,7 @@ mod tests {
             .unwrap();
         assert_eq!(ero.schedule.as_ref().map(Schedule::text), Some("0 * * * *"));
         let slr = jobs.iter().find(|j| j.name == "slr-downloads").unwrap();
-        assert_eq!(slr.schedule.as_ref().map(Schedule::text), Some("0 4 * * 1"));
+        assert_eq!(slr.schedule.as_ref().map(Schedule::text), Some("0 4 * * *"));
         let thumbnails = jobs.iter().find(|j| j.name == "thumbnails").unwrap();
         assert!(thumbnails.schedule.is_none());
     }

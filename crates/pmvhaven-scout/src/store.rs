@@ -1,13 +1,14 @@
 //! `<userData>/pmvhaven-scout.json`: the scored videos, read by the
 //! `scout:report` swipe page (the shared scene-file contract of the Rust
 //! scouts), and `<userData>/pmvhaven-scout-cache.json`: each video's
-//! details, so a scan reads only new and stale ones. Both written
-//! atomically (temp file + rename; the previous file kept as `.bak`).
+//! details, so a scan reads only new and stale ones, and the scripts
+//! `--fetch` found broken. Both written atomically (temp file + rename; the
+//! previous file kept as `.bak`).
 
 use crate::api::Detail;
 use crate::script::Script;
 use serde::{Deserialize, Serialize, Serializer};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -94,9 +95,14 @@ pub struct CacheEntry {
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Cache {
     pub version: u32,
     pub videos: BTreeMap<String, CacheEntry>,
+    /// Script URLs whose file isn't a funscript (a cut-off or wrong upload,
+    /// found by `--fetch`): never picked.
+    #[serde(default)]
+    pub broken_scripts: BTreeSet<String>,
 }
 
 /// Whole numbers as integers (`4`, not `4.0`), the way the app writes them.
@@ -154,7 +160,7 @@ pub fn write(user_data: &Path, file: &ScoutFile) -> Result<bool, String> {
 pub fn read_cache(user_data: &Path) -> Result<Cache, String> {
     Ok(read_json(&user_data.join(CACHE_NAME))?.unwrap_or(Cache {
         version: VERSION,
-        videos: BTreeMap::new(),
+        ..Cache::default()
     }))
 }
 

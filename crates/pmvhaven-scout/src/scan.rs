@@ -266,10 +266,7 @@ impl Scan<'_> {
             let detail = if fresh || stopped {
                 cached.map(|e| e.detail.clone())
             } else {
-                let url = api::detail_url(&v.id);
-                match http::paced_json(self.http, &mut self.api, &Request::get(&url))
-                    .and_then(|j| api::detail(&j).map_err(NetError::Failed))
-                {
+                match api::read_detail(self.http, &mut self.api, &v.id) {
                     Ok(d) => {
                         out.details_read += 1;
                         cache.videos.insert(
@@ -318,7 +315,9 @@ impl Scan<'_> {
                 out.drop(&key);
                 continue;
             }
-            let Some(script) = script::choose(&detail, &v.uploader, self.own) else {
+            let Some(script) =
+                script::choose(&detail, &v.uploader, self.own, &cache.broken_scripts)
+            else {
                 out.drop("no-script");
                 continue;
             };
@@ -368,6 +367,7 @@ mod tests {
             },
             "Scruffy6",
             &crate::prefs::load().unwrap(),
+            &Default::default(),
         )
         .unwrap()
     }

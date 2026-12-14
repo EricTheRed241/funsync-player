@@ -1,26 +1,36 @@
 //! `--fetch`: download the videos swiped right on the swipe page
 //! (`<userData>/pmvhaven-scout-swipes.json`) that aren't fetched or in the
-//! library yet, best score first. PMVHaven's files are public: the scripts
-//! (the picked one and its axis companions) and then the mp4 go into
+//! library yet, best score first. Each video's details are read again
+//! first: the script is picked from what PMVHaven lists now, not from what
+//! the scan saw (community scripts are deleted and replaced, and a deleted
+//! one's URL answers 403). PMVHaven's files are public: the scripts (the
+//! picked one and its axis companions) and then the mp4 go into
 //! `<library parent>/_staging` as `.part` files (deleted when a download
 //! fails, never resumed), then into `<Other>/<artist>/<Artist> - <Title>
-//! (PMVHaven)<VR suffix>/` with a `pmvhaven.json` sidecar. Single-axis
+//! (PMVHaven)<VR suffix>/` with a `pmvhaven.json` sidecar. A script whose
+//! file isn't a funscript is passed over for the next best and remembered
+//! (`brokenScripts` in the detail cache), so a video with no usable script
+//! fails before its mp4 and the next scan drops it. Single-axis
 //! scenes then get generated twist / roll / pitch
 //! (`scripts/upgrade-multi-axis.mjs`; hand-made axes win). Room on the
 //! library drive is checked before every video (`slr_scout::disk`:
 //! `disk.minFreePercent`, 5% of the drive, must stay free
 //! after the download; a video that doesn't fit is left for later, exit 2,
 //! and the next one tried); `fetchedAt` is set in pmvhaven-scout.json, and
-//! at the end the app is asked to rescan. `--dry-run` prints the plan (and
-//! the disk check) only.
+//! at the end the app is asked to rescan. `--dry-run` prints the plan (the
+//! script the scan picked, and the disk check) only.
 
+use crate::api::{self, Detail};
 use crate::library;
-use crate::store::{self, Scene};
+use crate::prefs::PmvhavenScout;
+use crate::script::{self, Script};
+use crate::store::{self, CacheEntry, Scene};
 use serde_json::{Value, json};
 use slr_scout::disk;
 use slr_scout::fetch::{artist_folder, move_file, stem};
-use slr_scout::http::{Http, Pacer, Request};
+use slr_scout::http::{Http, NetError, Pacer, Request};
 use slr_scout::library as slr_library;
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -103,22 +113,36 @@ fn video_ext(url: &str) -> String {
 }
 
 /// A downloaded file is a funscript (JSON with `actions`).
-fn check_funscript(path: &Path) -> Result<(), String> {
-    let bytes = fs::read(path).map_err(|e| format!("script: {e}"))?;
-    let v: Value =
-        serde_json::from_slice(&bytes).map_err(|_| "the script isn't a funscript".to_string())?;
-    if v["actions"].is_array() {
-        Ok(())
-    } else {
-        Err("the script isn't a funscript (no actions)".into())
-    }
+fn is_funscript(path: &Path) -> bool {
+    fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .is_some_and(|v| v["actions"].is_array())
+}
+
+/// `community by <user> (generated) + twist`.
+fn describe(s: &Script) -> String {
+    format!(
+        "{} by {}{}{}",
+        s.source,
+        s.by,
+        if s.generated { " (generated)" } else { "" },
+        if s.axes.is_empty() {
+            String::new()
+        } else {
+            format!(" + {}", s.axes.join(", "))
+        }
+    )
 }
 
 pub struct Fetch<'a> {
     pub http: &'a dyn Http,
     pub user_data: &'a Path,
+    pub own: &'a PmvhavenScout,
     pub dry_run: bool,
     pub limit: Option<usize>,
+    /// pmvhaven.com: the details of each video about to download.
+    pub api: Pacer,
     /// The bucket (scripts, videos).
     pub files: Pacer,
     /// Canned network (tests): no upgrade run, no rescan, the free space from
@@ -192,9 +216,10 @@ impl Fetch<'_> {
         let staging = other
             .parent()
             .map_or_else(|| other.join("_staging"), |p| p.join("_staging"));
+        let mut cache = store::read_cache(self.user_data)?;
         let (mut fetched, mut failed, mut skipped, mut code) = (0, 0, 0, 0);
         for (planned, id) in queue.iter().enumerate() {
-            let scene = file.scene(id).cloned().ok_or("scene vanished")?;
+            let mut scene = file.scene(id).cloned().ok_or("scene vanished")?;
             if self.limit.is_some_and(|l| planned >= l) {
                 writeln!(
                     out,
@@ -211,7 +236,6 @@ impl Fetch<'_> {
                 video: format!("{name}.{}", video_ext(&scene.video_url)),
                 name,
             };
-            let script = scene.script.as_ref().ok_or("scene has no script")?;
             writeln!(out, "{id} {}", scene.title).map_err(io)?;
             writeln!(
                 out,
@@ -220,19 +244,12 @@ impl Fetch<'_> {
                 p.dir.join(&p.video).display()
             )
             .map_err(io)?;
-            writeln!(
-                out,
-                "  script: {} by {}{}{}",
-                script.source,
-                script.by,
-                if script.generated { " (generated)" } else { "" },
-                if script.axes.is_empty() {
-                    String::new()
-                } else {
-                    format!(" + {}", script.axes.join(", "))
-                }
-            )
-            .map_err(io)?;
+            // The scan's pick; a real run picks again from today's details.
+            if self.dry_run
+                && let Some(script) = &scene.script
+            {
+                writeln!(out, "  script: {}", describe(script)).map_err(io)?;
+            }
             // Room on the drive for the video (none needed when it's there already).
             let there = scene.file_size.is_some()
                 && fs::metadata(p.dir.join(&p.video)).map(|m| m.len()).ok() == scene.file_size;
@@ -246,12 +263,49 @@ impl Fetch<'_> {
             if self.dry_run {
                 continue;
             }
-            match self.download(&scene, &p, &staging, out) {
+            let detail = match api::read_detail(self.http, &mut self.api, id) {
+                Ok(d) => d,
+                Err(NetError::RateLimited(m)) => {
+                    writeln!(
+                        out,
+                        "  PMVHaven rate limited us ({m}); {} left for the next run.",
+                        queue.len() - planned
+                    )
+                    .map_err(io)?;
+                    code = 2;
+                    break;
+                }
+                Err(NetError::Failed(m)) => {
+                    failed += 1;
+                    writeln!(out, "  ✗ details: {m}").map_err(io)?;
+                    continue;
+                }
+            };
+            let got = self.download(
+                &mut scene,
+                &detail,
+                &mut cache.broken_scripts,
+                &p,
+                &staging,
+                out,
+            );
+            // What was read and found broken is the next scan's to use,
+            // whatever came of the download.
+            cache.videos.insert(
+                id.clone(),
+                CacheEntry {
+                    checked_at: timefmt::now_iso(),
+                    detail,
+                },
+            );
+            store::write_cache(self.user_data, &cache)?;
+            match got {
                 Ok(()) => {
                     let at = timefmt::now_iso();
                     write_sidecar(&scene, &p, &at)?;
                     if let Some(s) = file.scenes.iter_mut().find(|s| s.id == *id) {
                         s.fetched_at = Some(at);
+                        s.script = scene.script;
                     }
                     store::write(self.user_data, &file)?;
                     self.upgrade(&p.dir, out)?;
@@ -299,55 +353,56 @@ impl Fetch<'_> {
         }
     }
 
+    /// The scripts, then the video. The stroke script is `detail`'s best
+    /// whose file is a funscript (the others go into `broken`); it becomes
+    /// `scene.script`.
     fn download(
         &mut self,
-        scene: &Scene,
+        scene: &mut Scene,
+        detail: &Detail,
+        broken: &mut BTreeSet<String>,
         p: &Planned,
         staging: &Path,
         out: &mut dyn Write,
     ) -> Result<(), String> {
-        let script = scene.script.as_ref().ok_or("no script")?;
         // Scripts first: small, and a video without one is no use.
-        let mut scripts = vec![(None, script.url.clone())];
-        scripts.extend(
-            script
-                .companions
-                .iter()
-                .map(|c| (Some(c.axis.clone()), c.url.clone())),
-        );
         let mut parts: Vec<(PathBuf, String)> = Vec::new();
         let cleanup = |parts: &[(PathBuf, String)]| {
             for (part, _) in parts {
                 let _ = fs::remove_file(part);
             }
         };
-        for (axis, url) in scripts {
-            let file = match &axis {
-                Some(a) => format!("{}.{a}.funscript", p.name),
-                None => format!("{}.funscript", p.name),
-            };
-            let got = self
-                .get(&url, staging, &format!("{file}.part"))
-                .map_err(|e| format!("script download: {e}"))
-                .and_then(|part| match check_funscript(&part) {
-                    Ok(()) => Ok(part),
-                    Err(e) => {
-                        let _ = fs::remove_file(&part);
-                        Err(e)
-                    }
-                });
-            match got {
-                Ok(part) => parts.push((part, file)),
-                Err(e) if axis.is_some() => {
-                    // A companion is a bonus; the stroke script is the scene.
-                    let _ = writeln!(out, "  {} skipped: {e}", axis.unwrap_or_default());
+        let stroke = format!("{}.funscript", p.name);
+        let script = loop {
+            let script = script::choose(detail, &scene.uploader, self.own, broken)
+                .ok_or("PMVHaven has no usable script for it")?;
+            let _ = writeln!(out, "  script: {}", describe(&script));
+            let part = self
+                .get(&script.url, staging, &format!("{stroke}.part"))
+                .map_err(|e| format!("script download: {e}"))?;
+            if is_funscript(&part) {
+                parts.push((part, stroke));
+                break script;
+            }
+            let _ = fs::remove_file(&part);
+            let _ = writeln!(out, "  it isn't a funscript: passed over from now on");
+            broken.insert(script.url);
+        };
+        for c in &script.companions {
+            let file = format!("{}.{}.funscript", p.name, c.axis);
+            // A companion is a bonus; the stroke script is the scene.
+            match self.get(&c.url, staging, &format!("{file}.part")) {
+                Ok(part) if is_funscript(&part) => parts.push((part, file)),
+                Ok(part) => {
+                    let _ = fs::remove_file(&part);
+                    let _ = writeln!(out, "  {} skipped: it isn't a funscript", c.axis);
                 }
                 Err(e) => {
-                    cleanup(&parts);
-                    return Err(e);
+                    let _ = writeln!(out, "  {} skipped: script download: {e}", c.axis);
                 }
             }
         }
+        scene.script = Some(script);
         let video = p.dir.join(&p.video);
         let have = fs::metadata(&video).map(|m| m.len()).ok();
         let video_part = if have.is_some() && have == scene.file_size {

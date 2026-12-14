@@ -93,8 +93,10 @@ fn run_inner(args: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> Res
         return fetch::Fetch {
             http,
             user_data: &user_data,
+            own: &own,
             dry_run: opts.dry_run,
             limit: opts.limit,
+            api: Pacer::new(gap),
             files: Pacer::new(gap),
             fake: gap.is_zero(),
         }

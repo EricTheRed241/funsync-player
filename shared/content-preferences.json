@@ -50,7 +50,7 @@
   "subtitleLanguages": [
     { "code": "en", "name": "English", "aliases": ["eng", "english"] },
     { "code": "ja", "name": "Japanese", "aliases": ["jp", "jpn", "jap", "japanese"] },
-    { "code": "zh", "name": "Chinese", "aliases": ["cn", "chi", "zho", "chs", "cht", "chinese", "zh-cn", "zh-tw", "zh-hans", "zh-hant"] },
+    { "code": "zh", "name": "Chinese", "aliases": ["cn", "chn", "chi", "zho", "chs", "cht", "chinese", "zh-cn", "zh-tw", "zh-hans", "zh-hant"] },
     { "code": "ko", "name": "Korean", "aliases": ["kr", "kor", "korean"] },
     { "code": "es", "name": "Spanish", "aliases": ["spa", "esp", "spanish"] },
     { "code": "fr", "name": "French", "aliases": ["fre", "fra", "french"] },
@@ -62,6 +62,16 @@
     { "code": "vi", "name": "Vietnamese", "aliases": ["vie", "vietnamese"] },
     { "code": "id", "name": "Indonesian", "aliases": ["ind", "indonesian"] }
   ],
+  "javVr": {
+    "tags": ["jav", "jav-vr"],
+    "titleCodes": [
+      "fc2(?:[-_ ]?ppv)?[-_ ]?\\d{6,8}",
+      "(?:3d)?[a-z]{1,8}vr[a-z]{0,3}-?\\d{3,5}",
+      "vr[a-z]{2,5}-\\d{3,5}",
+      "(?<!-)(?!(?:vr|sbs|lr|rl|tb|ou|fov|mkx|hd|uhd|fhd|fps|pov|part|vol|ep|top|slr|rtx|gtx|scp|no|free|bpm|hmv|pmv)-)[a-z]{2,7}-(?!(?:19|20)\\d\\d(?!\\d))\\d{3,5}"
+    ],
+    "keep": { "tagGroup": "Creampie", "subtitleLanguage": "en" }
+  },
   "pornstarTags": {
     "minScenes": 2,
     "pornstars": [

@@ -17,6 +17,7 @@ use crate::prefs::PmvhavenScout;
 use serde::{Deserialize, Serialize};
 use slr_scout::forum::script_axis;
 use slr_scout::text;
+use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Companion {
@@ -78,8 +79,19 @@ fn tier(s: &CommunityScript, p: &PmvhavenScout) -> u8 {
     }
 }
 
-pub fn choose(detail: &Detail, uploader: &str, p: &PmvhavenScout) -> Option<Script> {
-    if let Some(url) = &detail.uploader_script {
+/// The script to take; `broken` (script URLs whose file isn't a funscript)
+/// are passed over.
+pub fn choose(
+    detail: &Detail,
+    uploader: &str,
+    p: &PmvhavenScout,
+    broken: &BTreeSet<String>,
+) -> Option<Script> {
+    if let Some(url) = detail
+        .uploader_script
+        .as_ref()
+        .filter(|u| !broken.contains(*u))
+    {
         return Some(Script {
             url: url.clone(),
             axes: Vec::new(),
@@ -89,10 +101,9 @@ pub fn choose(detail: &Detail, uploader: &str, p: &PmvhavenScout) -> Option<Scri
             companions: Vec::new(),
         });
     }
-    let strokes = detail
-        .community
-        .iter()
-        .filter(|s| matches!(script_axis(file_name(&s.url)), Some((_, None))));
+    let strokes = detail.community.iter().filter(|s| {
+        !broken.contains(&s.url) && matches!(script_axis(file_name(&s.url)), Some((_, None)))
+    });
     let best = strokes.min_by(|a, b| {
         tier(a, p)
             .cmp(&tier(b, p))
@@ -170,14 +181,19 @@ mod tests {
             community: vec![community("a", "x.funscript", "", 9, 1)],
             ..Detail::default()
         };
-        let s = choose(&d, "Cowgirlfan101", &p).unwrap();
+        let none = BTreeSet::new();
+        let s = choose(&d, "Cowgirlfan101", &p, &none).unwrap();
         assert_eq!(
             (s.source.as_str(), s.by.as_str()),
             ("uploader", "Cowgirlfan101")
         );
         assert_eq!(s.url, "https://s3/own.funscript");
         assert!(s.axes.is_empty());
-        assert_eq!(choose(&Detail::default(), "x", &p), None);
+        assert_eq!(choose(&Detail::default(), "x", &p, &none), None);
+        // Found broken: the best community script instead.
+        let broken = BTreeSet::from(["https://s3/own.funscript".to_string()]);
+        let s = choose(&d, "Cowgirlfan101", &p, &broken).unwrap();
+        assert_eq!((s.source.as_str(), s.by.as_str()), ("community", "a"));
     }
 
     #[test]
@@ -201,17 +217,23 @@ mod tests {
             ..Detail::default()
         };
         // Hand-made first; equal likes: the newest, with its own companions.
-        let s = choose(&d, "up", &p).unwrap();
+        let none = BTreeSet::new();
+        let s = choose(&d, "up", &p, &none).unwrap();
         assert_eq!((s.by.as_str(), s.source.as_str()), ("hand2", "community"));
         assert!(s.url.ends_with("_D.funscript") && !s.generated);
         assert_eq!(s.axes, ["twist"]);
         assert!(s.companions[0].url.ends_with("_D.twist.funscript"));
+        // The best one found broken: the next, without the other's companions.
+        let broken = BTreeSet::from([s.url.clone()]);
+        let s = choose(&d, "up", &p, &broken).unwrap();
+        assert_eq!(s.by, "hand");
+        assert!(s.axes.is_empty());
         // Only generated and other-device ones: generated wins over likes.
         let d = Detail {
             community: d.community[..2].to_vec(),
             ..Detail::default()
         };
-        let s = choose(&d, "up", &p).unwrap();
+        let s = choose(&d, "up", &p, &none).unwrap();
         assert_eq!(s.by, "auto");
         assert!(s.generated);
         // Companions alone: no stroke script.
@@ -219,6 +241,6 @@ mod tests {
             community: vec![community("a", "x.twist.funscript", "", 0, 1)],
             ..Detail::default()
         };
-        assert_eq!(choose(&d, "up", &p), None);
+        assert_eq!(choose(&d, "up", &p, &none), None);
     }
 }

@@ -521,6 +521,7 @@ fn fetch_setup(tmp: &TempDir, video_quota: i64, held: usize) -> (PathBuf, PathBu
         "GET https://cdn.forum.test/tw.funscript": ok(json!({"actions": [{"at": 0, "pos": 50}]})),
         format!("GET {API}/content/v1/videos/11/download-options"): options.clone(),
         format!("GET {API}/content/v1/videos/12/download-options"): options.clone(),
+        format!("GET {API}/content/v1/videos/13/download-options"): options.clone(),
         format!("GET {API}/content/v1/videos/14/download-options"): options,
         format!("GET {API}/content/v1/videos/11/download?type=maxResolution"):
             ok(json!({"data": {"url": "https://cdn.slr.test/11.mp4", "availableDownloadsCount": 1}})),
@@ -566,7 +567,13 @@ fn fetch_dry_run_prints_the_plan_and_downloads_nothing() {
     )));
     assert!(out.contains("script: EroScripts #500 \"Test Star - A Title.funscript\" + twist"));
     assert!(out.contains("script: SLR hand-crafted script #77"));
-    assert!(out.contains("#13 C Title\n  skipped: no script source"));
+    // No script for 13: its video alone, after the ones that come complete.
+    assert!(out.contains(
+        "#13 C Title\n  no script to take now (no script source): the video alone, after the rest"
+    ));
+    assert!(at(&out, "script: SLR AI script #78") < at(&out, "#13 C Title (video only)"));
+    assert!(out.contains("#13 C Title (video only)\n  video: maxResolution"));
+    assert!(out.contains("  script: later (no script source)"));
     assert!(out.contains("script: SLR AI script #78"));
     assert!(out.contains("Dry run: nothing downloaded."));
     assert!(!out.contains("forum-secret"));
@@ -794,6 +801,139 @@ fn fetch_leaves_scenes_without_disk_room_for_later() {
     let out = stdout(&o);
     assert!(!out.contains("disk space"), "{out}");
     assert!(out.contains("Fetched 2, 0 failed, 0 skipped."), "{out}");
+}
+
+/// Where `needle` starts in `out`.
+fn at(out: &str, needle: &str) -> usize {
+    out.find(needle)
+        .unwrap_or_else(|| panic!("{needle} missing:\n{out}"))
+}
+
+/// Add (or replace) canned responses.
+fn patch(fixtures: &Path, more: Value) {
+    let mut f: Value = serde_json::from_str(&fs::read_to_string(fixtures).unwrap()).unwrap();
+    f.as_object_mut()
+        .unwrap()
+        .extend(more.as_object().unwrap().clone());
+    fs::write(fixtures, f.to_string()).unwrap();
+}
+
+fn limits(scripts: i64, ai: i64) -> Value {
+    json!({format!("GET {API}/users/v1/user/overview"): ok(json!({"data": {"limits": {
+        "downloadScript": {"remaining": scripts, "total": 3},
+        "downloadAiScript": {"remaining": ai, "total": 3},
+        "downloadVideo": {"remaining": 35, "total": 35}}}}))})
+}
+
+/// With the monthly script quotas used up the videos still come: alone, after the scenes
+/// that come complete, only while the drive keeps its spare room (10%); a later run adds
+/// the script once one can be had.
+#[test]
+fn videos_come_without_their_script_and_get_it_later() {
+    let tmp = TempDir::new();
+    let (ud, fixtures) = fetch_setup(&tmp, 35, 3);
+    let mut more = limits(0, 0);
+    for (id, left) in [(11, 34), (12, 33), (13, 32), (14, 31)] {
+        more[format!("GET {API}/content/v1/videos/{id}/download?type=maxResolution")] = ok(
+            json!({"data": {"url": format!("https://cdn.slr.test/{id}.mp4"),
+                            "availableDownloadsCount": left}}),
+        );
+        more[format!("GET https://cdn.slr.test/{id}.mp4")] =
+            json!({"status": 200, "body": format!("VIDEO-{id}")});
+    }
+    patch(&fixtures, more);
+    let ud_arg = ud.to_str().unwrap();
+    let scene = |file: &Value, id: u64| {
+        file["scenes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["id"] == id)
+            .unwrap()
+            .clone()
+    };
+
+    // 105 GB free of 1 TB: room for the complete scene (5% stays free), none for a video
+    // alone (7 GB more would leave less than 10%).
+    let o = run_free(
+        &["--user-data", ud_arg, "--fetch"],
+        &fixtures,
+        105_000_000_000,
+    );
+    let out = stdout(&o);
+    assert_eq!(o.status.code(), Some(2), "{out}\n{}", stderr(&o));
+    assert!(out.contains(
+        "#12 B Title\n  no script to take now (the monthly hand-crafted script quota is used up): the video alone, after the rest"
+    ), "{out}");
+    assert_eq!(
+        out.matches("  skipped: not enough disk space (105 GB free, 107 GB needed to keep 10% (100 GB) free); left for later\n").count(),
+        3,
+        "{out}"
+    );
+    assert!(out.contains("Fetched 1, 0 failed, 3 skipped."), "{out}");
+    assert!(scene(&read_file(&ud), 12)["fetchedAt"].is_null());
+
+    // Room for them: the three videos come alone, in the queue's order.
+    let o = run(&["--user-data", ud_arg, "--fetch"], Some(&fixtures));
+    let out = stdout(&o);
+    assert_eq!(o.status.code(), Some(2), "{out}\n{}", stderr(&o));
+    assert!(at(&out, "#12 B Title (video only)") < at(&out, "#13 C Title (video only)"));
+    assert!(
+        out.contains("Fetched 0, 0 failed, 0 skipped. 3 video(s) came without a script yet."),
+        "{out}"
+    );
+    let dir = tmp.0.join("lib/Other").join(SCENE_B);
+    let stem = "Test Star, Co Star - B Title (Star VR)_180_LR";
+    let video = dir.join(format!("{stem}.mp4"));
+    assert_eq!(fs::read_to_string(&video).unwrap(), "VIDEO-12");
+    assert!(!dir.join(format!("{stem}.funscript")).exists());
+    let sidecar = |dir: &Path| -> Value {
+        serde_json::from_str(&fs::read_to_string(dir.join("slr.json")).unwrap()).unwrap()
+    };
+    assert!(sidecar(&dir)["scriptSource"].is_null());
+    let file = read_file(&ud);
+    assert_eq!(scene(&file, 12)["scriptPending"], video.to_str().unwrap());
+    assert!(!scene(&file, 12)["fetchedAt"].is_null());
+    assert_eq!(file["quota"]["videos"]["remaining"], 31);
+
+    // A hand-crafted script is to be had again: it goes to the video that waits for it,
+    // before anything else; the other two still have none.
+    patch(&fixtures, limits(1, 0));
+    let o = run(&["--user-data", ud_arg, "--fetch"], Some(&fixtures));
+    let out = stdout(&o);
+    assert_eq!(o.status.code(), Some(2), "{out}\n{}", stderr(&o));
+    assert!(
+        out.contains("#12 B Title (script for its video)\n  script: SLR hand-crafted script #77\n  ✓ script added"),
+        "{out}"
+    );
+    assert!(out.contains("#13 C Title (script for its video)\n  still none: no script source"));
+    assert!(out.contains(
+        "#14 D Title (script for its video)\n  still none: the monthly AI script quota is used up"
+    ));
+    assert!(
+        out.contains("Fetched 0, 0 failed, 0 skipped. 1 script(s) added to earlier videos."),
+        "{out}"
+    );
+    assert!(
+        fs::read_to_string(dir.join(format!("{stem}.funscript")))
+            .unwrap()
+            .contains("\"pos\":90")
+    );
+    assert_eq!(sidecar(&dir)["scriptSource"], "slr-handcrafted");
+    assert_eq!(sidecar(&dir)["script"]["scriptId"], 77);
+    let file = read_file(&ud);
+    assert!(scene(&file, 12)["scriptPending"].is_null());
+    assert!(!scene(&file, 14)["scriptPending"].is_null());
+    assert_eq!(file["quota"]["scripts"]["remaining"], 0);
+
+    // A video deleted meanwhile (rated down) waits for no script any more.
+    fs::remove_dir_all(tmp.0.join("lib/Other/Test Star")).unwrap();
+    let o = run(&["--user-data", ud_arg, "--fetch"], Some(&fixtures));
+    assert!(
+        stdout(&o)
+            .contains("#14 D Title (script for its video)\n  the video is gone: no script taken")
+    );
+    assert!(scene(&read_file(&ud), 14)["scriptPending"].is_null());
 }
 
 #[test]

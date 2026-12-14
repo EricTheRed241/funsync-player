@@ -29,6 +29,12 @@
       "steps": [["npm", "run", "-s", "creators:scout", "--", "--fetch"]]
     },
     {
+      "name": "downloads-faptap",
+      "schedule": "8 * * * *",
+      "timeout": "3h",
+      "steps": [["npm", "run", "-s", "faptap:scout", "--", "--fetch"]]
+    },
+    {
       "name": "eroscripts-scout",
       "schedule": "15 * * * *",
       "timeout": "1h",
@@ -60,7 +66,7 @@
     },
     {
       "name": "slr-downloads",
-      "schedule": "0 4 * * 1",
+      "schedule": "0 4 * * *",
       "timeout": "12h",
       "steps": [
         ["npm", "run", "-s", "slr:scout"],
@@ -93,7 +99,8 @@
     },
     {
       "name": "faptap-scout",
-      "timeout": "6h",
+      "schedule": "45 * * * *",
+      "timeout": "15m",
       "steps": [["npm", "run", "-s", "faptap:scout"]]
     },
     {

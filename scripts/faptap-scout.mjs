@@ -56,7 +56,8 @@ const FOLDER = 'FapTap';
 const USAGE = `Usage: npm run faptap:scout -- [options]
 Scan (default; only videos not judged before, see <userData>/faptap-scout-state.json):
   --pages N              most pages of new videos (42 each, default 5)
-  --backfill N           older pages to read, continuing from the last run (default 10; 0 = none)
+  --backfill N           older pages to read, continuing from the last run (default 10; 0 = none); from below
+                         the new pages again when those end on videos not judged yet (a long pause, new rules)
   --full                 judge every listed video again, not only new ones
   --top N                candidates to print (default 40)
 Pick:
@@ -251,7 +252,7 @@ function namingContext(config, userData, incoming) {
 function saveList(userData, fresh, done, { top, listed = 0, judged = 0, rejected = {}, scoring = {}, favourites }) {
   let previous = [];
   try { previous = JSON.parse(fs.readFileSync(listPath(userData), 'utf8')).candidates || []; } catch { /* first scan */ }
-  const candidates = lib.mergeCandidates(previous, fresh, (id) => done.has(lib.fetchedKey(id)), scoring, favourites);
+  const candidates = lib.mergeCandidates(previous, fresh, (id) => done.has(lib.fetchedKey(id)), scoring, favourites, readSwipesFile(userData).wanted);
   fs.writeFileSync(listPath(userData), JSON.stringify({ generatedAt: new Date().toISOString(), listed, judged, rejected, candidates }, null, 1));
   const freshIds = new Set(fresh.map((c) => c.id));
   const mins = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
@@ -284,13 +285,11 @@ async function scan(opts, { userData, config, incoming }) {
   let listed = 0;
   let judged = 0;
   try {
-    const { topics, pagesRead } = await scout.listFeed(state, lib.FEED, listPage, {
-      maxNew: opts.pages, backfill: opts.backfill, full: opts.full, rules: lib.FAPTAP_RULES_VERSION,
-    });
+    const { topics, pagesRead, restarted } = await lib.listVideos(state, listPage, { pages: opts.pages, backfill: opts.backfill, full: opts.full });
     const videos = new Map(topics.map((v) => [v.id, v]));
     listed = videos.size;
     const todo = [...videos.values()].filter((v) => opts.full || !scout.seenTopic(state, v.id, lib.FAPTAP_RULES_VERSION));
-    console.log(`Listed ${listed} videos on ${pagesRead} pages; ${todo.length} not judged before`);
+    console.log(`Listed ${listed} videos on ${pagesRead} pages; ${todo.length} not judged before${restarted ? `; older pages read again from page ${opts.pages + 1}` : ''}`);
 
     for (const v of todo) {
       const verdict = (r) => {
@@ -475,15 +474,16 @@ async function fetchAll(opts, { userData, config, incoming }) {
   const { favourites, scoring } = live.scoutPreferences(config);
   const candidates = JSON.parse(fs.readFileSync(listPath(userData), 'utf8')).candidates.map((c) => lib.withCurrentFavourite(c, favourites));
   const byScore = (a, b) => scout.candidateScore(b, scoring) - scout.candidateScore(a, scoring);
+  const swiped = readSwipesFile(userData).wanted;
   const breaks = {};
   for (const c of candidates) {
-    const rule = scout.contentRuleBreak(c);
+    const rule = scout.contentRuleBreak(c, swiped.has(String(c.id)));
     if (rule) breaks[rule] = (breaks[rule] || 0) + 1;
   }
   const dropped = Object.values(breaks).reduce((n, k) => n + k, 0);
   if (dropped) console.log(`Dropped ${dropped} waiting videos that break the content rules ${JSON.stringify(breaks)}`);
   // Without --ids, only what the user swiped right in the deck.
-  const { wanted } = opts.ids ? { wanted: new Set() } : readSwipesFile(userData);
+  const wanted = opts.ids ? new Set() : swiped;
   if (!opts.ids) {
     const waiting = candidates.filter((c) => wanted.has(String(c.id))).length;
     console.log(`Swiped right in npm run scout:report: ${wanted.size} FapTap videos, ${waiting} of them on the list (${path.join(userData, lib.SWIPES_FILE)})`);
@@ -492,7 +492,7 @@ async function fetchAll(opts, { userData, config, incoming }) {
       return 0;
     }
   }
-  const queue = candidates.filter(lib.stillWanted).filter((c) => lib.fetchPick(c, { ids: opts.ids, wanted })).sort(byScore);
+  const queue = candidates.filter((c) => lib.stillWanted(c, swiped.has(String(c.id)))).filter((c) => lib.fetchPick(c, { ids: opts.ids, wanted })).sort(byScore);
   console.log(`Queue: ${queue.length} videos → ${incoming}`);
   if (opts.dryRun) {
     for (const c of queue) console.log(`  ${c.id} ${c.quality}p ${c.title}`);

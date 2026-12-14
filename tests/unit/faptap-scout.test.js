@@ -8,7 +8,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   tagSlug, videoTags, screenVideo, pickSource, csvToFunscript, vrSuffix, toCandidate, mergeCandidates, fetchedKey, FAPTAP_RULES_VERSION,
-  livePerformerNames, hasLivePerformer, mergeCookies, withPerformers, faptapArtist, faptapSceneName, thumbnailUrl, stillWanted,
+  livePerformerNames, hasLivePerformer, mergeCookies, withPerformers, faptapArtist, faptapSceneName, thumbnailUrl, bunnyStills, stillWanted, listVideos, FEED,
 } from '../../scripts/faptap-scout-lib.mjs';
 import { emptyScoutState, listFeed, markTopic, seenTopic, RULES_VERSION } from '../../scripts/eroscripts-scout-lib.mjs';
 import { DEFAULT_TAG_SCORES as D } from '../../shared/preference-score.js';
@@ -67,6 +67,18 @@ describe('thumbnailUrl', () => {
     expect(thumbnailUrl({ thumbnail_url: 'https://vz-1.b-cdn.net/abc/thumbnail.jpg' })).toBe('https://vz-1.b-cdn.net/abc/thumbnail.jpg');
     expect(thumbnailUrl({ thumbnail_url: '../secrets' })).toBeNull();
     expect(thumbnailUrl({})).toBeNull();
+  });
+  it('a video on Bunny brings its five numbered stills, so its swipe card has the four pictures it is dealt at', () => {
+    const v = { id: 7, name: 'T', thumbnail_url: 'https://vz-3d77bc0a-a87.b-cdn.net/51b76972-f8c9/thumbnail.jpg' };
+    expect(bunnyStills(v)).toEqual([1, 2, 3, 4, 5].map((n) => `https://vz-3d77bc0a-a87.b-cdn.net/51b76972-f8c9/thumbnail_${n}.jpg`));
+    const c = toCandidate(v, screenVideo(v));
+    expect(c.images).toEqual(bunnyStills(v));
+    expect(new Set([c.thumbnail, ...c.images]).size).toBeGreaterThanOrEqual(4);
+    // An uploaded thumbnail, another host or none: no stills to name.
+    expect(bunnyStills({ thumbnail_url: 'thumbnails/17692.webp' })).toEqual([]);
+    expect(bunnyStills({ thumbnail_url: 'https://evil.example/vz-1.b-cdn.net/abc/thumbnail.jpg' })).toEqual([]);
+    expect(bunnyStills({ thumbnail_url: 'https://vz-1.b-cdn.net/abc/other.jpg' })).toEqual([]);
+    expect(bunnyStills({})).toEqual([]);
   });
 });
 
@@ -268,7 +280,15 @@ describe('mergeCandidates', () => {
       c('4', 'Kiriko rides', ['creampie', 'hmv']),
     ];
     expect(mergeCandidates(saved, [], () => false).map((x) => x.id)).toEqual(['4', '3']);
-    expect(saved.filter(stillWanted).map((x) => x.id)).toEqual(['3', '4']);
+    expect(saved.filter((x) => stillWanted(x)).map((x) => x.id)).toEqual(['3', '4']);
+  });
+
+  it('drops saved JAV VR (FapTap has no subtitle files), except a video already swiped right; flat JAV stays', () => {
+    const c = (id, extra = {}) => ({ id, score: 1, title: 'SIVR-204 Aoi', tags: ['jav', 'creampie', 'vr'], live: true, vr: true, ...extra });
+    const saved = [c('1'), c('2'), c('3', { vr: false, tags: ['jav', 'creampie', 'reverse-cowgirl'] }), c('4', { picked: true })];
+    expect(mergeCandidates(saved, [], () => false, {}, undefined, new Set(['2'])).map((x) => x.id).sort()).toEqual(['2', '3']);
+    expect(stillWanted(saved[0])).toBe(false);
+    expect(stillWanted(saved[0], true)).toBe(true);
   });
 
   it('keeps one of several uploads of the same video: the best stream, then the most liked', () => {
@@ -338,5 +358,64 @@ describe('scan state with the FapTap rules version', () => {
     const read = async (_feed, page) => ({ topics: pages[page] || [], more: page < pages.length - 1 });
     expect((await listFeed(state, 'all', read, { maxNew: 5, backfill: 0, rules })).pagesRead).toBe(1);
     expect((await listFeed(emptyScoutState(), 'all', read, { maxNew: 5, backfill: 0, rules })).pagesRead).toBe(2);
+  });
+});
+
+describe('listVideos: the videos a scan looks at', () => {
+  // A fake faptap.net feed: ids newest first, three a page; `read` lists the pages asked for.
+  const PER = 3;
+  const site = (ids) => {
+    const read = [];
+    const listPage = async (_feed, page) => {
+      read.push(page);
+      return { topics: ids.slice(page * PER, (page + 1) * PER).map((id) => ({ id })), more: (page + 1) * PER < ids.length };
+    };
+    return { read, listPage };
+  };
+  /** Ids `newest` down to `oldest`, as the feed lists them. */
+  const ids = (newest, oldest) => Array.from({ length: newest - oldest + 1 }, (_, i) => String(newest - i));
+  /** A state where `judged` have a verdict under `rules` and the older pages were read up to `backfillPage`. */
+  const stateWith = (judged, feed, rules = FAPTAP_RULES_VERSION) => {
+    const state = emptyScoutState();
+    for (const id of judged) markTopic(state, id, 'off-focus', 0, rules);
+    state.feeds[FEED] = feed;
+    return state;
+  };
+  /** One scan as the CLI runs it: list, then judge what has no verdict; the ids it judged. */
+  const scan = async (state, feed, o) => {
+    const { topics } = await listVideos(state, feed.listPage, o);
+    const todo = topics.map((t) => t.id).filter((id) => !seenTopic(state, id, FAPTAP_RULES_VERSION));
+    for (const id of todo) markTopic(state, id, 'off-focus', 0, FAPTAP_RULES_VERSION);
+    return todo;
+  };
+
+  it('skips no video after a pause that brought more new ones than --pages holds', async () => {
+    // 12 videos judged and the older pages read to the end; then 10 new ones (22 … 13) while no scan ran.
+    const state = stateWith(ids(12, 1), { backfillPage: 4, exhausted: true });
+    const feed = site(ids(22, 1));
+    const o = { pages: 2, backfill: 1 };
+    expect(await scan(state, feed, o)).toEqual(ids(22, 14));
+    expect(await scan(state, feed, o)).toEqual(['13']);
+    expect(feed.read).toEqual([0, 1, 2, 0, 3]);
+  });
+
+  it('judges every video again after a rules bump, also once the older pages were all read', async () => {
+    const state = stateWith(ids(12, 1), { backfillPage: 4, exhausted: true }, FAPTAP_RULES_VERSION - 1);
+    const feed = site(ids(12, 1));
+    const o = { pages: 1, backfill: 1 };
+    expect(await scan(state, feed, o)).toEqual(ids(12, 7));
+    expect(await scan(state, feed, o)).toEqual(ids(6, 4));
+    expect(await scan(state, feed, o)).toEqual(ids(3, 1));
+    expect(await scan(state, feed, o)).toEqual([]);
+    expect(state.feeds[FEED].exhausted).toBe(true);
+  });
+
+  it('goes on from the cursor when the new videos end within the newest pages', async () => {
+    // 12 … 7 judged, older pages read up to page 2; one new video (13) fills --pages' one page only in part.
+    const state = stateWith(ids(12, 7), { backfillPage: 2, exhausted: false });
+    const feed = site(ids(13, 1));
+    expect(await scan(state, feed, { pages: 1, backfill: 1 })).toEqual(['13', '6', '5']);
+    expect(feed.read).toEqual([0, 2]);
+    expect(state.feeds[FEED].backfillPage).toBe(3);
   });
 });

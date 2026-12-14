@@ -1,7 +1,7 @@
 //! `--fetch`: download the SLR queue (scout-report's `slr_queue`, the order the Downloads
 //! page's SLR tab shows): the right swipes that download from SexLikeReal, highest score
 //! first except the ones put first on that tab. Each costs one of the account's weekly
-//! video downloads, so the scheduled job (`slr-downloads`) runs this once a week.
+//! video downloads; the scheduled job (`slr-downloads`) runs this once a day.
 //!
 //! A scene of slr-scout.json (swiped right in `slr-scout-swipes.json`):
 //!
@@ -12,12 +12,21 @@
 //! - the script, from `scriptSource`: the free EroScripts post's stroke
 //!   script and its axis companions (forum attachments), else SLR's
 //!   hand-crafted script, else its AI script (each SLR one only while its
-//!   monthly quota lasts). A scene with no script to take isn't downloaded.
+//!   monthly quota lasts).
+//!
+//! The run goes in three steps (user, 2026-12-14: the video quota went unused while the
+//! monthly script quotas were empty):
+//!
+//! 1. scripts for the videos that came alone earlier (`Scene::script_pending`);
+//! 2. the queue, in its order: posts, and the scenes whose script can be had now;
+//! 3. the queue's other scenes: the video alone, its script on a later run (step 1). These
+//!    keep the drive's spare room (`disk::gate_spare`), so they never take the space of
+//!    downloads that come complete.
 //!
 //! Scenes go to `<Other>/<first performer>/<Performers> - <Title>
 //! (<Studio>)<vrSuffix>/` with an `slr.json` sidecar, then get generated
-//! twist / roll / pitch (`scripts/upgrade-multi-axis.mjs`; hand-made axes
-//! win); `fetchedAt` is set in slr-scout.json.
+//! twist / roll / pitch once they have a script (`scripts/upgrade-multi-axis.mjs`;
+//! hand-made axes win); `fetchedAt` is set in slr-scout.json.
 //!
 //! An EroScripts post whose video is on SLR (swiped right, or a creator's post swiped want)
 //! goes to `npm run eroscripts:scout -- --fetch --ids <id> --slr` (`--add <id>` first when it
@@ -436,8 +445,52 @@ pub fn source_order(first: ScriptSource) -> Vec<ScriptSource> {
 enum Stop {
     /// Skip this scene (reported); `true` when it could come later (a quota).
     Skip(String, bool),
+    /// No script to take now (why; `true` when one could come later): the video comes alone.
+    NoScript(String, bool),
     /// Stop the run with this exit code.
     Halt(String, i32),
+}
+
+/// What became of a scene the run took up.
+enum Took {
+    /// Downloaded, failed or skipped: counted in the [`Tally`].
+    Done,
+    /// No script to take now (why).
+    NoScript(String),
+    /// The run stops.
+    Halt,
+}
+
+/// What a run did, and its exit code so far.
+#[derive(Default)]
+struct Tally {
+    fetched: usize,
+    failed: usize,
+    skipped: usize,
+    /// Videos that came without their script.
+    alone: usize,
+    /// Scripts added to videos that came alone earlier.
+    scripts: usize,
+    code: i32,
+}
+
+/// Report why a scene is skipped or stops the run, and count it.
+fn stopped(stop: Stop, t: &mut Tally, out: &mut dyn Write) -> Result<Took, String> {
+    match stop {
+        Stop::Skip(why, later) | Stop::NoScript(why, later) => {
+            writeln!(out, "  skipped: {why}").map_err(io)?;
+            t.skipped += 1;
+            if later {
+                t.code = 2;
+            }
+            Ok(Took::Done)
+        }
+        Stop::Halt(why, c) => {
+            writeln!(out, "  stopped: {why}").map_err(io)?;
+            t.code = c;
+            Ok(Took::Halt)
+        }
+    }
 }
 
 impl From<NetError> for Stop {
@@ -496,7 +549,8 @@ struct Planned {
     dir: PathBuf,
     name: String,
     option: VideoOption,
-    script: ScriptPlan,
+    /// None: the video comes alone.
+    script: Option<ScriptPlan>,
 }
 
 fn mb(bytes: Option<u64>) -> String {
@@ -525,7 +579,7 @@ impl Fetch<'_> {
             queue.len() - scenes
         )
         .map_err(io)?;
-        if queue.is_empty() {
+        if queue.is_empty() && file.scenes.iter().all(|s| s.script_pending.is_none()) {
             return Ok(0);
         }
 
@@ -552,7 +606,7 @@ impl Fetch<'_> {
             Err(e) => {
                 let (msg, code) = match Stop::from(e) {
                     Stop::Halt(m, c) => (m, c),
-                    Stop::Skip(m, _) => (m, 1),
+                    Stop::Skip(m, _) | Stop::NoScript(m, _) => (m, 1),
                 };
                 writeln!(out, "Nothing fetched: {msg}.").map_err(io)?;
                 return Ok(code);
@@ -582,16 +636,23 @@ impl Fetch<'_> {
             other,
             staging,
         };
-        let (mut fetched, mut failed, mut skipped, mut code) = (0, 0, 0, 0);
+        let mut t = Tally::default();
+        let mut halted = self.late_scripts(&mut ctx, &mut file, &mut t, out)?;
+        // Scenes with no script to take now (why): their video alone, after the rest.
+        let mut alone: Vec<(Scene, String)> = Vec::new();
         for item in queue {
+            if halted {
+                break;
+            }
             if let Some(topic) = post_topic(&item) {
                 let title = item.title.as_deref().unwrap_or("");
                 writeln!(out, "EroScripts #{topic} {title}").map_err(io)?;
                 if ctx.quota.videos.remaining <= 0 {
                     writeln!(out, "  stopped: the weekly video download quota is used up")
                         .map_err(io)?;
-                    code = 2;
-                    break;
+                    t.code = 2;
+                    halted = true;
+                    continue;
                 }
                 let c = self.hand_over(topic, out)?;
                 if self.dry_run {
@@ -608,22 +669,22 @@ impl Fetch<'_> {
                 store::write(self.user_data, &file)?;
                 match c {
                     0 => {
-                        fetched += 1;
+                        t.fetched += 1;
                         writeln!(out, "  ✓ fetched").map_err(io)?;
                     }
                     2 => {
                         writeln!(out, "  left for later (exit 2)").map_err(io)?;
-                        skipped += 1;
-                        code = 2;
+                        t.skipped += 1;
+                        t.code = 2;
                     }
                     3 => {
                         writeln!(out, "  stopped: not logged in (exit 3)").map_err(io)?;
-                        code = 3;
-                        break;
+                        t.code = 3;
+                        halted = true;
                     }
                     c => {
                         writeln!(out, "  ✗ eroscripts:scout exit {c}").map_err(io)?;
-                        failed += 1;
+                        t.failed += 1;
                     }
                 }
                 continue;
@@ -639,104 +700,265 @@ impl Fetch<'_> {
             else {
                 continue;
             };
-            writeln!(out, "#{id} {}", scene.title).map_err(io)?;
-            let planned = match self.plan(&scene, &mut ctx) {
-                Ok(p) => p,
-                Err(Stop::Skip(why, later)) => {
-                    writeln!(out, "  skipped: {why}").map_err(io)?;
-                    skipped += 1;
-                    if later {
-                        code = 2;
-                    }
-                    continue;
-                }
-                Err(Stop::Halt(why, c)) => {
-                    writeln!(out, "  stopped: {why}").map_err(io)?;
-                    code = c;
-                    break;
-                }
-            };
-            writeln!(
-                out,
-                "  video: {} {}p {}{} → {}",
-                planned.option.kind,
-                planned.option.height.unwrap_or(0),
-                mb(planned.option.size),
-                planned
-                    .option
-                    .codec
-                    .as_deref()
-                    .map_or(String::new(), |c| format!(" {c}")),
-                planned.dir.join(&planned.name).display()
-            )
-            .map_err(io)?;
-            writeln!(out, "  script: {}", planned.script.describe()).map_err(io)?;
-            // Room on the drive for the video (none needed when it's there already).
-            let there = planned.option.size.is_some()
-                && fs::metadata(planned.dir.join(&planned.name))
-                    .map(|m| m.len())
-                    .ok()
-                    == planned.option.size;
-            if !there
-                && !disk::gate(
-                    &ctx.other,
-                    planned.option.size,
-                    self.fake,
-                    self.dry_run,
-                    out,
-                )
-                .map_err(io)?
-            {
-                skipped += 1;
-                code = 2;
-                continue;
+            match self.take(&scene, None, &mut ctx, &mut file, &mut t, out)? {
+                Took::Done => {}
+                Took::NoScript(why) => alone.push((scene, why)),
+                Took::Halt => halted = true,
             }
-            spend(&mut ctx.quota, &planned.script);
-            ctx.quota.videos.remaining -= 1;
-            if self.dry_run {
-                continue;
-            }
-            match self.download(&scene, &planned, &mut ctx, out) {
-                Ok(()) => {
-                    let at = timefmt::now_iso();
-                    if let Some(s) = file.scenes.iter_mut().find(|s| s.id == id) {
-                        s.fetched_at = Some(at.clone());
-                    }
-                    // What's left after this download (the video count as SLR answered it).
-                    file.quota = Some(Quota {
-                        checked_at: at.clone(),
-                        ..ctx.quota.clone()
-                    });
-                    write_sidecar(&scene, &planned, &at)?;
-                    store::write(self.user_data, &file)?;
-                    self.upgrade(&planned.dir, out)?;
-                    fetched += 1;
-                    writeln!(out, "  ✓ fetched").map_err(io)?;
-                }
-                Err(Stop::Skip(why, _)) => {
-                    writeln!(out, "  ✗ {why}").map_err(io)?;
-                    failed += 1;
-                }
-                Err(Stop::Halt(why, c)) => {
-                    writeln!(out, "  stopped: {why}").map_err(io)?;
-                    code = c;
-                    break;
-                }
-            }
+        }
+        if !halted && !alone.is_empty() {
+            self.videos_alone(alone, &mut ctx, &mut file, &mut t, out)?;
         }
         if self.dry_run {
             writeln!(out, "Dry run: nothing downloaded.").map_err(io)?;
         } else {
-            writeln!(
-                out,
-                "Fetched {fetched}, {failed} failed, {skipped} skipped."
-            )
-            .map_err(io)?;
+            let mut line = format!(
+                "Fetched {}, {} failed, {} skipped.",
+                t.fetched, t.failed, t.skipped
+            );
+            if t.alone > 0 {
+                line += &format!(" {} video(s) came without a script yet.", t.alone);
+            }
+            if t.scripts > 0 {
+                line += &format!(" {} script(s) added to earlier videos.", t.scripts);
+            }
+            writeln!(out, "{line}").map_err(io)?;
         }
-        if fetched > 0 {
+        if t.fetched + t.alone + t.scripts > 0 {
             self.rescan(&config, out)?;
         }
-        Ok(if failed > 0 { 1 } else { code })
+        Ok(if t.failed > 0 { 1 } else { t.code })
+    }
+
+    /// Scripts for the videos that came alone (`Scene::script_pending`), best score first,
+    /// before the queue: a monthly SLR script goes to a video that is already here. True
+    /// when the run must stop.
+    fn late_scripts(
+        &mut self,
+        ctx: &mut Ctx,
+        file: &mut ScoutFile,
+        t: &mut Tally,
+        out: &mut dyn Write,
+    ) -> Result<bool, String> {
+        let pending: Vec<Scene> = file
+            .scenes
+            .iter()
+            .filter(|s| s.script_pending.is_some())
+            .cloned()
+            .collect();
+        for scene in pending {
+            let video = PathBuf::from(scene.script_pending.as_deref().unwrap_or_default());
+            writeln!(out, "#{} {} (script for its video)", scene.id, scene.title).map_err(io)?;
+            let done = |file: &mut ScoutFile, quota: &Quota| {
+                if let Some(s) = file.scenes.iter_mut().find(|s| s.id == scene.id) {
+                    s.script_pending = None;
+                }
+                file.quota = Some(Quota {
+                    checked_at: timefmt::now_iso(),
+                    ..quota.clone()
+                });
+                store::write(self.user_data, file)
+            };
+            let (Some(dir), Some(stem)) = (
+                video.parent().filter(|_| video.is_file()),
+                video.file_stem().and_then(|s| s.to_str()),
+            ) else {
+                // Deleted since (rated down): nothing to script.
+                writeln!(out, "  the video is gone: no script taken").map_err(io)?;
+                if !self.dry_run {
+                    done(file, &ctx.quota)?;
+                }
+                continue;
+            };
+            let script = match slr::detail(self.http, &mut self.slr, &scene.label) {
+                Ok(detail) => self.plan_script(&scene, &detail, ctx),
+                Err(e) => Err(Stop::from(e)),
+            };
+            let script = match script {
+                Ok(s) => s,
+                Err(Stop::NoScript(why, _)) => {
+                    writeln!(out, "  still none: {why}").map_err(io)?;
+                    t.code = 2;
+                    continue;
+                }
+                Err(stop) => match stopped(stop, t, out)? {
+                    Took::Halt => return Ok(true),
+                    _ => continue,
+                },
+            };
+            writeln!(out, "  script: {}", script.describe()).map_err(io)?;
+            spend(&mut ctx.quota, &script);
+            if self.dry_run {
+                continue;
+            }
+            match self.download_script(&script, dir, stem, ctx) {
+                Ok(()) => {
+                    sidecar_script(dir, &script)?;
+                    done(file, &ctx.quota)?;
+                    self.upgrade(dir, out)?;
+                    t.scripts += 1;
+                    writeln!(out, "  ✓ script added").map_err(io)?;
+                }
+                Err(Stop::Halt(why, c)) => {
+                    writeln!(out, "  stopped: {why}").map_err(io)?;
+                    t.code = c;
+                    return Ok(true);
+                }
+                Err(Stop::Skip(why, _) | Stop::NoScript(why, _)) => {
+                    writeln!(out, "  ✗ {why}").map_err(io)?;
+                    t.failed += 1;
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    /// The queue's scenes with no script to take now: the video alone, in the queue's order,
+    /// while the drive keeps its spare room ([`disk::gate_spare`]).
+    fn videos_alone(
+        &mut self,
+        alone: Vec<(Scene, String)>,
+        ctx: &mut Ctx,
+        file: &mut ScoutFile,
+        t: &mut Tally,
+        out: &mut dyn Write,
+    ) -> Result<(), String> {
+        // Under the spare line already: not one request for them.
+        if let Err(why) = disk::verdict(&ctx.other, None, self.fake, true) {
+            writeln!(
+                out,
+                "{} video(s) without a script yet wait: {why}.",
+                alone.len()
+            )
+            .map_err(io)?;
+            t.skipped += alone.len();
+            t.code = 2;
+            return Ok(());
+        }
+        for (scene, why) in alone {
+            if let Took::Halt = self.take(&scene, Some(&why), ctx, file, t, out)? {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// One scene of the queue: plan it, check the drive, download and record it. `alone`:
+    /// its video without a script (why it has none), keeping the drive's spare room.
+    fn take(
+        &mut self,
+        scene: &Scene,
+        alone: Option<&str>,
+        ctx: &mut Ctx,
+        file: &mut ScoutFile,
+        t: &mut Tally,
+        out: &mut dyn Write,
+    ) -> Result<Took, String> {
+        let id = scene.id;
+        let only = if alone.is_some() { " (video only)" } else { "" };
+        writeln!(out, "#{id} {}{only}", scene.title).map_err(io)?;
+        let planned = match self.plan(scene, ctx, alone.is_none()) {
+            Ok(p) => p,
+            Err(Stop::NoScript(why, _)) => {
+                writeln!(
+                    out,
+                    "  no script to take now ({why}): the video alone, after the rest"
+                )
+                .map_err(io)?;
+                return Ok(Took::NoScript(why));
+            }
+            Err(stop) => return stopped(stop, t, out),
+        };
+        writeln!(
+            out,
+            "  video: {} {}p {}{} → {}",
+            planned.option.kind,
+            planned.option.height.unwrap_or(0),
+            mb(planned.option.size),
+            planned
+                .option
+                .codec
+                .as_deref()
+                .map_or(String::new(), |c| format!(" {c}")),
+            planned.dir.join(&planned.name).display()
+        )
+        .map_err(io)?;
+        match &planned.script {
+            Some(s) => writeln!(out, "  script: {}", s.describe()),
+            None => writeln!(out, "  script: later ({})", alone.unwrap_or_default()),
+        }
+        .map_err(io)?;
+        // Room on the drive for the video (none needed when it's there already).
+        let there = planned.option.size.is_some()
+            && fs::metadata(planned.dir.join(&planned.name))
+                .map(|m| m.len())
+                .ok()
+                == planned.option.size;
+        let gate = if alone.is_some() {
+            disk::gate_spare
+        } else {
+            disk::gate
+        };
+        if !there
+            && !gate(
+                &ctx.other,
+                planned.option.size,
+                self.fake,
+                self.dry_run,
+                out,
+            )
+            .map_err(io)?
+        {
+            t.skipped += 1;
+            t.code = 2;
+            return Ok(Took::Done);
+        }
+        if let Some(s) = &planned.script {
+            spend(&mut ctx.quota, s);
+        }
+        ctx.quota.videos.remaining -= 1;
+        if self.dry_run {
+            return Ok(Took::Done);
+        }
+        match self.download(scene, &planned, ctx, out) {
+            Ok(()) => {
+                let at = timefmt::now_iso();
+                if let Some(s) = file.scenes.iter_mut().find(|s| s.id == id) {
+                    s.fetched_at = Some(at.clone());
+                    s.script_pending = planned
+                        .script
+                        .is_none()
+                        .then(|| planned.dir.join(&planned.name).display().to_string());
+                }
+                // What's left after this download (the video count as SLR answered it).
+                file.quota = Some(Quota {
+                    checked_at: at.clone(),
+                    ..ctx.quota.clone()
+                });
+                write_sidecar(scene, &planned, &at)?;
+                store::write(self.user_data, file)?;
+                if planned.script.is_some() {
+                    self.upgrade(&planned.dir, out)?;
+                    t.fetched += 1;
+                    writeln!(out, "  ✓ fetched").map_err(io)?;
+                } else {
+                    t.alone += 1;
+                    t.code = 2;
+                    writeln!(out, "  ✓ video fetched; its script comes later").map_err(io)?;
+                }
+                Ok(Took::Done)
+            }
+            Err(Stop::Halt(why, c)) => {
+                writeln!(out, "  stopped: {why}").map_err(io)?;
+                t.code = c;
+                Ok(Took::Halt)
+            }
+            Err(Stop::Skip(why, _) | Stop::NoScript(why, _)) => {
+                writeln!(out, "  ✗ {why}").map_err(io)?;
+                t.failed += 1;
+                Ok(Took::Done)
+            }
+        }
     }
 
     /// Hand an SLR-hosted EroScripts post to `eroscripts:scout` (`--add` first when it isn't on
@@ -775,9 +997,9 @@ impl Fetch<'_> {
         while_locked(self.user_data, self.lock_wait, out, || sh(&fetch, &repo))
     }
 
-    /// Re-read the scene, pick its script and video download; no download
+    /// Re-read the scene, pick its script (`with_script`) and video download; no download
     /// request.
-    fn plan(&mut self, scene: &Scene, ctx: &mut Ctx) -> Result<Planned, Stop> {
+    fn plan(&mut self, scene: &Scene, ctx: &mut Ctx, with_script: bool) -> Result<Planned, Stop> {
         if ctx.quota.videos.remaining <= 0 {
             return Err(Stop::Halt(
                 "the weekly video download quota is used up".into(),
@@ -785,7 +1007,10 @@ impl Fetch<'_> {
             ));
         }
         let detail = slr::detail(self.http, &mut self.slr, &scene.label)?;
-        let script = self.plan_script(scene, &detail, ctx)?;
+        let script = match with_script {
+            true => Some(self.plan_script(scene, &detail, ctx)?),
+            false => None,
+        };
         let caps = &self.prefs.video_caps;
         if let Some(fps) = detail["fps"].as_f64().filter(|f| *f > caps.vr_max_fps) {
             return Err(Stop::Skip(
@@ -825,7 +1050,7 @@ impl Fetch<'_> {
         ctx: &Ctx,
     ) -> Result<ScriptPlan, Stop> {
         let Some(first) = scene.script_source.or_else(|| store::script_source(scene)) else {
-            return Err(Stop::Skip("no script source".into(), false));
+            return Err(Stop::NoScript("no script source".into(), false));
         };
         let mut why = Vec::new();
         let mut later = false;
@@ -889,7 +1114,7 @@ impl Fetch<'_> {
         if why.is_empty() {
             why.push("no script source".into());
         }
-        Err(Stop::Skip(why.join("; "), later))
+        Err(Stop::NoScript(why.join("; "), later))
     }
 
     fn download(
@@ -933,8 +1158,22 @@ impl Fetch<'_> {
             fs::create_dir_all(&p.dir).map_err(|e| fail("scene folder", e))?;
             move_file(&part, &video).map_err(|e| fail("moving the video", e))?;
         }
-        let stem = p.name.trim_end_matches(".mp4");
-        match &p.script {
+        if let Some(script) = &p.script {
+            self.download_script(script, &p.dir, p.name.trim_end_matches(".mp4"), ctx)?;
+        }
+        Ok(())
+    }
+
+    /// Put `script` beside the video `<dir>/<stem>.mp4`.
+    fn download_script(
+        &mut self,
+        script: &ScriptPlan,
+        dir: &Path,
+        stem: &str,
+        ctx: &Ctx,
+    ) -> Result<(), Stop> {
+        let fail = |what: &str, e: std::io::Error| Stop::Skip(format!("{what}: {e}"), false);
+        match script {
             ScriptPlan::Forum {
                 main, companions, ..
             } => {
@@ -944,7 +1183,7 @@ impl Fetch<'_> {
                     &mut self.forum,
                     &cookie,
                     &main.url,
-                    &p.dir.join(format!("{stem}.funscript")),
+                    &dir.join(format!("{stem}.funscript")),
                 )?;
                 for (axis, a) in companions {
                     forum::download_upload(
@@ -952,7 +1191,7 @@ impl Fetch<'_> {
                         &mut self.forum,
                         &cookie,
                         &a.url,
-                        &p.dir.join(format!("{stem}.{axis}.funscript")),
+                        &dir.join(format!("{stem}.{axis}.funscript")),
                     )?;
                 }
             }
@@ -974,7 +1213,7 @@ impl Fetch<'_> {
                 self.http
                     .download(&crate::http::Request::get(link), &part)
                     .map_err(|e| Stop::Skip(format!("script download: {e}"), false))?;
-                let placed = place_script(&part, &p.dir, stem, &ctx.staging);
+                let placed = place_script(&part, dir, stem, &ctx.staging);
                 let _ = fs::remove_file(&part);
                 placed.map_err(|e| Stop::Skip(e, false))?;
             }
@@ -1096,13 +1335,22 @@ pub fn place_script(file: &Path, dir: &Path, stem: &str, staging: &Path) -> Resu
     fs::write(dir.join(format!("{stem}.funscript")), &bytes).map_err(|e| format!("script: {e}"))
 }
 
-fn write_sidecar(scene: &Scene, p: &Planned, at: &str) -> Result<(), String> {
-    let script = match &p.script {
+/// The sidecar's `script` for a plan.
+fn script_json(script: &ScriptPlan) -> Value {
+    match script {
         ScriptPlan::Forum { topic_id, main, .. } => {
             json!({"topicId": topic_id, "url": format!("{}/t/{topic_id}", forum::FORUM), "file": main.name})
         }
         ScriptPlan::Slr { script_id, ai } => json!({"scriptId": script_id, "ai": ai}),
-    };
+    }
+}
+
+fn write_json(path: &Path, v: &Value) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(v).map_err(|e| e.to_string())?;
+    fs::write(path, text + "\n").map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn write_sidecar(scene: &Scene, p: &Planned, at: &str) -> Result<(), String> {
     let v = json!({
         "sceneId": scene.id,
         "url": scene.url,
@@ -1110,25 +1358,37 @@ fn write_sidecar(scene: &Scene, p: &Planned, at: &str) -> Result<(), String> {
         "studio": scene.studio,
         "performers": scene.actors,
         "file": p.name,
-        "scriptSource": p.script.source(),
-        "script": script,
+        "scriptSource": p.script.as_ref().map(ScriptPlan::source),
+        "script": p.script.as_ref().map(script_json),
         "video": {"type": p.option.kind, "height": p.option.height, "size": p.option.size},
         "fetchedAt": at,
     });
-    let path = p.dir.join(SIDECAR);
-    let text = serde_json::to_string_pretty(&v).map_err(|e| e.to_string())?;
-    fs::write(&path, text + "\n").map_err(|e| format!("{}: {e}", path.display()))
+    write_json(&p.dir.join(SIDECAR), &v)
+}
+
+/// Note the script a video that came alone got later in its sidecar.
+fn sidecar_script(dir: &Path, script: &ScriptPlan) -> Result<(), String> {
+    let path = dir.join(SIDECAR);
+    let mut v: Value = fs::read_to_string(&path)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_else(|| json!({}));
+    v["scriptSource"] = json!(script.source());
+    v["script"] = script_json(script);
+    write_json(&path, &v)
 }
 
 fn io(e: std::io::Error) -> String {
     format!("output: {e}")
 }
 
-/// Carry `fetchedAt` over from the previous file.
+/// Carry `fetchedAt` and `scriptPending` over from the previous file.
 pub fn keep_fetched(previous: Option<&ScoutFile>, scenes: &mut [Scene]) {
-    if let Some(p) = previous {
-        for s in scenes {
-            s.fetched_at = p.fetched_at(s.id);
+    let Some(p) = previous else { return };
+    for s in scenes {
+        if let Some(old) = p.scenes.iter().find(|o| o.id == s.id) {
+            s.fetched_at = old.fetched_at.clone();
+            s.script_pending = old.script_pending.clone();
         }
     }
 }

@@ -31,8 +31,8 @@ use video_tags::timefmt;
 
 /// `<userData>/scout-frames/<source>/<id>/` (shared with the EroScripts scout).
 pub const DIR: &str = "scout-frames";
-/// Scenes given frames per scan unless `--frames N` says otherwise (the scan runs once a
-/// week: enough for every scene the SLR tab holds, so none waits weeks for its pictures).
+/// Scenes given frames per scan unless `--frames N` says otherwise: enough for every scene
+/// the SLR tab holds, so none waits several scans for its pictures.
 pub const DEFAULT_PER_SCAN: usize = 300;
 /// A scene whose frames failed is tried again after this many days.
 pub const RETRY_DAYS: u64 = 7;
