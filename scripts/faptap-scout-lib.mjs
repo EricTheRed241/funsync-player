@@ -211,15 +211,15 @@ export function thumbnailUrl(video) {
 export const BUNNY_STILLS = 5;
 
 /**
- * A FapTap video's other stills: Bunny's numbered frames next to its thumbnail
- * (`https://vz-….b-cdn.net/<video id>/thumbnail_<n>.jpg`; one of them is the
- * thumbnail itself, which the swipe deck's picture checks leave out as a
- * repeat). With the thumbnail they are the four pictures the deck deals a card
- * at (crates/scout-report deck.rs MIN_PICTURES). [] for a thumbnail that isn't
- * Bunny's (an uploaded one).
+ * A FapTap video's other stills, from its `thumbnail` (thumbnailUrl): Bunny's
+ * numbered frames next to it (`https://vz-….b-cdn.net/<video id>/thumbnail_<n>.jpg`;
+ * one of them is the thumbnail itself, which the swipe deck's picture checks
+ * leave out as a repeat). With the thumbnail they are the four pictures the
+ * deck deals a card at (crates/scout-report deck.rs MIN_PICTURES). [] for a
+ * thumbnail that isn't Bunny's (an uploaded one).
  */
-export function bunnyStills(video) {
-  const m = /^(https:\/\/vz-[\w-]+\.b-cdn\.net\/[\w-]+)\/thumbnail\.jpg$/i.exec(String(video?.thumbnail_url || '').trim());
+export function bunnyStills(thumbnail) {
+  const m = /^(https:\/\/vz-[\w-]+\.b-cdn\.net\/[\w-]+)\/thumbnail\.jpg$/i.exec(String(thumbnail || '').trim());
   return m ? Array.from({ length: BUNNY_STILLS }, (_, i) => `${m[1]}/thumbnail_${i + 1}.jpg`) : [];
 }
 
@@ -439,7 +439,9 @@ export function toCandidate(video, screen, scoring = {}) {
     favourite: screen.favourite || null,
     picked: !!screen.picked,
     thumbnail: thumbnailUrl(video),
-    images: bunnyStills(video),
+    images: bunnyStills(thumbnailUrl(video)),
+    // The deck's recent-years window leaves undated cards out; FapTap's unknown date is year 1.
+    date: /^(19|2\d)\d\d-/.test(video.created_at || '') ? video.created_at : null,
   };
   return { ...c, score: candidateScore(c, scoring) };
 }
@@ -557,7 +559,8 @@ export function dropDuplicateCandidates(candidates) {
  * (`dropDuplicateCandidates`), best score first, each with its favourite
  * under the current favourites (withCurrentFavourite) and scored again under
  * the current RANKING, the user's tag scores and favourite artist bonus
- * (candidateScore).
+ * (candidateScore). A candidate saved before 2026-12-14, without `images`,
+ * gets its stills from its thumbnail (bunnyStills).
  *
  * @param {object[]} previous
  * @param {object[]} fresh
@@ -572,6 +575,6 @@ export function mergeCandidates(previous, fresh, isDone, scoring = {}, favourite
   const open = [...byId.values()]
     .map((c) => withCurrentFavourite(c, favourites))
     .filter((c) => !isDone(String(c.id)) && stillWanted(c, wanted.has(String(c.id))))
-    .map((c) => ({ ...c, score: candidateScore(c, scoring) }));
+    .map((c) => ({ ...c, images: c.images?.length ? c.images : bunnyStills(c.thumbnail), score: candidateScore(c, scoring) }));
   return dropDuplicateCandidates(open).kept.sort((a, b) => b.score - a.score);
 }

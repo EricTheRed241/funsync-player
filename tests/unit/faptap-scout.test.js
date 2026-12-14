@@ -70,15 +70,21 @@ describe('thumbnailUrl', () => {
   });
   it('a video on Bunny brings its five numbered stills, so its swipe card has the four pictures it is dealt at', () => {
     const v = { id: 7, name: 'T', thumbnail_url: 'https://vz-3d77bc0a-a87.b-cdn.net/51b76972-f8c9/thumbnail.jpg' };
-    expect(bunnyStills(v)).toEqual([1, 2, 3, 4, 5].map((n) => `https://vz-3d77bc0a-a87.b-cdn.net/51b76972-f8c9/thumbnail_${n}.jpg`));
+    const stills = [1, 2, 3, 4, 5].map((n) => `https://vz-3d77bc0a-a87.b-cdn.net/51b76972-f8c9/thumbnail_${n}.jpg`);
+    expect(bunnyStills(v.thumbnail_url)).toEqual(stills);
     const c = toCandidate(v, screenVideo(v));
-    expect(c.images).toEqual(bunnyStills(v));
+    expect(c.images).toEqual(stills);
     expect(new Set([c.thumbnail, ...c.images]).size).toBeGreaterThanOrEqual(4);
+    // A candidate saved before stills were kept gets them from its thumbnail when the list is merged.
+    const old = { id: '7', likes: 10, tags: ['creampie', 'hmv'], title: 'T', thumbnail: c.thumbnail };
+    expect(mergeCandidates([old], [], () => false)[0].images).toEqual(stills);
+    expect(mergeCandidates([{ ...old, images: ['https://x/kept.jpg'] }], [], () => false)[0].images).toEqual(['https://x/kept.jpg']);
     // An uploaded thumbnail, another host or none: no stills to name.
-    expect(bunnyStills({ thumbnail_url: 'thumbnails/17692.webp' })).toEqual([]);
-    expect(bunnyStills({ thumbnail_url: 'https://evil.example/vz-1.b-cdn.net/abc/thumbnail.jpg' })).toEqual([]);
-    expect(bunnyStills({ thumbnail_url: 'https://vz-1.b-cdn.net/abc/other.jpg' })).toEqual([]);
-    expect(bunnyStills({})).toEqual([]);
+    const uploaded = { id: 8, name: 'U', thumbnail_url: 'thumbnails/17692.webp' };
+    expect(toCandidate(uploaded, screenVideo(uploaded)).images).toEqual([]);
+    expect(bunnyStills('https://evil.example/vz-1.b-cdn.net/abc/thumbnail.jpg')).toEqual([]);
+    expect(bunnyStills('https://vz-1.b-cdn.net/abc/other.jpg')).toEqual([]);
+    expect(bunnyStills(null)).toEqual([]);
   });
 });
 
@@ -305,6 +311,13 @@ describe('mergeCandidates', () => {
     expect(fetchedKey(plain.id)).toBe('faptap|1');
     const flat = (tags) => toCandidate(video(tags), screenVideo(video(tags))).score;
     expect(flat(['Hentai', ...FOCUS2])).toBe(flat(['Animated 3d', ...FOCUS2]) - 3);
+  });
+
+  it('dates a candidate by its upload, and leaves FapTap\'s unknown date (year 1) out', () => {
+    const dated = (created_at) => toCandidate(video(FOCUS2, { created_at }), screenVideo(video(FOCUS2))).date;
+    expect(dated('2026-11-18T15:13:42.435514Z')).toBe('2026-11-18T15:13:42.435514Z');
+    expect(dated('0001-01-01T00:00:00Z')).toBeNull();
+    expect(dated(undefined)).toBeNull();
   });
 
   it('adds the user\'s tag scores to fresh and saved candidates', () => {
