@@ -22,6 +22,13 @@
 //     without a creampie at the listing, else once its files are read.
 //     Favourites and picks too; only a post the user already swiped right
 //     or wants keeps waiting and downloads. Flat JAV is untouched.
+//   • Pornhub only with a focus theme (user, 2026-12-14): a post whose
+//     videos are all on Pornhub needs a FOCUS_THEMES theme (creampie, PMV /
+//     HMV / Cock Hero) in its tags, its title or a video's Pornhub title
+//     (pornhubOffFocus, contentRuleBreak `pornhub-off-focus`, once its
+//     videos are known). Favourites and picks too; only a post already
+//     swiped right or wanted stays. A post with a video on another host
+//     is untouched.
 //   • No sex rule (user, 2026-11-13): posts without sex tags or words come
 //     in too (a hand-made script can be worth it untagged) and the ranking
 //     orders them (tag scores). Never a post tagged sfw / non-porn
@@ -63,7 +70,7 @@ import { currentFavourite, favouriteIn } from './scout-live.mjs';
 import { fold as foldName, isDistinctive, isNoiseWord, titleWords, titlesMatch } from './scene-dedupe-lib.mjs';
 import {
   ANIMATION_TAGS, BLOCKED_CREATORS, BLOCKED_TAGS, BLOCKED_TITLE, COMPILATION_TITLE, EXCLUDED_TEXT, FEED_BACKFILL_SINCE, FEED_TAGS, FLAT_MAX_HEIGHT,
-  JAV_TAGS, JAV_TITLE, JAV_VR_KEEP, MIN_VIDEO_MS, MUSIC_TAGS, NON_POV_TAGS, PMV_TAGS, PMV_TITLE, POV_TAGS, POV_TITLE, SEARCH_FEEDS, SFW_TAGS,
+  FOCUS_MIN, FOCUS_THEMES, JAV_TAGS, JAV_TITLE, JAV_VR_KEEP, MIN_VIDEO_MS, MUSIC_TAGS, NON_POV_TAGS, PMV_TAGS, PMV_TITLE, POV_TAGS, POV_TITLE, SEARCH_FEEDS, SFW_TAGS,
   SUBTITLE_LANGUAGES, SUBTITLE_TAGS, VR_MAX_FPS, VR_MAX_HEIGHT,
 } from '../shared/content-preferences.js';
 import { isHentaiOnly, lessPreferred, candidateScore, hasHandmadeTwist, hasSubtitles, inTagGroup, postTagScores, subtitleScore } from '../shared/preference-score.js';
@@ -234,12 +241,40 @@ export function javVrOut(post) {
 }
 
 /**
+ * The focus themes (FOCUS_THEMES) a post or video has, by its tags (the library's spelling) or its title.
+ *
+ * @param {{tags?: string[], title?: string}} post
+ * @returns {string[]} theme names
+ */
+export function focusOf({ tags = [], title = '' }) {
+  const t = String(title || '');
+  return FOCUS_THEMES.filter((f) => f.tags.some((x) => tags.includes(x)) || f.title.test(t)).map((f) => f.name);
+}
+
+/** True when a post or video has the themes the focus rule asks for (FOCUS_MIN of FOCUS_THEMES). */
+export const inFocus = (post) => focusOf(post).length >= FOCUS_MIN;
+
+/**
+ * True when the focus rule turns a judged post or saved candidate down (user, 2026-12-14: Pornhub
+ * posts need creampie, PMV / HMV or Cock Hero; POV alone isn't enough): every one of its videos is
+ * on Pornhub, and neither its tags, its title nor a video's own Pornhub title names a theme
+ * (inFocus). A post with a video on another host, or with no scene, isn't judged by this.
+ *
+ * @param {{tags?: string[], title?: string, scenes?: {video?: {host?: string, title?: string}}[]}} post
+ */
+export function pornhubOffFocus({ tags = [], title = '', scenes = [] }) {
+  return scenes.length > 0 && scenes.every((sc) => sc.video?.host === PORNHUB_HOST)
+    && !inFocus({ tags, title }) && !scenes.some((sc) => inFocus({ title: sc.video.title }));
+}
+
+/**
  * Why a post or video breaks the content rules every scout list obeys
  * (favourites and picks included, except where noted), judged by its tags,
  * title and scenes, so a saved candidate can be checked again: `blocked`
  * (isBlockedCreator, hasBlockedTag), `live-not-pov` (liveNotPov; favourites
- * and picks skip this one), `jav-vr` (javVrOut; only a `wanted` post skips
- * it: one the user swiped right or wants keeps waiting and downloads), or
+ * and picks skip this one), `jav-vr` (javVrOut) and `pornhub-off-focus`
+ * (pornhubOffFocus; only a `wanted` post skips these two: one the user
+ * swiped right or wants keeps waiting and downloads), or
  * null when it doesn't. Monsters and feet only rank lower (lessPreferred).
  *
  * @param {{tags?: string[], title?: string, author?: string, artist?: string, live?: boolean, vr?: boolean,
@@ -251,6 +286,7 @@ export function contentRuleBreak(post, wanted = false) {
   if (isBlockedCreator({ title, author, artist }) || hasBlockedTag({ tags, title })) return 'blocked';
   if (liveNotPov({ tags, title, live, vr, picked, favourite })) return 'live-not-pov';
   if (!wanted && javVrOut(post)) return 'jav-vr';
+  if (!wanted && pornhubOffFocus(post)) return 'pornhub-off-focus';
   return null;
 }
 
@@ -268,7 +304,8 @@ export function contentRuleBreak(post, wanted = false) {
  * @param {boolean} [ctx.wanted] the user swiped this post right or wants it on the Creators site: the JAV VR rule doesn't apply
  * @returns {{ok: false, reason: string} | {ok: true, music: boolean, vr: boolean, artist: string|null,
  *   live: boolean, favourite: string|null, hentaiOnly: boolean}}
- *   reasons: known, excluded, blocked, live-not-pov, jav-vr, in-library
+ *   reasons: known, excluded, blocked, live-not-pov, jav-vr, in-library (`pornhub-off-focus` needs the post's
+ *   videos: contentRuleBreak on the judged post)
  */
 export function screenTopic(topic, { knownTopics = new Set(), creators = [], sceneNames = [], favourites = [], picked = false, wanted = false } = {}) {
   const tags = topic.tags || [];
@@ -1345,9 +1382,10 @@ export function remapPaths(value, moves) {
  * Bump when the screening rules change, so every post is judged again (12: vrbangers.com links count as videos;
  * 13: no sex rule; 14: SexLikeReal scene links, and an SLR scene search for posts naming SLR, count as videos;
  * 15: pmvhaven.com video links count as videos; 16: hanime1.me, iwara.tv and gofile.io videos count, and video
- * links in a topic's replies; 17: JAV VR is turned down, `jav-vr`, unless it has a creampie and English subtitles).
+ * links in a topic's replies; 17: JAV VR is turned down, `jav-vr`, unless it has a creampie and English subtitles;
+ * 18: a post whose videos are all on Pornhub needs a focus theme, else `pornhub-off-focus`).
  */
-export const RULES_VERSION = 17;
+export const RULES_VERSION = 18;
 
 export function emptyScoutState() {
   return { version: 1, lastScanAt: null, feeds: {}, topics: {}, pending: {} };

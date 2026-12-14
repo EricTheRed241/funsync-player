@@ -31,11 +31,16 @@
 //     creampie and English subtitles, and FapTap has no subtitle files),
 //     except a video already swiped right.
 //   • No audio roleplays.
-//   • Focus, except for favourites: at least FAPTAP_FOCUS_MIN of the
-//     FAPTAP_FOCUS themes.
+//   • Focus (user, 2026-12-14), except for favourites: at least FOCUS_MIN
+//     (one) of the FOCUS_THEMES themes, creampie or PMV / HMV / Cock Hero
+//     (Fap Hero too), by tag or title. POV, VR and reverse cowgirl alone
+//     aren't enough.
+//   • Two feeds (FEEDS): every video, and FapTap's VR section, which is
+//     held to the same rules.
 //   • Videos the user picks by id (`--add`) skip the live-not-POV and focus
 //     rules; the exclusions, content rules, audio, length and library
-//     checks stay.
+//     checks stay. A video already swiped right stays on the list off
+//     focus too.
 //   • No sex rule (as on EroScripts, since 2026-11-13: the ranking decides;
 //     sfw / non-nude tags are excluded), at least MIN_VIDEO_MS long.
 //     `--fetch` and every scan drop saved candidates that now break the
@@ -58,13 +63,13 @@
 // `overwatch`.
 
 import {
-  candidateScore, canonicalArtist, contentRuleBreak, coreName, hasBlockedTag, hasExcludedText, isBlockedCreator, isCreatorLabel, isHentaiOnly, liveNotPov,
-  listFeed, normName, sameVideo,
+  candidateScore, canonicalArtist, contentRuleBreak, coreName, focusOf, hasBlockedTag, hasExcludedText, inFocus, isBlockedCreator, isCreatorLabel, isHentaiOnly,
+  liveNotPov, listFeed, normName, sameVideo,
   sceneTitle,
   seenTopic, titleArtist,
 } from './eroscripts-scout-lib.mjs';
 import {
-  ANIMATION_TAGS, AUDIO_TITLE, FAPTAP_ANIMATION_TAGS, FAPTAP_FOCUS, FAPTAP_FOCUS_MIN, FLAT_MAX_HEIGHT, FURRY_TAGS, LIVE_TAGS,
+  ANIMATION_TAGS, AUDIO_TITLE, FAPTAP_ANIMATION_TAGS, FLAT_MAX_HEIGHT, FOCUS_MIN, FURRY_TAGS, LIVE_TAGS,
   MIN_STREAM_HEIGHT, MIN_VIDEO_MS, MUSIC_TAGS, SFW_TAGS, VR_MAX_HEIGHT, isAudioRoleplayTag,
 } from '../shared/content-preferences.js';
 import { currentFavourite, favouriteIn } from './scout-live.mjs';
@@ -72,35 +77,52 @@ import { firstDuplicate, titleWords } from './scene-dedupe-lib.mjs';
 
 export const FAPTAP_ORIGIN = 'https://faptap.net';
 export const SIDECAR = 'faptap.json';
-/** Bump when the screening rules change, so every video is judged again (listVideos; 10: no sex rule). */
-export const FAPTAP_RULES_VERSION = 10;
-/** The one feed: every video, newest first. */
-export const FEED = 'all';
+/**
+ * Bump when the screening rules change, so every video is judged again (listVideos; 10: no sex rule;
+ * 11: the focus rule is one of creampie and PMV / HMV / Cock Hero, VR and reverse cowgirl are no themes).
+ */
+export const FAPTAP_RULES_VERSION = 11;
+/**
+ * The feeds a scan reads, each newest first with its own cursor in the scan state (`state.feeds.<name>`): every
+ * video, and FapTap's VR section (user, 2026-12-14; 164 of 7329 videos that day, all of them in `all` too, far
+ * apart). The value is what the feed adds to the `/api/videos` query.
+ */
+export const FEEDS = { all: '', vr: '&vr=true' };
 
 /**
- * The videos a scan looks at: FEED's newest pages until one holds nothing to
- * judge (at most `pages`), then `backfill` older pages from the feed's cursor
- * (listFeed). That cursor only moves on, but videos to judge also turn up
- * above it: more new ones than `pages` pages hold after a pause, and every
- * video once FAPTAP_RULES_VERSION is bumped. So when the newest pages end
- * with their oldest video still to judge (newest first: so is what follows),
- * the older pages are read again from right below them (`restarted`).
+ * The videos a scan looks at, each once though both feeds list it: per feed
+ * (FEEDS) the newest pages until one holds nothing to judge (at most
+ * `pages`), then `backfill` older pages from the feed's cursor (listFeed).
+ * That cursor only moves on, but videos to judge also turn up above it: more
+ * new ones than `pages` pages hold after a pause, and every video once
+ * FAPTAP_RULES_VERSION is bumped. So when a feed's newest pages end with
+ * their oldest video still to judge (newest first: so is what follows), its
+ * older pages are read again from right below them (`restarted`).
  *
- * @param {object} state scan state (mutated: FEED's cursor)
+ * @param {object} state scan state (mutated: each feed's cursor; one from before the VR feed gets its cursor here)
  * @param {(feed: string, page: number) => Promise<{topics: {id: string}[], more: boolean}>} listPage
- * @param {{pages: number, backfill: number, full?: boolean}} o
- * @returns {Promise<{topics: object[], pagesRead: number, restarted: boolean}>}
+ * @param {{pages: number, backfill: number, full?: boolean}} o `backfill`: older pages per feed
+ * @returns {Promise<{topics: object[], pagesRead: number, restarted: string[]}>} `restarted`: the feeds read again from below their newest pages
  */
 export async function listVideos(state, listPage, { pages, backfill, full = false }) {
   const o = { full, rules: FAPTAP_RULES_VERSION };
-  let last = null;
-  const newest = await listFeed(state, FEED, async (feed, page) => (last = await listPage(feed, page)), { ...o, maxNew: pages, backfill: 0 });
-  const oldest = last?.topics.at(-1);
-  // Only a pass cut off at `pages` ends on a page with more below and a video to judge.
-  const restarted = !!last?.more && !!oldest && !seenTopic(state, oldest.id, FAPTAP_RULES_VERSION);
-  if (restarted) Object.assign(state.feeds[FEED], { backfillPage: pages, exhausted: false });
-  const older = await listFeed(state, FEED, listPage, { ...o, maxNew: 0, backfill });
-  return { topics: [...newest.topics, ...older.topics], pagesRead: newest.pagesRead + older.pagesRead, restarted };
+  const videos = new Map();
+  const restarted = [];
+  let pagesRead = 0;
+  for (const feed of Object.keys(FEEDS)) {
+    let last = null;
+    const newest = await listFeed(state, feed, async (f, page) => (last = await listPage(f, page)), { ...o, maxNew: pages, backfill: 0 });
+    const oldest = last?.topics.at(-1);
+    // Only a pass cut off at `pages` ends on a page with more below and a video to judge.
+    if (last?.more && oldest && !seenTopic(state, oldest.id, FAPTAP_RULES_VERSION)) {
+      Object.assign(state.feeds[feed], { backfillPage: pages, exhausted: false });
+      restarted.push(feed);
+    }
+    const older = await listFeed(state, feed, listPage, { ...o, maxNew: 0, backfill });
+    pagesRead += newest.pagesRead + older.pagesRead;
+    for (const v of [...newest.topics, ...older.topics]) if (!videos.has(v.id)) videos.set(v.id, v);
+  }
+  return { topics: [...videos.values()], pagesRead, restarted };
 }
 
 // FapTap spelling → the tag the library already uses.
@@ -141,16 +163,6 @@ const TAG_ALIASES = Object.fromEntries(Object.entries({
   anal: ['anal-sex', 'ass-fuck', 'deep-anal'],
   cumshot: ['cumshots', 'big-cumshot', 'huge-cumshot', 'multiple-cumshots'],
 }).flatMap(([tag, spellings]) => spellings.map((s) => [s, tag])));
-
-/**
- * The focus themes a video has (`PMV / HMV`, `creampie`, `reverse cowgirl`,
- * `VR`), by its library-spelled tags, its title, or FapTap's VR flag.
- *
- * @param {{tags?: string[], title?: string, vr?: boolean}} video
- */
-export function focusOf({ tags = [], title = '', vr = false }) {
-  return FAPTAP_FOCUS.filter((f) => f.tags.some((t) => tags.includes(t)) || f.title.test(title) || (f.name === 'VR' && vr)).map((f) => f.name);
-}
 
 const MAX_HEIGHT = { flat: FLAT_MAX_HEIGHT, vr: VR_MAX_HEIGHT };
 // FapTap projection → the file-name suffix HereSphere / DeoVR (and the
@@ -333,8 +345,8 @@ export function screenVideo(video, { creators = [], knownTitles = [], livePerfor
   const music = tags.some((t) => MUSIC_TAGS.has(t));
   if (tags.some(isAudioRoleplayTag) || AUDIO_TITLE.test(title)) return { ok: false, reason: 'audio-only' };
   const vr = !!video.vr || tags.includes('vr');
-  const focus = focusOf({ tags, title, vr });
-  if (!picked && !favourite && focus.length < FAPTAP_FOCUS_MIN) return { ok: false, reason: 'off-focus' };
+  const focus = focusOf({ tags, title });
+  if (!picked && !favourite && focus.length < FOCUS_MIN) return { ok: false, reason: 'off-focus' };
   if (liveNotPov({ tags, title, live, vr, picked, favourite })) return { ok: false, reason: 'live-not-pov' };
   if (!(Number(video.duration) * 1000 >= MIN_VIDEO_MS)) return { ok: false, reason: 'short' };
   // Both ways: a five-word title sharing four generic words isn't the same video.
@@ -511,14 +523,15 @@ export function mergeCookies(jar, setCookies) {
   return [...cookies.values()].join('; ');
 }
 
-// The focus rule on a saved candidate (lists saved under older rules may miss it); picks and favourites need none.
-const inFocus = (c) => !!(c.picked || c.favourite) || focusOf(c).length >= FAPTAP_FOCUS_MIN;
+// The focus rule on a saved candidate (lists saved under older rules hold some now off focus); picks and favourites need none.
+const focusPass = (c) => !!(c.picked || c.favourite) || inFocus(c);
 
 /**
  * True when a saved candidate may still be downloaded: in focus, and within the content rules (blocked, live-not-POV,
- * JAV VR; picks too). `wanted`: swiped right in the deck, which the JAV VR rule lets through (contentRuleBreak).
+ * JAV VR; picks too). `wanted`: swiped right in the deck, which stays off focus too and which the JAV VR rule lets
+ * through (contentRuleBreak).
  */
-export const stillWanted = (c, wanted = false) => inFocus(c) && !contentRuleBreak(c, wanted);
+export const stillWanted = (c, wanted = false) => (wanted || focusPass(c)) && !contentRuleBreak(c, wanted);
 
 /**
  * A saved candidate with its favourite under the current favourites
@@ -557,7 +570,8 @@ export function dropDuplicateCandidates(candidates) {
  * The saved list after a scan: candidates found now plus earlier ones not
  * yet fetched or rejected and still wanted (`stillWanted`), one per video
  * (`dropDuplicateCandidates`), best score first, each with its favourite
- * under the current favourites (withCurrentFavourite) and scored again under
+ * under the current favourites (withCurrentFavourite), its themes under the
+ * current FOCUS_THEMES (focusOf) and scored again under
  * the current RANKING, the user's tag scores and favourite artist bonus
  * (candidateScore). A candidate saved before 2026-12-14, without `images`,
  * gets its stills from its thumbnail (bunnyStills).
@@ -575,6 +589,6 @@ export function mergeCandidates(previous, fresh, isDone, scoring = {}, favourite
   const open = [...byId.values()]
     .map((c) => withCurrentFavourite(c, favourites))
     .filter((c) => !isDone(String(c.id)) && stillWanted(c, wanted.has(String(c.id))))
-    .map((c) => ({ ...c, images: c.images?.length ? c.images : bunnyStills(c.thumbnail), score: candidateScore(c, scoring) }));
+    .map((c) => ({ ...c, focus: focusOf(c), images: c.images?.length ? c.images : bunnyStills(c.thumbnail), score: candidateScore(c, scoring) }));
   return dropDuplicateCandidates(open).kept.sort((a, b) => b.score - a.score);
 }

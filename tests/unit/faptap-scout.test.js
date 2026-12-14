@@ -8,16 +8,16 @@
 import { describe, it, expect } from 'vitest';
 import {
   tagSlug, videoTags, screenVideo, pickSource, csvToFunscript, vrSuffix, toCandidate, mergeCandidates, fetchedKey, FAPTAP_RULES_VERSION,
-  livePerformerNames, hasLivePerformer, mergeCookies, withPerformers, faptapArtist, faptapSceneName, thumbnailUrl, bunnyStills, stillWanted, listVideos, FEED,
+  livePerformerNames, hasLivePerformer, mergeCookies, withPerformers, faptapArtist, faptapSceneName, thumbnailUrl, bunnyStills, stillWanted, listVideos,
 } from '../../scripts/faptap-scout-lib.mjs';
-import { emptyScoutState, listFeed, markTopic, seenTopic, RULES_VERSION } from '../../scripts/eroscripts-scout-lib.mjs';
+import { emptyScoutState, listFeed, markTopic, normalizeScoutState, seenTopic, RULES_VERSION } from '../../scripts/eroscripts-scout-lib.mjs';
 import { DEFAULT_TAG_SCORES as D } from '../../shared/preference-score.js';
 
 const video = (tagNames, extra = {}) => ({
   id: '1', name: 'Bulma Yoga', description: '', duration: 300, user: { username: 'Zoot' },
   tags: tagNames.map((name) => ({ name })), ...extra,
 });
-// Two focus themes, so tests about other rules aren't turned down as off-focus.
+// Both focus themes (one is enough), so tests about other rules aren't turned down as off-focus.
 const FOCUS2 = ['Creampie', 'HMV'];
 
 describe('naming: Artist - Title (metadata)', () => {
@@ -161,15 +161,25 @@ describe('screenVideo', () => {
     expect(screenVideo(video(['Amateur', 'Riding'], { duration: 30 }), { picked: true }).reason).toBe('short');
   });
 
-  it('needs two of PMV / HMV, creampie, reverse cowgirl and VR, by tag, title or VR flag', () => {
-    expect(screenVideo(video(['Hentai', 'HMV', 'Cum Inside Pussy'])).focus).toEqual(['PMV / HMV', 'creampie']);
-    expect(screenVideo(video(['Hentai', 'Fap Hero', 'reverse cowgirl pov'])).ok).toBe(true);
-    expect(screenVideo(video(['Hentai', 'Creampie'], { vr: true })).focus).toEqual(['creampie', 'VR']);
-    expect(screenVideo(video(['Hentai', 'Virtual Reality', 'Reverse Cowgirl'])).ok).toBe(true);
-    expect(screenVideo(video(['Hentai', 'Riding'], { name: 'Bulma reverse cowgirl creampie' })).ok).toBe(true);
-    expect(screenVideo(video(['Hentai', 'Reverse Cowgirl'])).reason).toBe('off-focus');
-    expect(screenVideo(video(['Hentai', 'HMV'])).reason).toBe('off-focus');
+  it('needs one focus theme, by tag or title: creampie, or PMV / HMV / Cock Hero (Fap Hero too)', () => {
+    expect(screenVideo(video(['Hentai', 'Cum Inside Pussy']))).toMatchObject({ ok: true, focus: ['creampie'] });
+    expect(screenVideo(video(['Hentai', 'PMV']))).toMatchObject({ ok: true, focus: ['PMV / HMV / Cock Hero'] });
+    expect(screenVideo(video(['Hentai', 'HMV', 'Cum Inside Pussy'])).focus).toEqual(['PMV / HMV / Cock Hero', 'creampie']);
+    expect(screenVideo(video(['Hentai', 'Blowjob'], { name: 'Sunset Cock Hero' }))).toMatchObject({ ok: true, focus: ['PMV / HMV / Cock Hero'] });
+    expect(screenVideo(video(['Hentai', 'Blowjob'], { name: 'Fap-Hero Era R5' })).ok).toBe(true);
+    expect(screenVideo(video(['Hentai', 'Riding'], { name: 'Bulma creampie' })).ok).toBe(true);
+  });
+
+  it('does not take POV, VR or reverse cowgirl for a theme, alone or together; a favourite needs none', () => {
+    expect(screenVideo(video(['Hentai', 'POV'])).reason).toBe('off-focus');
+    expect(screenVideo(video(['Hentai', 'Virtual Reality'], { vr: true, name: 'Bulma VR' })).reason).toBe('off-focus');
+    expect(screenVideo(video(['Hentai', 'Reverse Cowgirl'], { name: 'Bulma reverse cowgirl' })).reason).toBe('off-focus');
+    expect(screenVideo(video(['Hentai', 'Reverse Cowgirl', 'POV', 'VR'], { vr: true })).reason).toBe('off-focus');
     expect(screenVideo(video(['Hentai', 'Cowgirl', 'Blowjob'])).reason).toBe('off-focus');
+    expect(screenVideo(video(['Hentai', 'Blowjob'], { performers: [{ name: 'Candy Love' }] }), { favourites: ['Candy Love'] }))
+      .toMatchObject({ ok: true, favourite: 'Candy Love', focus: [] });
+    // A VR video with a theme comes in as VR.
+    expect(screenVideo(video(['Hentai', 'Creampie'], { vr: true }))).toMatchObject({ ok: true, vr: true, focus: ['creampie'] });
   });
 
   it('never takes an audio roleplay', () => {
@@ -270,6 +280,18 @@ describe('mergeCandidates', () => {
     expect(list.map((x) => [x.id, x.score])).toEqual([['1', 3 + tags], ['3', 2 + tags]]);
   });
 
+  it('drops saved candidates the focus rule no longer takes (reverse cowgirl + VR), except one already swiped right, and names the themes anew', () => {
+    const c = (id, title, tags, extra = {}) => ({ id, score: 1, title, tags, focus: ['reverse cowgirl', 'VR'], ...extra });
+    const saved = [
+      c('1', 'Kiriko rides', ['reverse-cowgirl', 'vr'], { vr: true }),
+      c('2', 'Tracer rides', ['reverse-cowgirl', 'vr'], { vr: true }),
+      c('3', 'Mercy rides', ['reverse-cowgirl', 'creampie'], { focus: ['creampie', 'reverse cowgirl'] }),
+    ];
+    const list = mergeCandidates(saved, [], () => false, {}, undefined, new Set(['2']));
+    expect(list.map((x) => [x.id, x.focus]).sort()).toEqual([['2', []], ['3', ['creampie']]]);
+    expect(stillWanted(saved[0])).toBe(false);
+  });
+
   it('takes monster and feet videos, ranked lower by their groups, both groups adding up', () => {
     const c = (id, title, tags = ['creampie', 'hmv']) => ({ id, likes: 40, tags, title });
     const list = mergeCandidates([c('1', 'Kiriko rides'), c('2', 'Mercy X Horseguy'), c('3', 'Tifa soles', ['creampie', 'hmv', 'tentacle']), c('4', 'Tifa toes')], [], () => false);
@@ -307,7 +329,7 @@ describe('mergeCandidates', () => {
     const plain = toCandidate(video(['Animated', 'HMV', 'PMV']), screenVideo(video(['Animated', 'HMV', 'Reverse Cowgirl'])));
     const vr = toCandidate(video(['Animated', 'Creampie'], { vr: true }), screenVideo(video(['Animated', 'Creampie'], { vr: true })));
     expect(vr.score).toBeGreaterThan(plain.score);
-    expect(plain).toMatchObject({ id: '1', url: 'https://faptap.net/v/1', author: 'Zoot', focus: ['PMV / HMV', 'reverse cowgirl'] });
+    expect(plain).toMatchObject({ id: '1', url: 'https://faptap.net/v/1', author: 'Zoot', focus: ['PMV / HMV / Cock Hero'] });
     expect(fetchedKey(plain.id)).toBe('faptap|1');
     const flat = (tags) => toCandidate(video(tags), screenVideo(video(tags))).score;
     expect(flat(['Hentai', ...FOCUS2])).toBe(flat(['Animated 3d', ...FOCUS2]) - 3);
@@ -334,13 +356,13 @@ describe('mergeCandidates', () => {
   it('refreshes saved favourites: a removed one loses its bonus and its pass on the focus rule, a performer\'s stays, an added uploader gains it', () => {
     const c = (id, extra) => ({ id, likes: 0, tags: ['creampie', 'hmv'], author: 'someone', favourite: null, ...extra });
     const saved = [
-      c('1', { title: 'Kiriko rides', tags: ['creampie'], author: 'candylove', favourite: 'Candy Love' }),
+      c('1', { title: 'Kiriko rides', tags: ['pov'], author: 'candylove', favourite: 'Candy Love' }),
       c('2', { title: 'Tracer rides', favourite: 'NoFaceGirl' }),
       c('3', { title: 'Mercy rides', author: 'Shayuki', likes: 20 }),
     ];
     const tags = D.creampie + D.hmv;
     expect(mergeCandidates(saved, [], () => false).map((x) => [x.id, x.score]))
-      .toEqual([['2', 7 + tags], ['1', 7 + D.creampie], ['3', 1 + tags]]);
+      .toEqual([['2', 7 + tags], ['1', 7 + D.pov], ['3', 1 + tags]]);
     const list = mergeCandidates(saved, [], () => false, { favouriteScore: 3 }, ['NoFaceGirl', 'Shayuki']);
     expect(list.map((x) => [x.id, x.favourite, x.score])).toEqual([['3', 'Shayuki', 6 + tags], ['2', 'NoFaceGirl', 5 + tags]]);
   });
@@ -375,15 +397,18 @@ describe('scan state with the FapTap rules version', () => {
 });
 
 describe('listVideos: the videos a scan looks at', () => {
-  // A fake faptap.net feed: ids newest first, three a page; `read` lists the pages asked for.
+  // A fake faptap.net: ids newest first, three a page, in the `all` feed and (some of them) in the VR section;
+  // `read` lists the pages of `all` asked for, `readVr` those of the VR section.
   const PER = 3;
-  const site = (ids) => {
+  const site = (ids, vrIds = []) => {
     const read = [];
-    const listPage = async (_feed, page) => {
-      read.push(page);
-      return { topics: ids.slice(page * PER, (page + 1) * PER).map((id) => ({ id })), more: (page + 1) * PER < ids.length };
+    const readVr = [];
+    const listPage = async (feed, page) => {
+      (feed === 'vr' ? readVr : read).push(page);
+      const list = feed === 'vr' ? vrIds : ids;
+      return { topics: list.slice(page * PER, (page + 1) * PER).map((id) => ({ id })), more: (page + 1) * PER < list.length };
     };
-    return { read, listPage };
+    return { read, readVr, listPage };
   };
   /** Ids `newest` down to `oldest`, as the feed lists them. */
   const ids = (newest, oldest) => Array.from({ length: newest - oldest + 1 }, (_, i) => String(newest - i));
@@ -391,7 +416,7 @@ describe('listVideos: the videos a scan looks at', () => {
   const stateWith = (judged, feed, rules = FAPTAP_RULES_VERSION) => {
     const state = emptyScoutState();
     for (const id of judged) markTopic(state, id, 'off-focus', 0, rules);
-    state.feeds[FEED] = feed;
+    state.feeds.all = feed;
     return state;
   };
   /** One scan as the CLI runs it: list, then judge what has no verdict; the ids it judged. */
@@ -420,7 +445,7 @@ describe('listVideos: the videos a scan looks at', () => {
     expect(await scan(state, feed, o)).toEqual(ids(6, 4));
     expect(await scan(state, feed, o)).toEqual(ids(3, 1));
     expect(await scan(state, feed, o)).toEqual([]);
-    expect(state.feeds[FEED].exhausted).toBe(true);
+    expect(state.feeds.all.exhausted).toBe(true);
   });
 
   it('goes on from the cursor when the new videos end within the newest pages', async () => {
@@ -429,6 +454,22 @@ describe('listVideos: the videos a scan looks at', () => {
     const feed = site(ids(13, 1));
     expect(await scan(state, feed, { pages: 1, backfill: 1 })).toEqual(['13', '6', '5']);
     expect(feed.read).toEqual([0, 2]);
-    expect(state.feeds[FEED].backfillPage).toBe(3);
+    expect(state.feeds.all.backfillPage).toBe(3);
+  });
+
+  it('reads the VR section as a second feed with its own cursor, each video once, starting from a state file that has none', async () => {
+    // A state file from before the VR feed: 12 … 7 judged, `all` read up to page 2. VR videos sit in `all` too.
+    const state = normalizeScoutState(JSON.parse(JSON.stringify(stateWith(ids(12, 7), { backfillPage: 2, exhausted: false }))));
+    const feed = site(ids(12, 1), ['11', '8', '5', '2']);
+    const o = { pages: 1, backfill: 1 };
+    const { topics } = await listVideos(state, feed.listPage, o);
+    // 11 and 5 are on a page of each feed read by this scan.
+    expect(topics.map((t) => t.id)).toEqual(['12', '11', '10', '6', '5', '4', '8', '2']);
+    expect([feed.read, feed.readVr]).toEqual([[0, 2], [0, 1]]);
+    expect(state.feeds).toEqual({ all: { backfillPage: 3, exhausted: false }, vr: { backfillPage: 2, exhausted: true } });
+    for (const t of topics) markTopic(state, t.id, 'off-focus', 0, FAPTAP_RULES_VERSION);
+    // The next scan: `all` goes on from its own cursor, and 2, judged from the VR section, isn't judged again there.
+    expect(await scan(state, feed, o)).toEqual(['3', '1']);
+    expect([feed.read, feed.readVr]).toEqual([[0, 2, 0, 3], [0, 1, 0]]);
   });
 });

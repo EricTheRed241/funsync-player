@@ -615,7 +615,7 @@ async function scan(opts, { api, userData, config, incoming }) {
   const { library, knownTopics, turnedDown, favourites, scoring } = scoutContext(config, userData, incoming);
   const state = readScoutState(userData);
   const wanted = wantedPosts(userData);
-  const rejected = { known: 0, excluded: 0, blocked: 0, 'live-not-pov': 0, 'jav-vr': 0, 'in-library': 0, 'no-video': 0 };
+  const rejected = { known: 0, excluded: 0, blocked: 0, 'live-not-pov': 0, 'jav-vr': 0, 'pornhub-off-focus': 0, 'in-library': 0, 'no-video': 0 };
   const fresh = [];
   let listed = 0;
   let judged = 0;
@@ -680,7 +680,7 @@ async function scan(opts, { api, userData, config, incoming }) {
       const artistInLibrary = s.artist || (library.creators.has(creator.toLowerCase()) ? creator : null);
       const favourite = s.favourite || live.favouriteIn([author], favourites);
       const candidate = makeCandidate({ t, s, author, artistInLibrary, favourite, hosts, scenes, first, subtitleLanguages: post.subtitleLanguages }, scoring);
-      // The rule that needs the post's files (JAV VR: its subtitles) is judged on the candidate, as on a saved one.
+      // The rules that need the post's files (JAV VR: its subtitles; Pornhub's focus: its videos' host) are judged on the candidate, as on a saved one.
       const rule = lib.contentRuleBreak(candidate, wanted.has(t.id));
       if (rule) { verdict(rule); continue; }
       fresh.push(candidate);
@@ -750,7 +750,7 @@ async function addPicked(opts, { api, userData, config, incoming }) {
       const artistInLibrary = s.artist || (library.creators.has(creator.toLowerCase()) ? creator : null);
       const favourite = s.favourite || live.favouriteIn([author], favourites);
       const candidate = makeCandidate({ t, s, author, artistInLibrary, favourite, hosts, scenes, first, subtitleLanguages: post.subtitleLanguages, picked: true }, scoring);
-      // A pick is held to the rule that needs the post's files too (JAV VR: its subtitles).
+      // A pick is held to the rules that need the post's files too (JAV VR: its subtitles; Pornhub's focus: its videos' host).
       const rule = lib.contentRuleBreak(candidate, wanted.has(id));
       if (rule) { console.log(`✗ ${id} ${t.title}: ${rule}`); continue; }
       fresh.push(candidate);
