@@ -95,6 +95,10 @@ pub struct Scene {
     /// When `--fetch` put the scene in the library (kept across runs).
     #[serde(default)]
     pub fetched_at: Option<String>,
+    /// The video `--fetch` downloaded without its script (its path), until a later run
+    /// gets the script (kept across runs).
+    #[serde(default)]
+    pub script_pending: Option<String>,
     /// Preview frames from SLR's free trailer (`frames::take`; kept across runs).
     #[serde(default)]
     pub frames: Option<Frames>,
@@ -155,14 +159,6 @@ impl ScoutFile {
                     .collect()
             })
             .unwrap_or_default()
-    }
-
-    /// The previous file's `fetchedAt` for scene `id`.
-    pub fn fetched_at(&self, id: u64) -> Option<String> {
-        self.scenes
-            .iter()
-            .find(|s| s.id == id)
-            .and_then(|s| s.fetched_at.clone())
     }
 }
 
@@ -270,6 +266,7 @@ mod tests {
             tag_scores: BTreeMap::from([("creampie".into(), 2.0)]),
             favourite: Some("Miss Lexa".into()),
             fetched_at: None,
+            script_pending: None,
             frames: None,
             frames_failed: None,
             script_source: Some(ScriptSource::SlrHandcrafted),
@@ -367,24 +364,6 @@ mod tests {
             }
         ));
         assert!(file.forum_matches(8).is_empty());
-    }
-
-    #[test]
-    fn keeps_fetched_at_by_scene() {
-        let mut s = scene(7);
-        s.fetched_at = Some("2026-11-13T10:00:00.000Z".into());
-        let file = ScoutFile {
-            generated_at: String::new(),
-            actors: vec![],
-            quota: None,
-            quota_error: None,
-            scenes: vec![s],
-        };
-        assert_eq!(
-            file.fetched_at(7).as_deref(),
-            Some("2026-11-13T10:00:00.000Z")
-        );
-        assert_eq!(file.fetched_at(8), None);
     }
 
     #[test]

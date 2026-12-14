@@ -54,7 +54,7 @@
     },
     {
       "name": "slr-downloads",
-      "schedule": "0 4 * * 1",
+      "schedule": "0 4 * * *",
       "timeout": "12h",
       "steps": [
         ["npm", "run", "-s", "slr:scout"],
