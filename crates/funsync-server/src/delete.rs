@@ -3,9 +3,12 @@
 //! `ratings.deleteAtOrBelow`, not a favourite) and duplicates, ported from
 //! the old Electron app and kept in step with `shared/rejected-videos.js`: the video
 //! with its scripts, axis companions and subtitles; a scene folder left with
-//! only its scout sidecar goes too, and an emptied creator folder. EroScripts
-//! / FapTap scenes are remembered in `<old userData>/eroscripts-scout-rejected.json`
-//! so the scouts never fetch them again.
+//! only its scout sidecar goes too, and an emptied creator folder. A video
+//! rated out (`rated_out`: below `ratings.removeVideoBelow`) loses its video
+//! file only: scripts, subtitles and sidecar stay, and it goes to the
+//! Removed list (`removed.rs`). EroScripts / FapTap scenes are remembered in
+//! `<old userData>/eroscripts-scout-rejected.json` so the scouts never fetch
+//! them again.
 
 use std::collections::HashSet;
 use std::fs;
@@ -19,6 +22,9 @@ use crate::scan::{AXIS_SUFFIXES, is_apple_double, is_subtitle_of, is_video_ext, 
 
 pub const REJECTED_FILE: &str = "eroscripts-scout-rejected.json";
 const LEFTOVERS: [&str; 3] = ["eroscripts.json", "faptap.json", ".ds_store"];
+/// The rejection reason of a rated-out video (scene level: the post's other
+/// videos still come).
+pub const RATED_OUT: &str = "rated-out";
 
 fn fold(s: &str) -> String {
     s.nfc().collect::<String>().to_lowercase()
@@ -31,6 +37,18 @@ pub fn rejected(lib: &Library, path: &str) -> bool {
         .as_f64()
         .unwrap_or(0.0);
     rating > 0.0 && rating <= at && !fav
+}
+
+/// Rated below `ratings.removeVideoBelow` (4 stars) but above the delete
+/// rating, not a favourite: the video file goes, the scripts stay (user,
+/// 2026-12-14: "we keep the script and card, just remove the video files";
+/// "favourites always remain on disk"). Unrated videos are never touched.
+pub fn rated_out(lib: &Library, path: &str) -> bool {
+    let (rating, fav) = crate::remote::rating_entry(lib, path);
+    let below = crate::prefs::content_preferences()["ratings"]["removeVideoBelow"]
+        .as_f64()
+        .unwrap_or(0.0);
+    rating > 0.0 && rating < below && !fav && !rejected(lib, path)
 }
 
 /// Add one entry to the rejection list, replacing one with the same key.
@@ -91,13 +109,16 @@ fn remove_dir_if_only(dir: &Path, keep: impl Fn(&str) -> bool) -> bool {
     true
 }
 
-/// `deleteRejectedVideo`: the deleted files; nothing outside a source.
+/// `deleteRejectedVideo`: the deleted files; nothing outside a source. With
+/// `scripts_stay` only the video file goes (a rated-out video): its
+/// scripts, subtitles, sidecar and folder are left as they are.
 pub fn delete_video(
     path: &str,
     sources: &[String],
     user_data: &Path,
     now_ms: u64,
     reason: &str,
+    scripts_stay: bool,
 ) -> Result<Vec<PathBuf>, String> {
     let video = Path::new(path);
     let roots: Vec<String> = sources
@@ -140,8 +161,10 @@ pub fn delete_video(
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .filter(|n| {
             !is_apple_double(n)
-                && (wanted.contains(&fold(&unversioned(n)))
-                    || is_subtitle_of(&fold(n), &fold(stem)))
+                && (fold(n) == fold(&name)
+                    || !scripts_stay
+                        && (wanted.contains(&fold(&unversioned(n)))
+                            || is_subtitle_of(&fold(n), &fold(stem))))
         })
         .collect();
     if !hits.iter().any(|n| fold(n) == fold(&name)) {
@@ -182,7 +205,8 @@ pub fn delete_video(
         deleted.push(dir.join(n));
     }
     let is_root = |d: &Path| roots.iter().any(|r| fold(r) == fold(&d.to_string_lossy()));
-    if !is_root(dir)
+    if !scripts_stay
+        && !is_root(dir)
         && remove_dir_if_only(dir, |n| LEFTOVERS.contains(&fold(n).as_str()))
         && let Some(parent) = dir.parent().filter(|p| !is_root(p))
     {
@@ -237,7 +261,7 @@ mod tests {
         fs::write(other.join("Keep.mp4"), b"x").unwrap();
         let sources = vec![src.to_string_lossy().into_owned()];
         let path = scene.join("Scene.mp4").to_string_lossy().into_owned();
-        let out = delete_video(&path, &sources, ud.path(), 0, "low-rating").unwrap();
+        let out = delete_video(&path, &sources, ud.path(), 0, "low-rating", false).unwrap();
         assert_eq!(out.len(), 6, "each language's subtitle goes with the video");
         assert!(!scene.exists(), "scene folder with only its sidecar goes");
         assert!(other.join("Keep.mp4").exists());
@@ -247,10 +271,69 @@ mod tests {
         assert_eq!(rej["entries"][0]["reason"], "low-rating");
         // The emptied creator folder goes too.
         let keep = other.join("Keep.mp4").to_string_lossy().into_owned();
-        delete_video(&keep, &sources, ud.path(), 0, "duplicate").unwrap();
+        delete_video(&keep, &sources, ud.path(), 0, "duplicate", false).unwrap();
         assert!(!src.join("Artist").exists() && src.exists());
         // Outside a source: refused.
-        assert!(delete_video("/etc/x.mp4", &sources, ud.path(), 0, "low-rating").is_err());
+        assert!(delete_video("/etc/x.mp4", &sources, ud.path(), 0, "low-rating", false).is_err());
+    }
+
+    #[test]
+    fn a_rated_out_video_loses_its_file_and_keeps_its_scripts() {
+        let root = tempfile::tempdir().unwrap();
+        let ud = tempfile::tempdir().unwrap();
+        let src = root.path().join("src");
+        let scene = src.join("Artist/Scene");
+        fs::create_dir_all(&scene).unwrap();
+        let kept = [
+            "Scene.funscript",
+            "Scene.twist.funscript",
+            "Scene.generated.roll.funscript",
+            "Scene.srt",
+            "eroscripts.json",
+        ];
+        for n in kept.iter().chain(&["Scene.mp4", "._Scene.mp4"]) {
+            fs::write(scene.join(n), b"x").unwrap();
+        }
+        fs::write(
+            scene.join("eroscripts.json"),
+            r#"{"topicId": 7, "video": "Scene.mp4"}"#,
+        )
+        .unwrap();
+        let sources = vec![src.to_string_lossy().into_owned()];
+        let path = scene.join("Scene.mp4").to_string_lossy().into_owned();
+        let out = delete_video(&path, &sources, ud.path(), 0, RATED_OUT, true).unwrap();
+        assert_eq!(out, [scene.join("Scene.mp4")]);
+        assert!(!scene.join("Scene.mp4").exists() && !scene.join("._Scene.mp4").exists());
+        for n in kept {
+            assert!(scene.join(n).exists(), "{n} stays");
+        }
+        // The scouts don't fetch the video again.
+        let rej: Value =
+            serde_json::from_slice(&fs::read(ud.path().join(REJECTED_FILE)).unwrap()).unwrap();
+        assert_eq!(rej["entries"][0]["key"], "7|Scene.mp4");
+        assert_eq!(rej["entries"][0]["reason"], "rated-out");
+        // Already gone: nothing to do.
+        assert!(
+            delete_video(&path, &sources, ud.path(), 0, RATED_OUT, true)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn rated_out_is_a_rating_between_the_delete_rating_and_four() {
+        let verdicts = |rating: f64, fav: bool| {
+            let mut l = Library::default();
+            crate::edits::set_rating(&mut l, "/a", Some(rating), Some(fav));
+            (rejected(&l, "/a"), rated_out(&l, "/a"))
+        };
+        assert_eq!(verdicts(0.0, false), (false, false), "unrated stays");
+        assert_eq!(verdicts(2.0, false), (true, false), "deleted whole");
+        assert_eq!(verdicts(2.5, false), (false, true));
+        assert_eq!(verdicts(3.5, false), (false, true));
+        assert_eq!(verdicts(4.0, false), (false, false));
+        assert_eq!(verdicts(3.0, true), (false, false), "favourites stay");
+        assert_eq!(verdicts(1.0, true), (false, false), "favourites stay");
     }
 
     #[test]

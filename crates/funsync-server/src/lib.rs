@@ -20,6 +20,7 @@ pub mod prefs;
 pub mod previews;
 pub mod queue;
 pub mod remote;
+pub mod removed;
 pub mod scan;
 pub mod server;
 pub mod settings;

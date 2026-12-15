@@ -30,9 +30,12 @@ const REJECTED_VERSION = 1;
 // `error`: `gone` (the host says the file no longer exists), `broken` (the
 // file can't be used: MEGA's MAC check failed, an archive that can't be
 // unpacked), `wrong-video` (its length doesn't fit the script).
+// `rated-out` is the server's (crates/funsync-server/src/delete.rs): a video
+// rated below `ratings.removeVideoBelow` lost its video file, its scripts
+// stayed; never fetched again.
 // SCENE_LEVEL reasons skip that scene only, never the whole post.
-const REASONS = new Set(['low-rating', 'no-thank-you', 'short', 'duplicate', 'gone', 'broken', 'wrong-video']);
-const SCENE_LEVEL = new Set(['short', 'duplicate', 'gone', 'broken', 'wrong-video']);
+const REASONS = new Set(['low-rating', 'no-thank-you', 'short', 'duplicate', 'gone', 'broken', 'wrong-video', 'rated-out']);
+const SCENE_LEVEL = new Set(['short', 'duplicate', 'gone', 'broken', 'wrong-video', 'rated-out']);
 // What may remain in a scene folder that is then removed whole.
 const LEFTOVERS = new Set(['eroscripts.json', 'faptap.json', '.ds_store']);
 

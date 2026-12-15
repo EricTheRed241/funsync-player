@@ -52,6 +52,10 @@ const FUNSR_RESEND: Duration = Duration::from_millis(2500);
 const FUNSR_GAP: Duration = Duration::from_millis(800);
 /// Sessions kept in `settings.sessions.history`.
 const HISTORY_MAX: usize = 50;
+/// After a phone's session ends, how long a video rated out while it played
+/// keeps its file: a dropped connection that comes back within it changes
+/// nothing.
+const LEFT_GRACE: Duration = Duration::from_secs(30);
 
 type Axes = Arc<Vec<(String, Vec<Action>)>>;
 
@@ -193,6 +197,16 @@ impl Devices {
 
     fn connected(&self, kind: &str) -> bool {
         self.status(kind).lock().unwrap().connected
+    }
+
+    /// Whether the current session (a phone's player, the VR bridge) has
+    /// this video open.
+    pub fn playing(&self, video_id: &str) -> bool {
+        self.current
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|c| c["videoId"] == video_id)
     }
 
     pub(crate) fn event(&self, kind: &str, level: &str, text: String) {
@@ -970,6 +984,11 @@ async fn sync_session(st: Arc<AppState>, id: String, ip: String, mut sock: WebSo
         *d.phone.lock().unwrap() = None;
     }
     session_end(&st, n).await;
+    // What was held back while this video played (`AppState::sweep_rejected`).
+    tokio::spawn(async move {
+        tokio::time::sleep(LEFT_GRACE).await;
+        st.left_player().await;
+    });
 }
 
 /// The current session (with its live state) and the history.

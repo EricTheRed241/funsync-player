@@ -99,7 +99,7 @@ impl Rejected {
                     "gone" => State::Gone,
                     "broken" => State::Broken,
                     "wrong-video" => State::WrongVideo,
-                    "low-rating" | "no-thank-you" | "duplicate" => State::Fetched,
+                    "low-rating" | "no-thank-you" | "duplicate" | "rated-out" => State::Fetched,
                     _ => return None,
                 };
                 Some((str_of(e, "key")?, state))

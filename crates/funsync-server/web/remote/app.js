@@ -24,6 +24,9 @@ import {
   watchedLast, shouldSink, isWatchedCollection, localizeWatchedCollection, videosInOrder, createWatchedBadge,
 } from './watched.js';
 import {
+  REMOVED_COLLECTION_ID, localizeRemovedCollection, formatBytes, fetchRemoved, createRemovedRow,
+} from './removed.js';
+import {
   fetchQueue, queueAdd, queueRemove, queuePlayed, queueClear, queueSetAutoFill, queueFromResult,
   manualIds, autoIds, nextUp, getAutoplay, setAutoplay,
 } from './queue.js';
@@ -234,7 +237,7 @@ let categories = null;    // cached list from /api/remote/categories
 // Null when not yet built; rebuilt on refresh.
 let searchContextMap = null;
 let _searchContextLoading = false;
-let currentView = 'list'; // 'list' | 'player' | 'groupings' | 'grouping-detail' | 'folders' | 'folder-detail' | 'queue' | 'device'
+let currentView = 'list'; // 'list' | 'player' | 'groupings' | 'grouping-detail' | 'removed' | 'folders' | 'folder-detail' | 'queue' | 'device'
 let currentMode = 'library'; // 'library' | 'queue' | 'collections' | 'playlists' | 'categories' | 'tags' | 'artists' | 'device'
 let activeSyncClient = null;  // torn down on view change / unload
 
@@ -564,8 +567,9 @@ async function loadGrouping(kind) {
   const data = await resp.json();
   let out = data[kind] || [];
   if (kind === 'collections') {
-    // The virtual Watched collection comes with an English name.
-    collections = out = localizeWatchedCollection(out, t('webRemote.triage.watchedCollection'));
+    // The virtual Watched and Removed collections come with English names.
+    out = localizeWatchedCollection(out, t('webRemote.triage.watchedCollection'));
+    collections = out = localizeRemovedCollection(out, t('webRemote.removed.title'));
   } else if (kind === 'playlists') playlists = out;
   else if (kind === 'categories') categories = out;
   return out;
@@ -613,6 +617,14 @@ async function render() {
 
   // Grouping detail: #collection/:id, #playlist/:id, #category/:id
   const detail = parseGroupingDetailHash(hash);
+  // The Removed collection lists videos that are no longer on disk.
+  if (detail?.kind === 'collections' && detail.id === REMOVED_COLLECTION_ID) {
+    currentMode = 'collections';
+    currentView = 'removed';
+    backBtn.hidden = false;
+    await renderRemovedView();
+    return;
+  }
   if (detail) {
     currentMode = detail.kind;
     currentView = 'grouping-detail';
@@ -1766,11 +1778,12 @@ function buildTriageRow(video) {
     const before = { rating: video.rating || 0, favorite: !!video.favorite };
     apply(change.rating ?? before.rating, change.favorite ?? before.favorite);
     const result = await setRating(video.id, change);
-    reportResult(result);
+    // A rating below 4 takes the video file once the player is left.
+    reportResult(result, result.data?.removesVideo ? t('webRemote.removed.willRemove') : undefined);
     if (!result.ok) apply(before.rating, before.favorite);
     else {
       apply(result.data.rating, result.data.favorite);
-      collections = null; // the Watched collection changed (membership, order)
+      collections = null; // the Watched and Removed collections changed
     }
   };
   const control = createRatingControl({
@@ -1899,6 +1912,49 @@ function createSwitch(text, checked, onChange) {
   label.append(name, input, track);
   input.addEventListener('change', () => onChange(input.checked, input));
   return label;
+}
+
+/** The Removed collection: videos whose file went for a rating below 4. */
+async function renderRemovedView() {
+  toolbarEl.classList.add('toolbar--hidden');
+  contentActionsEl.classList.add('content-actions--hidden');
+  syncControlsUI();
+  const title = t('webRemote.removed.title');
+  titleEl.replaceChildren();
+  titleEl.textContent = title;
+  renderBreadcrumb([{ label: getModeTitle('collections'), hash: 'collections' }, { label: title }]);
+  renderSkeletons('row', 4);
+  let removed;
+  try {
+    removed = await fetchRemoved();
+  } catch (err) {
+    mainEl.innerHTML = `
+      <div class="empty">
+        <div class="empty__title">${escapeHtml(t('webRemote.removed.loadFailed'))}</div>
+        <div>${escapeHtml(err.message)}</div>
+      </div>`;
+    return;
+  }
+  await awaitSkeletonMinDwell();
+  if (currentView !== 'removed') return; // navigated away meanwhile
+  countEl.textContent = removed.videos.length ? `${removed.videos.length}` : '';
+  mainEl.replaceChildren();
+  const note = document.createElement('p');
+  note.className = 'removed-note';
+  note.textContent = removed.videos.length
+    ? t('webRemote.removed.summary', { n: removed.videos.length, size: formatBytes(removed.bytes) })
+    : t('webRemote.removed.empty');
+  mainEl.appendChild(note);
+  const list = document.createElement('div');
+  list.className = 'list';
+  const placeholder = () => {
+    const ph = document.createElement('div');
+    ph.className = 'list__thumb list__thumb--placeholder';
+    ph.appendChild(svgIcon('play', 22));
+    return ph;
+  };
+  for (const v of removed.videos) list.appendChild(createRemovedRow(v, { formatDuration, placeholder }));
+  mainEl.appendChild(list);
 }
 
 async function renderQueueView() {
@@ -3014,6 +3070,7 @@ function rerenderCurrent() {
     const detail = parseGroupingDetailHash(location.hash.slice(1));
     if (detail) return renderGroupingDetail(detail.kind, detail.id);
   }
+  if (currentView === 'removed') return renderRemovedView();
   if (currentView === 'queue') return renderQueueView();
   if (currentView === 'folders') return renderFolderRoot();
   if (currentView === 'folder-detail') {

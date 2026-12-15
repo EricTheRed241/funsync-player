@@ -411,6 +411,8 @@ async fn collections(State(st): State<Arc<AppState>>, Flat(flat): Flat) -> Json<
         let g = json!({"id": WATCHED_COLLECTION_ID, "name": "Watched", "kind": "watched"});
         out.push(grouping(&lib, &ids, &g, &watched, false));
     }
+    // Videos whose file went for a rating below 4: a list of their own.
+    out.extend(crate::removed::collection(&lib));
     Json(json!({"collections": out}))
 }
 

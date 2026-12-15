@@ -2527,6 +2527,18 @@ html.pfs-lock, html.pfs-lock body { overflow: hidden; }
 .card--watched .card__title,
 .list__row--watched .list__title { color: var(--text-dim); }
 
+/* The Removed collection: videos whose file is gone; nothing to open. */
+.list__row--removed { cursor: default; }
+.list__row--removed:hover,
+.list__row--removed:active { background: none; }
+.list__row--removed .list__thumb { opacity: 0.6; }
+.removed-note {
+  margin: 0;
+  padding: 12px 16px 4px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
 .triage-removable {
   position: relative;
 }

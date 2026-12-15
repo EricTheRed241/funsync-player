@@ -203,9 +203,9 @@ pub fn load(user_data: &Path) -> Downloads {
         .filter_map(|c| Some((id_of(c.get("id")?)?, c)))
         .collect();
     let (reasons, scene_reasons) = rejected_reasons(&rejected);
-    // Posts with a video the user got and then removed (a low rating, No thank you), or that is
-    // a copy of one the library holds: the video was had, so never under Won't download, which
-    // lists only what was wanted and couldn't come.
+    // Posts with a video the user got and then removed (a low rating, a rating below the keep
+    // rating, No thank you), or that is a copy of one the library holds: the video was had, so
+    // never under Won't download, which lists only what was wanted and couldn't come.
     let had_already: HashSet<u64> = rejected
         .get("entries")
         .and_then(Value::as_array)
@@ -214,7 +214,7 @@ pub fn load(user_data: &Path) -> Downloads {
         .filter(|e| {
             matches!(
                 str_of(e, "reason").as_deref(),
-                Some("low-rating" | "no-thank-you" | "duplicate")
+                Some("low-rating" | "no-thank-you" | "duplicate" | "rated-out")
             )
         })
         .filter_map(|e| e.get("topicId").and_then(id_of))
@@ -502,6 +502,7 @@ fn reason_text(reason: &str) -> String {
         "duplicate" => "a copy of a video already in the library".into(),
         "low-rating" => "downloaded, then deleted by its low rating".into(),
         "no-thank-you" => "downloaded, then deleted (No thank you)".into(),
+        "rated-out" => "downloaded, then its video removed (rated below 4 stars)".into(),
         "gone" => "the file is gone from its host".into(),
         "broken" => "the file is broken (can't be unpacked or verified)".into(),
         "wrong-video" => {
