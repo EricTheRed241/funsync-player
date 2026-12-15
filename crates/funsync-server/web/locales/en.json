@@ -229,6 +229,15 @@
       "watchedTitle": "Watched: rated {n, plural, one {# star} other {# stars}}",
       "watchedCollection": "Watched"
     },
+    "removed": {
+      "title": "Removed",
+      "summary": "{n, plural, one {# video} other {# videos}} rated below 4 stars: the video files are gone ({size} freed), the scripts are still on disk.",
+      "empty": "Nothing removed yet. A video rated below 4 stars loses its video file; favourites never do.",
+      "removedOn": "removed {date}",
+      "scriptKept": "Script kept",
+      "willRemove": "Below 4 stars: the video file is removed once you leave this video. The script stays.",
+      "loadFailed": "Couldn't load the removed videos"
+    },
     "review": {
       "title": "Rate this video",
       "later": "Later",

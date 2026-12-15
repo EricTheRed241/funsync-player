@@ -161,3 +161,101 @@ fn a_video_open_in_the_headset_is_deleted_when_the_headset_leaves_it() {
     assert!(!file.exists(), "deleted once the headset left it");
     assert!(lib.path().join("Artist/B/B.mp4").exists());
 }
+
+fn rate(port: u16, id: &str, body: Value) -> Value {
+    let mut body = body;
+    body["videoId"] = json!(id);
+    let (code, v) = call(port, "POST", "/api/remote/rating", Some(body));
+    assert_eq!(code, 200, "{v}");
+    v
+}
+
+/// A rating below 4 stars takes the video file and nothing else: the script
+/// stays, the video leaves the library and is listed as removed. Favourites
+/// and 4 stars stay on disk.
+#[test]
+fn a_rating_below_four_removes_the_video_file_and_lists_it() {
+    let (lib, data, ud) = (
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+    );
+    let (_srv, port, ids) = serve(lib.path(), data.path(), ud.path(), true);
+    let artist = lib.path().join("Artist");
+    let answer = rate(port, id(&ids, "A"), json!({"rating": 3.5}));
+    assert_eq!(answer["removesVideo"], true);
+    assert!(!artist.join("A/A.mp4").exists(), "the video file went");
+    assert!(artist.join("A/A.funscript").exists(), "the script stays");
+    let answer = rate(port, id(&ids, "B"), json!({"rating": 4}));
+    assert_eq!(answer["removesVideo"], false);
+    rate(port, id(&ids, "C"), json!({"rating": 3, "favorite": true}));
+    assert!(artist.join("B/B.mp4").exists(), "4 stars stays");
+    assert!(artist.join("C/C.mp4").exists(), "a favourite stays");
+
+    let videos = call(port, "GET", "/api/remote/videos", None).1;
+    let names: Vec<&str> = videos["videos"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["B", "C"]);
+    let removed = call(port, "GET", "/api/remote/removed", None).1;
+    let list = removed["videos"].as_array().unwrap();
+    assert_eq!(list.len(), 1, "{removed}");
+    assert_eq!(
+        (
+            &list[0]["name"],
+            &list[0]["rating"],
+            &list[0]["hasFunscript"]
+        ),
+        (&json!("A"), &json!(3.5), &json!(true))
+    );
+    assert_eq!(removed["bytes"], 1);
+    // The web remote finds the list under Collections.
+    let collections = call(port, "GET", "/api/remote/collections?flat=1", None).1;
+    let listed = collections["collections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["kind"] == "removed")
+        .expect("the Removed collection");
+    assert_eq!(listed["videoCount"], 1);
+    // Its rating left with it: nothing rates a file that isn't there.
+    let saved: Value =
+        serde_json::from_slice(&std::fs::read(data.path().join("library.json")).unwrap()).unwrap();
+    let ratings = saved["config"]["settings"]["library"]["ratings"]
+        .as_object()
+        .unwrap();
+    assert_eq!(ratings.len(), 2, "{ratings:?}");
+}
+
+/// A video rated below 4 while the phone plays it keeps its file until the
+/// phone has left it.
+#[tokio::test]
+async fn a_video_playing_on_the_phone_keeps_its_file_until_the_phone_leaves() {
+    use futures_util::StreamExt;
+    let (lib, data, ud) = (
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+    );
+    let (_srv, port, ids) = serve(lib.path(), data.path(), ud.path(), true);
+    let (a, b) = (id(&ids, "A"), id(&ids, "B"));
+    let file = lib.path().join("Artist/A/A.mp4");
+    let url = format!("ws://127.0.0.1:{port}/api/remote/sync?videoId={a}");
+    let (mut phone, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+    // The server's first message: the session has the video open.
+    phone.next().await;
+    rate(port, a, json!({"rating": 3}));
+    assert!(file.exists(), "still playing on the phone");
+    drop(phone);
+    // Gone at the first library edit after the session ended.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while file.exists() {
+        assert!(Instant::now() < deadline, "never removed");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        rate(port, b, json!({"rating": 5}));
+    }
+    assert!(lib.path().join("Artist/A/A.funscript").exists());
+}

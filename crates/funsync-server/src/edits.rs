@@ -261,12 +261,19 @@ async fn rating(State(st): State<Arc<AppState>>, b: Bytes) -> HttpResult {
     if rating.is_none() && favorite.is_none() {
         return Err(bad(StatusCode::BAD_REQUEST, "nothing to change"));
     }
-    let (r, f) = {
+    let (r, f, removes) = {
         let mut lib = st.library.write().await;
         set_rating(&mut lib, &path, rating, favorite);
-        rating_entry(&lib, &path)
+        let (r, f) = rating_entry(&lib, &path);
+        // The web remote says so: the video file goes once no player has it open.
+        let removes = crate::data::owns_library() && crate::delete::rated_out(&lib, &path);
+        (r, f, removes)
     };
-    applied(&st, json!({"rating": r, "favorite": f})).await
+    applied(
+        &st,
+        json!({"rating": r, "favorite": f, "removesVideo": removes}),
+    )
+    .await
 }
 
 async fn playlist_edit(st: &AppState, b: Bytes, add: bool) -> HttpResult {
@@ -330,8 +337,9 @@ async fn delete_duplicate(State(st): State<Arc<AppState>>, b: Bytes) -> HttpResu
         .map(|s| s.path)
         .collect();
     let user_data = crate::data::default_old_user_data().unwrap_or_else(|| st.data_dir.clone());
-    let deleted = crate::delete::delete_video(&path, &sources, &user_data, now_ms(), "duplicate")
-        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let deleted =
+        crate::delete::delete_video(&path, &sources, &user_data, now_ms(), "duplicate", false)
+            .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))?;
     st.forget_deleted(std::slice::from_ref(&path)).await;
     applied(&st, json!({"deleted": deleted})).await
 }

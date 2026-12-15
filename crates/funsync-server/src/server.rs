@@ -14,7 +14,7 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::sync::RwLock;
 use tower::ServiceExt;
 use tower_http::services::{ServeDir, ServeFile};
@@ -192,9 +192,10 @@ impl AppState {
     }
 
     /// Every library edit ends here: when this server owns the library,
-    /// triage deletes videos rated at or below the delete rating first; then
-    /// the library rules again (scores, lists; tag merges and the playlist
-    /// cleanup are for scans), then saved.
+    /// triage deletes videos rated at or below the delete rating and takes
+    /// the video file of those rated out first; then the library rules again
+    /// (scores, lists; tag merges and the playlist cleanup are for scans),
+    /// then saved.
     pub async fn library_changed(&self) -> Result<(), String> {
         if data::owns_library() {
             self.sweep_rejected().await;
@@ -208,30 +209,123 @@ impl AppState {
         self.save().await
     }
 
-    /// `sweepRejected`: delete every rejected video (see `delete.rs`).
-    async fn sweep_rejected(&self) {
-        let (targets, sources): (Vec<String>, Vec<String>) = {
+    /// A player left a video: a delete or removal held back for it goes now.
+    pub async fn left_player(&self) {
+        if data::owns_library() && self.sweep_rejected().await {
+            let _ = self.library_changed().await;
+        }
+    }
+
+    /// `sweepRejected`: delete every rejected video, and take the video file
+    /// of every rated-out one, which goes to the Removed list (see
+    /// `delete.rs`, `removed.rs`). Never a video a player has open: the
+    /// headset would be left on a dead stream, the phone's player too. True
+    /// when anything went.
+    async fn sweep_rejected(&self) -> bool {
+        let snap = self.snapshot.read().await.clone();
+        let (targets, rated_out, sources) = {
             let lib = self.library.read().await;
-            let targets = lib.lib()["ratings"]
+            let rated: Vec<&String> = lib.lib()["ratings"]
                 .as_object()
                 .into_iter()
                 .flatten()
-                .map(|(p, _)| p.clone())
-                .filter(|p| crate::delete::rejected(&lib, p))
-                // Not from under the headset: it would be left on a dead stream.
+                .map(|(p, _)| p)
                 .filter(|p| !crate::heresphere::in_headset(p))
                 .collect();
-            (targets, lib.sources().into_iter().map(|s| s.path).collect())
+            let targets: Vec<String> = rated
+                .iter()
+                .filter(|p| crate::delete::rejected(&lib, p))
+                .map(|p| p.to_string())
+                .collect();
+            let rated_out: Vec<(Video, Value)> = rated
+                .iter()
+                .filter(|p| crate::delete::rated_out(&lib, p))
+                .filter_map(|p| snap.videos.iter().find(|v| v.path == **p))
+                .filter(|v| !self.devices.playing(&v.id))
+                .map(|v| (v.clone(), crate::removed::entry(&lib, v, now_ms())))
+                .collect();
+            let sources: Vec<String> = lib.sources().into_iter().map(|s| s.path).collect();
+            (targets, rated_out, sources)
         };
         let user_data = data::default_old_user_data().unwrap_or_else(|| self.data_dir.clone());
         let mut gone = Vec::new();
         for p in targets {
-            match crate::delete::delete_video(&p, &sources, &user_data, now_ms(), "low-rating") {
+            match crate::delete::delete_video(
+                &p,
+                &sources,
+                &user_data,
+                now_ms(),
+                "low-rating",
+                false,
+            ) {
                 Ok(_) => gone.push(p),
                 Err(e) => eprintln!("funsync-server: triage delete of {p} failed: {e}"),
             }
         }
+        let mut removed = Vec::new();
+        for (v, mut entry) in rated_out {
+            // Its picture first: it can't be grabbed once the file is gone.
+            entry["thumb"] = json!(crate::removed::keep_thumb(self, &v).await);
+            match crate::delete::delete_video(
+                &v.path,
+                &sources,
+                &user_data,
+                now_ms(),
+                crate::delete::RATED_OUT,
+                true,
+            ) {
+                Ok(files) if !files.is_empty() => {
+                    gone.push(v.path);
+                    removed.push(entry);
+                }
+                // Not on disk right now (a drive that isn't mounted): next time.
+                Ok(_) => {}
+                Err(e) => eprintln!("funsync-server: removing {} failed: {e}", v.path),
+            }
+        }
+        if !removed.is_empty() {
+            let mut lib = self.library.write().await;
+            for e in removed {
+                crate::removed::record(&mut lib, e);
+            }
+        }
         self.forget_deleted(&gone).await;
+        !gone.is_empty()
+    }
+
+    /// A video's picture: its poster, else its frame from the thumbnail
+    /// cache (grabbed when missing). `(file, content type, a poster)`.
+    pub async fn thumb_file(&self, v: &Video) -> Result<(PathBuf, &'static str, bool), String> {
+        if let Some(p) = crate::remote::poster(&*self.library.read().await, &v.path) {
+            let ct = match p
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(str::to_ascii_lowercase)
+                .as_deref()
+            {
+                Some("png") => "image/png",
+                Some("webp") => "image/webp",
+                _ => "image/jpeg",
+            };
+            return Ok((p, ct, true));
+        }
+        // The VR crop needs the frame size; the thumbnail probes it anyway.
+        let dims = self
+            .media
+            .metadata(Path::new(&v.path))
+            .await
+            .ok()
+            .map(|m| (m.width, m.height));
+        let (crop, pin) = {
+            let lib = self.library.read().await;
+            let crop = crate::vr::thumb_crop(crate::vr::detect(&lib, v, dims));
+            (crop, crate::remote::pin(&lib, &v.path))
+        };
+        let file = self
+            .media
+            .thumbnail(&v.id, Path::new(&v.path), crop, pin)
+            .await?;
+        Ok((file, "image/jpeg", false))
     }
 
     /// Drop deleted videos from the library and the listing.
@@ -402,6 +496,7 @@ pub fn router_with_pin(state: Arc<AppState>, pin_dir: PathBuf) -> Router {
         .merge(crate::heresphere::routes())
         .merge(crate::devices::routes())
         .merge(crate::edits::routes())
+        .merge(crate::removed::routes())
         .merge(crate::queue::routes())
         .merge(crate::eroscripts::routes())
         .merge(crate::prefs::routes())
@@ -692,45 +787,16 @@ async fn thumb(
         .uri()
         .query()
         .is_some_and(|q| q.split('&').any(|p| p.starts_with("v=")));
-    let poster = crate::remote::poster(&*st.library.read().await, &v.path);
-    let (file, ct, cache) = if let Some(p) = poster {
-        let ct = match p
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(str::to_ascii_lowercase)
-            .as_deref()
-        {
-            Some("png") => "image/png",
-            Some("webp") => "image/webp",
-            _ => "image/jpeg",
-        };
-        (p, ct, "public, max-age=3600")
-    } else {
-        // The VR crop needs the frame size; the thumbnail probes it anyway.
-        let dims = st
-            .media
-            .metadata(Path::new(&v.path))
-            .await
-            .ok()
-            .map(|m| (m.width, m.height));
-        let (crop, pin) = {
-            let lib = st.library.read().await;
-            let crop = crate::vr::thumb_crop(crate::vr::detect(&lib, &v, dims));
-            (crop, crate::remote::pin(&lib, &v.path))
-        };
-        match st
-            .media
-            .thumbnail(&v.id, Path::new(&v.path), crop, pin)
-            .await
-        {
-            Ok(p) => (p, "image/jpeg", "public, max-age=86400"),
-            Err(e) => return err(StatusCode::UNPROCESSABLE_ENTITY, e),
-        }
+    let (file, ct, poster) = match st.thumb_file(&v).await {
+        Ok(f) => f,
+        Err(e) => return err(StatusCode::UNPROCESSABLE_ENTITY, e),
     };
     let cache = if versioned {
         "public, max-age=31536000, immutable"
+    } else if poster {
+        "public, max-age=3600"
     } else {
-        cache
+        "public, max-age=86400"
     };
     let mut r = send_file(&file.to_string_lossy(), req, Some(ct), CHUNK).await;
     r.headers_mut()

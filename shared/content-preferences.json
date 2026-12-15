@@ -16,6 +16,7 @@
   },
   "ratings": {
     "deleteAtOrBelow": 2,
+    "removeVideoBelow": 4,
     "topRatedMin": 4
   },
   "disk": { "minFreePercent": 5, "warnFreePercent": 10 },
