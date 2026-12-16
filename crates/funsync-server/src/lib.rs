@@ -25,5 +25,6 @@ pub mod scan;
 pub mod server;
 pub mod settings;
 pub mod sites;
+pub mod stats;
 pub mod stereo;
 pub mod vr;
