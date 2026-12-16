@@ -232,10 +232,15 @@ impl AppState {
                 .map(|(p, _)| p)
                 .filter(|p| !crate::heresphere::in_headset(p))
                 .collect();
-            let targets: Vec<String> = rated
+            // With what the Overview's numbers keep of a deleted video.
+            let targets: Vec<(String, Option<Value>)> = rated
                 .iter()
                 .filter(|p| crate::delete::rejected(&lib, p))
-                .map(|p| p.to_string())
+                .map(|p| {
+                    let v = snap.videos.iter().find(|v| v.path == **p);
+                    let entry = v.map(|v| crate::removed::entry(&lib, v, now_ms()));
+                    (p.to_string(), entry)
+                })
                 .collect();
             let rated_out: Vec<(Video, Value)> = rated
                 .iter()
@@ -249,7 +254,8 @@ impl AppState {
         };
         let user_data = data::default_old_user_data().unwrap_or_else(|| self.data_dir.clone());
         let mut gone = Vec::new();
-        for p in targets {
+        let mut ledger = Vec::new();
+        for (p, entry) in targets {
             match crate::delete::delete_video(
                 &p,
                 &sources,
@@ -258,11 +264,15 @@ impl AppState {
                 "low-rating",
                 false,
             ) {
-                Ok(_) => gone.push(p),
+                Ok(files) => {
+                    gone.push(p);
+                    if let Some(e) = entry.filter(|_| !files.is_empty()) {
+                        ledger.push((crate::removed::DELETED_KEY, e));
+                    }
+                }
                 Err(e) => eprintln!("funsync-server: triage delete of {p} failed: {e}"),
             }
         }
-        let mut removed = Vec::new();
         for (v, mut entry) in rated_out {
             // Its picture first: it can't be grabbed once the file is gone.
             entry["thumb"] = json!(crate::removed::keep_thumb(self, &v).await);
@@ -276,17 +286,17 @@ impl AppState {
             ) {
                 Ok(files) if !files.is_empty() => {
                     gone.push(v.path);
-                    removed.push(entry);
+                    ledger.push((crate::removed::KEY, entry));
                 }
                 // Not on disk right now (a drive that isn't mounted): next time.
                 Ok(_) => {}
                 Err(e) => eprintln!("funsync-server: removing {} failed: {e}", v.path),
             }
         }
-        if !removed.is_empty() {
+        if !ledger.is_empty() {
             let mut lib = self.library.write().await;
-            for e in removed {
-                crate::removed::record(&mut lib, e);
+            for (key, e) in ledger {
+                crate::removed::record(&mut lib, key, e);
             }
         }
         self.forget_deleted(&gone).await;
@@ -497,6 +507,7 @@ pub fn router_with_pin(state: Arc<AppState>, pin_dir: PathBuf) -> Router {
         .merge(crate::devices::routes())
         .merge(crate::edits::routes())
         .merge(crate::removed::routes())
+        .merge(crate::stats::routes())
         .merge(crate::queue::routes())
         .merge(crate::eroscripts::routes())
         .merge(crate::prefs::routes())
