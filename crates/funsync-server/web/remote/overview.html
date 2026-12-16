@@ -20,16 +20,39 @@
   .hist div { flex: 1; background: #e94560; min-height: 1px; text-align: center; font-size: 11px; }
   .stars button { background: none; border: 0; color: #777; cursor: pointer; font-size: 16px; padding: 0 1px; }
   .stars button.on { color: #fc3; } .heart { color: #e94560; }
+  .chart { display: flex; gap: 6px; align-items: stretch; }
+  .chart .col { flex: 1; min-width: 0; display: flex; flex-direction: column; text-align: center; font-size: 11px; }
+  .chart .col .track { height: 100px; display: flex; align-items: flex-end; }
+  .chart .col .track i { display: block; width: 100%; min-height: 1px; background: #e94560; border-radius: 2px 2px 0 0; }
+  .chart .col.unknown .track i { background: #7a3a48; } .chart.weeks .col .track i { background: #4a7bd0; }
+  .chart .col b { font-size: 12px; } .chart .col span { color: #999; }
+  .note { color: #999; font-size: 12px; margin: 6px 0 0; }
+  .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 0 24px; }
+  th { text-align: left; font-weight: 600; color: #999; padding: 4px 6px; } td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
+  h3 { font-size: 13px; color: #bbb; margin: 16px 0 4px; }
 </style>
 </head>
 <body>
 <main>
   <h1>Overview</h1>
+  <h2>All time</h2>
+  <div class="tiles" id="alltime"></div>
+  <p class="note" id="alltimeNote"></p>
+  <h3>Videos by rating</h3>
+  <div class="chart" id="dist"></div>
+  <h3>Rated per week</h3>
+  <div class="chart weeks" id="weeks"></div>
+  <div class="cols">
+    <div><h3>Tags you keep most</h3><table id="tagsTop"></table></div>
+    <div><h3>Tags you keep least</h3><table id="tagsLow"></table></div>
+    <div><h3>Categories</h3><table id="cats"></table></div>
+  </div>
+  <p class="note" id="rankNote"></p>
   <h2>Library capacity</h2>
   <div class="tiles" id="capacity"></div>
   <div class="bar" id="capbar"><div></div></div>
   <table id="sources"></table>
-  <h2>Ratings and favourites</h2>
+  <h2>In the library now</h2>
   <div class="tiles" id="ratings"></div>
   <div class="hist" id="hist"></div>
   <table id="rated"></table>
@@ -82,6 +105,38 @@ $('rated').onclick = async (e) => {
     body: JSON.stringify({ videoId: e.target.parentElement.dataset.id, rating: Number(r) }) });
   load();
 };
+// All-time numbers (`/api/remote/stats`): rated videos that left the library count too.
+async function loadStats() {
+  const s = await fetch('/api/remote/stats').then((r) => r.json());
+  const stars = (n) => (n == null ? '–' : `${n} ★`);
+  $('alltime').innerHTML = tile('Watched', s.watched) + tile('Rated', s.rated)
+    + tile('Average rating', stars(s.average)) + tile('Average, VR', stars(s.averageVR)) + tile('Average, flat', stars(s.averageFlat))
+    + tile(`Kept (${s.keepRating}★+)`, `${s.kept}${s.keptShare == null ? '' : ` (${s.keptShare} %)`}`)
+    + tile('Video removed, script kept', `${s.removed} (${gb(s.removedBytes)})`, '/remote/#collection/%3Aremoved')
+    + tile('Deleted', s.deleted) + tile('Favourites', s.favourites);
+  $('alltimeNote').textContent = `Watched = rated, or played through without a rating (${s.playedUnrated}). `
+    + (s.deletedUnrated ? `${s.deletedUnrated} videos were deleted for a rating of 2★ or lower before their ratings were kept: they count as watched, rated and deleted, but not in the averages.` : '');
+  // One column a bar: the bar, its count, its label underneath.
+  const chart = (bars) => {
+    const top = Math.max(1, ...bars.map((b) => b.count));
+    return bars.map((b) => `<div class="col${b.unknown ? ' unknown' : ''}"><div class="track"><i style="height:${(100 * b.count) / top}%"></i></div><b>${b.count}</b><span>${esc(b.label)}</span></div>`).join('');
+  };
+  const bars = s.distribution.map((d) => ({ label: `${d.rating}★`, count: d.count }));
+  if (s.deletedUnrated) bars.unshift({ label: '≤2★ (rating not kept)', count: s.deletedUnrated, unknown: true });
+  $('dist').innerHTML = chart(bars);
+  const day = (ms) => new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+  $('weeks').innerHTML = chart(s.weeks.map((w) => ({ label: `from ${day(w.from)}`, count: w.rated })));
+  const head = '<tr><th></th><th class="n">Rated</th><th class="n">Kept</th><th class="n">Average</th></tr>';
+  const row = (t, href) => `<tr><td>${href ? `<a href="${href}">${esc(t.name)}</a>` : esc(t.name)}</td><td class="n">${t.rated}</td><td class="n">${t.keptShare} %</td><td class="n">${t.average ?? '–'}</td></tr>`;
+  const table = (list) => (list.length ? head + list.join('') : '<tr><td>Not enough rated videos yet</td></tr>');
+  $('tagsTop').innerHTML = table(s.tags.slice(0, 12).map((t) => row(t)));
+  // The least kept: lowest share first, the tag with the most rated videos first among equals.
+  const low = s.tags.slice(12).sort((a, b) => a.keptShare - b.keptShare || b.rated - a.rated).slice(0, 12);
+  $('tagsLow').innerHTML = table(low.map((t) => row(t)));
+  $('cats').innerHTML = table(s.categories.slice(0, 12).map((t) => row(t)));
+  $('rankNote').textContent = `Tags and categories with at least ${s.minRated} rated videos, by the share rated ${s.keepRating}★ or more. Average is of the ratings that were kept.`;
+}
+loadStats();
 load();
 </script>
 </body>

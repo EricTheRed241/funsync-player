@@ -20,12 +20,16 @@ use crate::data::Library;
 use crate::scan::Video;
 use crate::server::AppState;
 
-const KEY: &str = "removedVideos";
+pub const KEY: &str = "removedVideos";
+/// Videos deleted whole for a rating at or below the delete rating: kept
+/// for the Overview's all-time numbers only (`stats.rs`), never listed.
+pub const DELETED_KEY: &str = "deletedVideos";
 const THUMBS: &str = "removed-thumbs";
 /// The virtual collection the web remote opens the list from.
 pub const COLLECTION_ID: &str = ":removed";
 
-/// What stays of `v`; the caller adds its picture (`thumb`, `keep_thumb`).
+/// What stays of `v`, with the tags and categories its rating counts for
+/// (`stats.rs`); the caller adds its picture (`thumb`, `keep_thumb`).
 pub fn entry(lib: &Library, v: &Video, now_ms: u64) -> Value {
     json!({
         "id": v.id,
@@ -39,6 +43,8 @@ pub fn entry(lib: &Library, v: &Video, now_ms: u64) -> Value {
         "hasFunscript": v.funscript_path.is_some(),
         "sourceName": v.source_name,
         "score": lib.lib()["preferenceScores"].get(&v.path),
+        "tags": crate::remote::chip_tags(&lib.lib()["scriptTags"][&v.path]["tags"]),
+        "categories": crate::remote::categories_of(lib, &v.path),
     })
 }
 
@@ -55,9 +61,10 @@ pub async fn keep_thumb(st: &AppState, v: &Video) -> Option<String> {
     Some(name)
 }
 
-/// Add `entry`, replacing an older one of the same video.
-pub fn record(lib: &mut Library, entry: Value) {
-    let list = lib.lib_mut(KEY);
+/// Add `entry` to the list `key` ([`KEY`], [`DELETED_KEY`]), replacing an
+/// older one of the same video.
+pub fn record(lib: &mut Library, key: &str, entry: Value) {
+    let list = lib.lib_mut(key);
     if !list.is_array() {
         *list = json!([]);
     }
