@@ -133,9 +133,8 @@ describe('frameSource: free sources only', () => {
     const p = frameSource(post({ name: 'Scene.mp4', host: 'forum', url: 'https://discuss.eroscripts.com/uploads/short-url/x.mp4' }));
     expect(p).toMatchObject({ kind: 'http', host: 'forum', forum: true, url: 'https://discuss.eroscripts.com/uploads/short-url/x.mp4', lengthMs: 120_000, layout: 'flat' });
   });
-  it('pixeldrain: the file API without ?download', () => {
-    const p = frameSource(post({ name: 'Scene.mp4', host: 'pixeldrain', url: 'https://pixeldrain.com/api/file/NAoQTdKz?download' }));
-    expect(p).toMatchObject({ kind: 'http', host: 'pixeldrain', url: 'https://pixeldrain.com/api/file/NAoQTdKz' });
+  it('pixeldrain is never read: its free transfer is the downloads\'', () => {
+    expect(frameSource(post({ name: 'Scene.mp4', host: 'pixeldrain', url: 'https://pixeldrain.com/api/file/NAoQTdKz?download' }))).toEqual({ skip: 'pixeldrain' });
   });
   it('rule34video: the page (read again for a fresh link), its length', () => {
     const p = frameSource(post({ name: 'Mona 1080p.mp4', host: 'rule34video', url: 'https://rule34video.com/video/3066425/mona/', height: 1080, duration: 91 }));
@@ -367,9 +366,9 @@ describe('which posts get frames', () => {
     expect(wantsMoreFrames(cand(3, 1, { scenes: [] }), { at: old, files: ['25.jpg'] }, NOW)).toBe(false);
   });
 
-  it('MEGA and pixeldrain have a share of the day; other hosts none', () => {
+  it('MEGA has a share of the day; other hosts none', () => {
     const file = emptyFramesFile();
-    expect(Object.keys(HOST_DAY_BYTES).sort()).toEqual(['mega', 'pixeldrain']);
+    expect(Object.keys(HOST_DAY_BYTES)).toEqual(['mega']);
     addHostBytes(file, 'mega', HOST_DAY_BYTES.mega - 1, NOW);
     addHostBytes(file, 'rule34video', 5e9, NOW);
     expect(hostShareUsed(file, 'mega', NOW)).toBe(false);
@@ -381,8 +380,8 @@ describe('which posts get frames', () => {
     // The next day starts at nothing, and the file keeps the count across runs.
     expect(hostShareUsed(normalizeFramesFile(JSON.parse(JSON.stringify(file))), 'mega', NOW)).toBe(true);
     expect(hostShareUsed(file, 'mega', NOW + 24 * 3600_000)).toBe(false);
-    addHostBytes(file, 'pixeldrain', 7, NOW + 24 * 3600_000);
-    expect(file.read).toEqual({ day: '2026-11-15', bytes: { pixeldrain: 7 } });
+    addHostBytes(file, 'mega', 7, NOW + 24 * 3600_000);
+    expect(file.read).toEqual({ day: '2026-11-15', bytes: { mega: 7 } });
   });
 
   it('a post swiped either way gets none; one not swiped does', () => {
@@ -663,9 +662,9 @@ const fileFetch = (file, { status = null, log = [] } = {}) => async (url, init =
 };
 
 describe('readers', () => {
-  it('a pixeldrain 403 is its hotlink protection; MEGA bandwidth stops MEGA', async () => {
-    await expect(httpSource({ url: 'https://pixeldrain.com/api/file/x', host: 'pixeldrain', fetch: fileFetch(null, { status: 403 }) }))
-      .rejects.toMatchObject({ reason: expect.stringMatching(/^pixeldrain: HTTP 403 \(hotlink protection/) });
+  it('an HTTP error names its host; MEGA bandwidth stops MEGA', async () => {
+    await expect(httpSource({ url: 'https://discuss.eroscripts.com/uploads/x.mp4', host: 'forum', fetch: fileFetch(null, { status: 403 }) }))
+      .rejects.toMatchObject({ reason: 'forum: HTTP 403' });
     const f = readerFailure('mega', new Error('Bandwidth limit reached: 1234 seconds until it resets'));
     expect(f).toBeInstanceOf(FrameError);
     expect(f.stopHost).toBe(true);
@@ -754,8 +753,8 @@ describe('paid and quota-counted hosts are never read', () => {
 });
 
 describe('frames spread over a post\'s videos (fake runner)', () => {
-  const pd = (id) => ({ video: { name: `${id}.mp4`, host: 'pixeldrain', url: `https://pixeldrain.com/api/file/${id}?download` }, durationMs: 100_000 });
-  /** pixeldrain serving every file but `gone` (HTTP 404), and a runner that writes each frame asked for. */
+  const pd = (id) => ({ video: { name: `${id}.mp4`, host: 'forum', url: `https://discuss.eroscripts.com/uploads/${id}` }, durationMs: 100_000 });
+  /** The forum serving every file but `gone` (HTTP 404), and a runner that writes each frame asked for. */
   const fakes = (gone = []) => {
     const any = path.join(tempDir(), 'bytes');
     fs.writeFileSync(any, Buffer.alloc(4096));
@@ -771,7 +770,7 @@ describe('frames spread over a post\'s videos (fake runner)', () => {
   it('a post gets five frames, never fewer than the deck\'s four, whatever its number of videos', async () => {
     const one = fakes();
     const r = await postFrames({ id: 1, scenes: [pd('a')] }, tempDir(), one);
-    expect(r).toMatchObject({ files: ['10.jpg', '25.jpg', '50.jpg', '75.jpg', '90.jpg'], source: 'pixeldrain: a.mp4', videos: 1, error: null });
+    expect(r).toMatchObject({ files: ['10.jpg', '25.jpg', '50.jpg', '75.jpg', '90.jpg'], source: 'forum: a.mp4', videos: 1, error: null });
     expect(one.seeks).toEqual([10, 25, 50, 75, 90]);
     for (let n = 1; n <= 6; n++) {
       const scenes = ['a', 'b', 'c', 'd', 'e', 'f'].slice(0, n).map(pd);
@@ -787,7 +786,7 @@ describe('frames spread over a post\'s videos (fake runner)', () => {
     const dir = tempDir();
     const f = fakes();
     const r = await postFrames({ id: 1, scenes: [pd('a'), pd('b')] }, dir, f);
-    expect(r).toMatchObject({ files: ['25.jpg', '50.jpg', '75.jpg', '2-33.jpg', '2-67.jpg'], source: 'pixeldrain: a.mp4; pixeldrain: b.mp4', videos: 2, error: null, stopHosts: [] });
+    expect(r).toMatchObject({ files: ['25.jpg', '50.jpg', '75.jpg', '2-33.jpg', '2-67.jpg'], source: 'forum: a.mp4; forum: b.mp4', videos: 2, error: null, stopHosts: [] });
     expect(f.seeks).toEqual([25, 50, 75, 33, 67]);
     expect(fs.readdirSync(dir).sort()).toEqual(['2-33.jpg', '2-67.jpg', '25.jpg', '50.jpg', '75.jpg']);
     const four = await postFrames({ id: 2, scenes: [pd('a'), pd('b'), pd('c'), pd('d')] }, tempDir(), fakes());
@@ -797,12 +796,12 @@ describe('frames spread over a post\'s videos (fake runner)', () => {
   it('a video that can\'t be read: the others give more, so the post still has five', async () => {
     const f = fakes(['b']);
     const r = await postFrames({ id: 1, scenes: [pd('a'), pd('b')] }, tempDir(), f);
-    expect(r).toMatchObject({ files: ['10.jpg', '25.jpg', '50.jpg', '75.jpg', '90.jpg'], videos: 2, error: 'pixeldrain: HTTP 404' });
+    expect(r).toMatchObject({ files: ['10.jpg', '25.jpg', '50.jpg', '75.jpg', '90.jpg'], videos: 2, error: 'forum: HTTP 404' });
     expect(f.seeks).toEqual([25, 50, 75, 10, 90]);
     const first = await postFrames({ id: 1, scenes: [pd('a'), pd('b'), pd('c')] }, tempDir(), fakes(['a', 'c']));
     expect(first.files).toEqual(['2-10.jpg', '2-33.jpg', '2-50.jpg', '2-67.jpg', '2-90.jpg']);
     // None can: the failure is the post's.
-    await expect(postFrames({ id: 1, scenes: [pd('a'), pd('b')] }, tempDir(), fakes(['a', 'b']))).rejects.toMatchObject({ reason: 'pixeldrain: HTTP 404', stopHosts: [] });
+    await expect(postFrames({ id: 1, scenes: [pd('a'), pd('b')] }, tempDir(), fakes(['a', 'b']))).rejects.toMatchObject({ reason: 'forum: HTTP 404', stopHosts: [] });
   });
 
   it('a post with the three frames of before gets only the two it lacks; what it has is not read again', async () => {
@@ -811,7 +810,7 @@ describe('frames spread over a post\'s videos (fake runner)', () => {
     for (const n of old) fs.writeFileSync(path.join(dir, n), 'old');
     const f = fakes();
     const r = await postFrames({ id: 1, scenes: [pd('a')] }, dir, f, { have: old });
-    expect(r).toMatchObject({ files: ['10.jpg', '25.jpg', '50.jpg', '75.jpg', '90.jpg'], source: 'pixeldrain: a.mp4', videos: 1, error: null });
+    expect(r).toMatchObject({ files: ['10.jpg', '25.jpg', '50.jpg', '75.jpg', '90.jpg'], source: 'forum: a.mp4', videos: 1, error: null });
     expect(f.seeks).toEqual([10, 90]);
     for (const n of old) expect(fs.readFileSync(path.join(dir, n), 'utf8')).toBe('old');
     // With its five, nothing is read.
@@ -834,7 +833,7 @@ describe('frames spread over a post\'s videos (fake runner)', () => {
     for (const n of ['25.jpg', '50.jpg', '75.jpg']) fs.writeFileSync(path.join(dir, n), 'old');
     const f = fakes();
     const r = await postFrames({ id: 1, scenes: [pd('a'), pd('b')] }, dir, f, { have: ['25.jpg', '50.jpg', '75.jpg'] });
-    expect(r).toMatchObject({ files: ['25.jpg', '50.jpg', '75.jpg', '2-33.jpg', '2-67.jpg'], source: 'pixeldrain: b.mp4', videos: 2 });
+    expect(r).toMatchObject({ files: ['25.jpg', '50.jpg', '75.jpg', '2-33.jpg', '2-67.jpg'], source: 'forum: b.mp4', videos: 2 });
     expect(f.seeks).toEqual([33, 67]);
     expect(fs.readFileSync(path.join(dir, '25.jpg'), 'utf8')).toBe('old');
   });
@@ -904,16 +903,16 @@ describe.skipIf(!hasFfmpeg)('real ffmpeg on a generated video', () => {
     return { width: p.width, height: p.height, rgb: [...px] };
   };
 
-  it('five frames of the left eye through the range proxy (pixeldrain fake)', async () => {
+  it('five frames of the left eye through the range proxy (forum fake)', async () => {
     const dir = path.join(work, 'pd');
     const log = [];
-    const c = { id: 7, vr: true, scenes: [{ video: { name: 'Scene_180_LR.mp4', host: 'pixeldrain', url: 'https://pixeldrain.com/api/file/abc?download' } }] };
+    const c = { id: 7, vr: true, scenes: [{ video: { name: 'Scene_180_LR.mp4', host: 'forum', url: 'https://discuss.eroscripts.com/uploads/abc.mp4' } }] };
     const r = await postFrames(c, dir, { fetch: fileFetch(video, { log }) });
     expect(r.files).toEqual(['10.jpg', '25.jpg', '50.jpg', '75.jpg', '90.jpg']);
-    expect(r.source).toBe('pixeldrain: Scene_180_LR.mp4');
+    expect(r.source).toBe('forum: Scene_180_LR.mp4');
     expect(r.bytes).toBeGreaterThan(0);
     expect(r.bytes).toBeLessThan(10 * fs.statSync(video).size);
-    expect(log.every((l) => l.url === 'https://pixeldrain.com/api/file/abc')).toBe(true);
+    expect(log.every((l) => l.url === 'https://discuss.eroscripts.com/uploads/abc.mp4')).toBe(true);
     for (const f of r.files) {
       const { width, height, rgb } = look(path.join(dir, f));
       expect([width, height]).toEqual([320, 240]);
