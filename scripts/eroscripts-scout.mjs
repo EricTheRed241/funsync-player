@@ -193,10 +193,10 @@ Frames (for the swipe deck's cards; free reads only):
                          plus the deck's bonus for new posts, the one closest to ${frames.MIN_PICTURES} pictures first at the same
                          score; at most N posts (default ${frames.DEFAULT_FRAME_POSTS}).
                          Hosts: forum, rule34video, pmvhaven, hanime1 and iwara (the direct file yt-dlp finds), gofile
-                         (the guest account), pixeldrain (a hotlink-protected file fails), MEGA (stops at its
+                         (the guest account), MEGA (stops at its
                          bandwidth limit), SexLikeReal's free trailer (never an account download), VRBangers' public
-                         scene stills; not Pornhub (HLS only) or archives. ffmpeg reads a few MB per frame
-                         (≤ ${Math.round(frames.MAX_POST_BYTES / 1048576)} MB a video); of MEGA and pixeldrain at most ${Math.round(frames.HOST_DAY_BYTES.mega / 1048576)} MB a day each, so the downloads keep
+                         scene stills; not Pornhub (HLS only), archives or pixeldrain (its free transfer is the downloads'). ffmpeg reads a few MB per frame
+                         (≤ ${Math.round(frames.MAX_POST_BYTES / 1048576)} MB a video); of MEGA at most ${Math.round(frames.HOST_DAY_BYTES.mega / 1048576)} MB a day, so the downloads keep
                          their free allowance (the rest waits for the next day).
                          Each post is recorded in <userData>/${frames.FRAMES_FILE} (only --frames writes it;
                          each run first takes in records left on the scan state and frames folders without one).

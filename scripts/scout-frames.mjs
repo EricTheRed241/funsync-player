@@ -13,14 +13,14 @@
 // lowest quality that still shows the scene), pmvhaven (the public mp4 its
 // API gives), hanime1 and iwara (the direct file yt-dlp finds, the lowest
 // quality that still shows the scene), gofile (the guest account's ranged
-// downloads), pixeldrain's file API (a 403 is its hotlink protection: the
-// post is marked failed, nothing else), MEGA (ranged megajs downloads; a
+// downloads), MEGA (ranged megajs downloads; a
 // bandwidth error stops MEGA for the run), the SexLikeReal scene's public
 // trailer encodings (never the account's full download, which uses up the
 // weekly quota) and VRBangers' public scene gallery (stills, no video: its
-// videos need the paid account). MEGA and pixeldrain give every address a
-// free allowance the downloads live on, so frames read at most
-// HOST_DAY_BYTES of each a day (kept in the frames file).
+// videos need the paid account). MEGA gives every address a free allowance
+// the downloads live on, so frames read at most HOST_DAY_BYTES of it a day
+// (kept in the frames file). pixeldrain is never read (user, 2026-12-18):
+// its 6 GB a day at full speed all go to the downloads.
 //
 // ffmpeg reads each video through a short-lived HTTP range proxy on
 // 127.0.0.1 (startRangeProxy), so every byte it takes is counted and capped
@@ -120,10 +120,10 @@ export const FRAME_TIMEOUT_MS = 60_000;
 /** Most bytes one video's frames may read from its host (index, its keyframes, a probe); the read stops there. */
 export const MAX_POST_BYTES = 96 * 1024 * 1024;
 /**
- * Most bytes a day frames read from a host whose free allowance the downloads need too (MEGA's transfer quota,
- * pixeldrain's ~6 GB a day before its CAPTCHA): the host is left for the next day once that much is read.
+ * Most bytes a day frames read from a host whose free allowance the downloads need too (MEGA's transfer
+ * quota): the host is left for the next day once that much is read.
  */
-export const HOST_DAY_BYTES = Object.freeze({ mega: 2 * 1024 ** 3, pixeldrain: 2 * 1024 ** 3 });
+export const HOST_DAY_BYTES = Object.freeze({ mega: 2 * 1024 ** 3 });
 /** A failed post, and one whose frames came out short, is tried again after this long. */
 export const FAILED_RETRY_MS = 7 * 24 * 3600 * 1000;
 /** An upload this many judged posts show is branding, not a preview (crates/scout-report deck.rs SHARED_IMAGE_POSTS). */
@@ -432,7 +432,7 @@ export function frameScene(c) {
 /**
  * Where the frames of a post's video come from (`sc`: one of frameScenes; default the first), free reads only
  * (FrameSource kinds):
- * - `http`: a forum attachment (`forum: true`, the session goes to the forum host only) or a pixeldrain file (`/api/file/<id>`);
+ * - `http`: a forum attachment (`forum: true`, the session goes to the forum host only);
  * - `rule34video`: the page is read again for a fresh player link;
  * - `pmvhaven`: the API is read again for the video's public mp4 (one quality);
  * - `ytdlp`: a hanime1 or iwara page, read again with yt-dlp for its direct files;
@@ -453,10 +453,8 @@ export function frameSource(c, sc = frameScene(c)) {
   };
   switch (v.host) {
     case 'forum': return { ...base, kind: 'http', url: v.url, forum: true };
-    case 'pixeldrain': {
-      const id = /\/api\/file\/([A-Za-z0-9]+)/.exec(v.url || '')?.[1];
-      return id ? { ...base, kind: 'http', url: `https://pixeldrain.com/api/file/${id}` } : { skip: 'pixeldrain' };
-    }
+    // Never read: its free daily transfer is the downloads' (past it every download crawls).
+    case 'pixeldrain': return { skip: 'pixeldrain' };
     case RULE34VIDEO_HOST: return { ...base, kind: 'rule34video', url: v.url };
     case PMVHAVEN_HOST: return { ...base, kind: 'pmvhaven', url: v.url, id: v.pmvhavenId || null };
     case HANIME1_HOST: case IWARA_HOST: return v.url ? { ...base, kind: 'ytdlp', url: v.url } : { skip: v.host };
@@ -844,9 +842,7 @@ export async function startRangeProxy({ size, open, maxBytes = MAX_POST_BYTES, c
   };
 }
 
-const httpStatusError = (host, status) => new FrameError(status === 403 && host === 'pixeldrain'
-  ? 'pixeldrain: HTTP 403 (hotlink protection; download it by hand)'
-  : `${host}: HTTP ${status}`);
+const httpStatusError = (host, status) => new FrameError(`${host}: HTTP ${status}`);
 
 /**
  * A file over HTTP read in ranges: the first request (`Range: bytes=0-0`, redirects followed by hand;
