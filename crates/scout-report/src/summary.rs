@@ -1,8 +1,8 @@
 //! The swipe page's status line and its scan jobs.
 //!
 //! - `GET /api/summary` ([`load`]): `{wanted, byHand, drive}`: the right swipes waiting for a
-//!   download run (the Downloads page's Waiting tab, crate::downloads), the pixeldrain files
-//!   to save by hand (`eroscripts-scout-hosts.json`'s `pixeldrain.captcha`, written by
+//!   download run (the Downloads page's Waiting tab, crate::downloads), those posts' pixeldrain
+//!   files to save by hand (`eroscripts-scout-hosts.json`'s `pixeldrain.captcha`, written by
 //!   `eroscripts:scout --fetch` when pixeldrain asks for a CAPTCHA) and the library drive
 //!   (crate::drive).
 //! - `GET /api/jobs` ([`jobs`]): the scan jobs that fill the deck's tabs ([`SCAN_JOBS`], from
@@ -43,21 +43,51 @@ pub struct Summary {
 }
 
 pub fn load(user_data: &Path) -> Summary {
+    let waiting = downloads::load(user_data).waiting;
     Summary {
-        wanted: downloads::load(user_data).waiting.len(),
-        by_hand: by_hand(user_data),
+        by_hand: by_hand(user_data, &waiting),
+        wanted: waiting.len(),
         drive: drive::status(user_data),
     }
 }
 
-/// The pixeldrain files in HOSTS_FILE's `pixeldrain.captcha` (an entry leaves once the file
-/// is downloaded); 0 without the file.
-pub fn by_hand(user_data: &Path) -> usize {
+/// The pixeldrain files to save by hand: HOSTS_FILE's `pixeldrain.captcha` entries (one leaves
+/// once the file is downloaded) that are a video of a post waiting to download (`waiting`: a
+/// right-swiped post, or a creators' post, on the EroScripts waiting list). A marked file of a
+/// post nobody wants isn't counted. 0 without the files.
+pub fn by_hand(user_data: &Path, waiting: &[downloads::Item]) -> usize {
     let hosts = report::read_json(user_data, HOSTS_FILE, &mut Vec::new());
-    hosts
+    let Some(captcha) = hosts
         .pointer("/pixeldrain/captcha")
         .and_then(Value::as_object)
-        .map_or(0, |m| m.len())
+        .filter(|m| !m.is_empty())
+    else {
+        return 0;
+    };
+    let topics: std::collections::HashSet<&str> = waiting
+        .iter()
+        .filter(|i| i.site == "eroscripts")
+        .map(|i| i.id.rsplit(':').next().unwrap_or(&i.id))
+        .collect();
+    let list = report::read_json(user_data, report::WAITING_FILE, &mut Vec::new());
+    let wanted: std::collections::HashSet<&str> = list
+        .get("candidates")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|c| {
+            c.get("id")
+                .is_some_and(|id| topics.contains(id.to_string().trim_matches('"')))
+        })
+        .filter_map(|c| c.get("scenes").and_then(Value::as_array))
+        .flatten()
+        .filter_map(|s| s.pointer("/video/url").and_then(Value::as_str))
+        .filter_map(crate::hosts::pixeldrain_id)
+        .collect();
+    captcha
+        .keys()
+        .filter(|id| wanted.contains(id.as_str()))
+        .count()
 }
 
 #[derive(Debug, Serialize)]
@@ -181,27 +211,35 @@ mod tests {
     }
 
     #[test]
-    fn counts_pixeldrain_files_to_save_by_hand() {
+    fn counts_the_wanted_posts_pixeldrain_files_to_save_by_hand() {
         let ud = user_data("by-hand");
-        assert_eq!(by_hand(&ud), 0);
+        let summary = || body(&route("GET", "/api/summary", b"", &ud));
+        assert_eq!(summary()["byHand"], 0);
+        // Three marked files: one of a right-swiped post, one of a post nobody swiped, one of no post.
         std::fs::write(
             ud.join(HOSTS_FILE),
-            json!({"mega": {"until": "2026-11-30T19:56:42.079Z"}}).to_string(),
-        )
-        .unwrap();
-        assert_eq!(by_hand(&ud), 0);
-        std::fs::write(
-            ud.join(HOSTS_FILE),
-            json!({"pixeldrain": {"captcha": {"abc": "2026-12-01T10:00:00Z", "def": "2026-12-01T11:00:00Z"}}})
+            json!({"mega": {"until": "2026-11-30T19:56:42.079Z"},
+                   "pixeldrain": {"captcha": {"abc": "2026-12-01T10:00:00Z", "def": "2026-12-01T11:00:00Z", "old": "2026-12-01T11:00:00Z"}}})
                 .to_string(),
         )
         .unwrap();
-        assert_eq!(by_hand(&ud), 2);
-        let r = route("GET", "/api/summary", b"", &ud);
-        assert_eq!(r.status, 200);
-        let v = body(&r);
-        assert_eq!(v["byHand"], 2);
-        assert_eq!(v["wanted"], 0);
+        std::fs::write(
+            ud.join(report::WAITING_FILE),
+            json!({"candidates": [
+            {"id": 1, "scenes": [{"video": {"name": "a.mp4", "host": "pixeldrain", "url": "https://pixeldrain.com/api/file/abc?download"}}]},
+            {"id": 2, "scenes": [{"video": {"name": "d.mp4", "host": "pixeldrain", "url": "https://pixeldrain.com/api/file/def?download"}}]}]})
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(summary()["byHand"], 0);
+        std::fs::write(
+            ud.join(crate::swipes::EROSCRIPTS.file),
+            json!({"version": 1, "swipes": {"1": {"dir": "right", "at": "2026-12-01T00:00:00.000Z"}}}).to_string(),
+        )
+        .unwrap();
+        let v = summary();
+        assert_eq!(v["byHand"], 1);
+        assert_eq!(v["wanted"], 1);
         assert!(v["drive"].is_object());
     }
 
