@@ -1,4 +1,4 @@
-//! What never comes in, for the Rust scouts (`vrb-scout`, `pmvhaven-scout`):
+//! What never comes in, for the Rust scouts (`pmvhaven-scout`):
 //! the `screening` values of content-preferences.json, applied the way the JS
 //! scouts apply EXCLUDED_TEXT, BLOCKED_CREATORS, BLOCKED_TAGS, BLOCKED_TITLE,
 //! FURRY_TAGS, SFW_TAGS and MIN_VIDEO_MS (shared/content-preferences.js).

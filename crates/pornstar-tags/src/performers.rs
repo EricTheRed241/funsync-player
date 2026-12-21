@@ -1,5 +1,5 @@
 //! The performers a run looks for: the listed ones (preferences) plus those
-//! the VRBangers scout named in its scene folders
+//! the library's VRBangers scene folders name
 //! (`<Performers> - <Title> (VRBangers)[_180x180_3dh]`).
 
 use crate::prefs::Listed;
@@ -40,7 +40,7 @@ impl Performer {
     }
 }
 
-/// The performers of a VRBangers scout scene folder: the part before the
+/// The performers of a VRBangers scene folder: the part before the
 /// first ` - `, split on `,`, `&` and ` and `. Empty for any other folder.
 pub fn vrbangers_performers(folder: &str) -> Vec<String> {
     const MARK: &str = " (vrbangers)";

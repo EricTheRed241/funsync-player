@@ -30,15 +30,16 @@ needs the PIN.
 
 The deck deals one card at a time, loosely
 highest score first, from every source: the EroScripts waiting posts not in the
-library, and the scenes of slr-scout.json (npm run slr:scout), vrb-scout.json
-(VRBangers and VRConk, npm run vrb:scout), pmvhaven-scout.json (npm run pmvhaven:scout)
-and faptap-scout.json (npm run faptap:scout) not downloaded (fetchedAt) and not in the
-library (inLibrary). Four tabs pick the stack: SLR (everything that downloads from
-SexLikeReal, so costs the account's quota: SLR scenes, posts and creator posts whose video
-is on SLR), Twist (default: posts and scenes whose script has a hand-made twist, the one
-axis besides stroke the device plays), VR (the rest that's VR, other hand-made axes and
-archives not unpacked yet included) and Flat (the rest); no other tab shows SLR videos. A
-scene a waiting post brings (the same SLR scene id, or the same VRBangers page) only shows
+library, and the scenes of slr-scout.json (npm run slr:scout), pmvhaven-scout.json
+(npm run pmvhaven:scout) and faptap-scout.json (npm run faptap:scout) not downloaded
+(fetchedAt) and not in the library (inLibrary). A post whose only video is on vrbangers.com
+has nothing to download and isn't dealt; one with a free link too (MEGA, pixeldrain, …)
+comes with that video. Three tabs pick the stack: Twist (default: posts and scenes whose
+script has a hand-made twist, the one axis besides stroke the device plays), VR (the rest
+that's VR, other hand-made axes and archives not unpacked yet included, and everything that
+downloads from SexLikeReal, so costs the account's quota: SLR scenes, posts and creator
+posts whose video is on SLR, whatever their axes) and Flat (the rest); Twist and Flat never
+show SLR videos. A scene a waiting post brings (the same SLR scene id) only shows
 as the post: its script is free. Cards go by score plus a bonus for being new
 (swipeDeck.recency in shared/content-preferences.json: up to 8 points for a post or scene
 dated today, halving every 120 days), so the best and the newest come first. Each deal
@@ -61,17 +62,18 @@ next download of that source's scout takes it (EroScripts: npm run eroscripts:sc
 hidden from the deck only. Skip (up) puts the card back a few cards later, saving
 nothing. Undo forgets the swipe or skip, on any tab. Swipes go to the source's own file,
 by the site's id (atomically; the previous copy is kept as .bak):
-eroscripts-scout-swipes.json, slr-scout-swipes.json, vrb-scout-swipes.json,
+eroscripts-scout-swipes.json, slr-scout-swipes.json,
 pmvhaven-scout-swipes.json and faptap-scout-swipes.json. Besides them the CLI writes
-only the job runner's start requests (Scan now, below). The SLR tab also shows the SLR
+only the job runner's start requests (Scan now, below). The VR tab also shows the SLR
 account's download quota slr:scout last read: videos left in the 7-day window,
-hand-crafted and AI scripts left this month.
+hand-crafted and AI scripts left this month; an SLR scene's card says where its script
+comes from (EroScripts, SLR hand-crafted, SLR AI).
 
 Under the tabs a bar shows the library drive's free space in GB and percent (df on the
 library sources in config.json; with sources on several drives, the one with the smallest
 share free), with a mark where swiping stops and one where the warning starts.
 Below disk.minFreePercent (5%) of the drive free (shared/content-preferences.json) it counts
-as full: Twist, VR, Flat and SLR take no swipes (the page turns them off, the swipe routes
+as full: Twist, VR and Flat take no swipes (the page turns them off, the swipe routes
 answer 507) until space is freed; skip, undo and the Free space tab still work. Below
 disk.warnFreePercent (10%) it is low (a warning). The bar rereads /api/drive every minute.
 
@@ -80,8 +82,8 @@ download run (the Downloads page's Waiting tab), how many pixeldrain files wait 
 saved by hand (eroscripts-scout-hosts.json's pixeldrain.captcha) and the drive's free
 share, amber when low, red when full; it links to the Downloads page. On a phone (600 px
 and narrower) the drive bar and Last scanned fold into it; a tap on its drive part opens
-them. An empty Twist, VR, Flat or SLR tab lists the scan jobs that bring its cards
-(deploy/jobs.json: eroscripts-scout, vrb-scout, pmvhaven-scout, faptap-scout, creators,
+them. An empty Twist, VR or Flat tab lists the scan jobs that bring its cards
+(deploy/jobs.json: eroscripts-scout, pmvhaven-scout, faptap-scout, creators,
 slr-downloads, and deck-frames, whose frames bring in the cards waiting for pictures; /api/jobs) with their next run and a Scan now button, which asks the job
 runner's scheduler to run it now (POST /api/jobs/start {job}, as npm run jobs -- start
 <job> does; scan jobs only).

@@ -108,8 +108,8 @@ struct Inputs {
     state: Option<Slot<Value>>,
     waiting: Option<Slot<Value>>,
     post_swipes: Option<Slot<Swipes>>,
-    scenes: [Option<Slot<Value>>; 4],
-    scene_swipes: [Option<Slot<Swipes>>; 4],
+    scenes: [Option<Slot<Value>>; scenes::Source::ALL.len()],
+    scene_swipes: [Option<Slot<Swipes>>; scenes::Source::ALL.len()],
     creators: Option<Slot<Creators>>,
     frames: Option<Slot<Value>>,
     hosts: Option<Slot<Hosts>>,
@@ -148,7 +148,9 @@ pub fn snapshot(user_data: &Path, stack: Stack) -> Snapshot {
     let i = &mut *guard;
     let lib = library(user_data);
     let state = json_slot(&mut i.state, user_data, report::STATE_FILE);
-    let waiting = json_slot(&mut i.waiting, user_data, report::WAITING_FILE);
+    let waiting = fresh(&mut i.waiting, user_data, &[report::WAITING_FILE], |p| {
+        report::read_waiting(user_data, p)
+    });
     let post_swipes = swipes_slot(&mut i.post_swipes, user_data, crate::swipes::EROSCRIPTS);
     let mut problems: Vec<String> = [&state.problems, &waiting.problems, &lib.config_problems]
         .into_iter()
@@ -239,10 +241,10 @@ pub fn snapshot(user_data: &Path, stack: Stack) -> Snapshot {
     }
 }
 
-/// Read every input and build the four download tabs' decks, so the first request finds them
+/// Read every input and build the three download tabs' decks, so the first request finds them
 /// ready (the server does this on its own thread as it starts).
 pub fn warm(user_data: &Path) {
-    for stack in [Stack::Twist, Stack::Vr, Stack::Flat, Stack::Slr] {
+    for stack in [Stack::Twist, Stack::Vr, Stack::Flat] {
         snapshot(user_data, stack);
     }
 }

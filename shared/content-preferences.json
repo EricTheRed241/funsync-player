@@ -116,9 +116,6 @@
     "bonuses": { "handmadeScript": 4, "pmv": 2, "compilation": 2 },
     "popularityPer": 1500
   },
-  "vrbScout": {
-    "popularityPer": { "vrbangers": 30000, "vrconk": 2500 }
-  },
   "pmvhavenScout": {
     "popularityPer": 375,
     "pmvWords": ["pmv", "hmv", "cock hero", "cockhero", "fap hero", "faphero", "fm hero"],

@@ -486,7 +486,10 @@ mod tests {
                     "1": {"dir": "right", "at": iso}, "2": {"dir": "left", "at": iso},
                     "3": {"dir": "left", "at": iso}, "4": {"dir": "right", "at": old}}}),
                 ),
-                ("vrb", json!({"swipes": {"x": {"dir": "left", "at": old}}})),
+                (
+                    "pmvhaven",
+                    json!({"swipes": {"x": {"dir": "left", "at": old}}}),
+                ),
                 (
                     "creators",
                     json!({"creators": {"c": {"choice": "yes", "at": iso}},

@@ -1,16 +1,18 @@
 //! The swipe deck: its tabs (Stack), each mixing every source. Its cards are the EroScripts
 //! waiting list's posts with no video in the library and no swipe yet, and the site scouts'
-//! scenes (crate::scenes: SexLikeReal, VRBangers / VRConk, PMVHaven, FapTap) not downloaded,
-//! not in the library, not swiped and not a video a waiting post brings (the post wins: its
-//! script is free), and the yes creators' posts no other card shows (crate::creators). A
-//! card's tab: a hand-made twist (`names_twist`: one of a post's `scenes[].axes`, a scene's
-//! `script.axes`) → Twist, else VR or Flat by its `vr`, whatever other axes its script has.
+//! scenes (crate::scenes: SexLikeReal, PMVHaven, FapTap) not downloaded, not in the library,
+//! not swiped and not a video a waiting post brings (the post wins: its script is free), and
+//! the yes creators' posts no other card shows (crate::creators). A
+//! card's tab: whatever downloads from SexLikeReal (an SLR scene, a post whose video is on
+//! SLR) → VR, with the account's quota shown there; else a hand-made twist (`names_twist`:
+//! one of a post's `scenes[].axes`, a scene's `script.axes`) → Twist, else VR or Flat by its
+//! `vr`, whatever other axes its script has.
 //!
 //! Ordered by score plus a recency bonus (`swipeDeck.recency` in the shared preferences: newest
 //! posts and scenes up to `maxBonus` points, halving every `halfLifeDays` of age, by a post's
 //! creation date or a scene's release date), so the best and the newest come first; with a
 //! `seed`, each card on a swipe tab is shifted by up to JITTER either way, so the order wanders a
-//! little. Every swipe tab (Twist, VR, Flat, SLR) deals the last DECK_YEARS year(s) first
+//! little. Every swipe tab (Twist, VR, Flat) deals the last DECK_YEARS year(s) first
 //! and, while that window holds fewer than DECK_MIN cards, goes on with the best of the older
 //! ones, so a tab has DECK_MIN cards to deal as long as it holds that many. A request that
 //! names its window (`years`) gets exactly that window; the deck says what an older window
@@ -51,12 +53,12 @@ pub const DEFAULT_LIMIT: usize = 20;
 pub const MAX_LIMIT: usize = 100;
 /// Most cards one deck request may leave out (`exclude`: the cards the page holds).
 pub const MAX_EXCLUDE: usize = 1000;
-/// Score points a seeded deal moves each card of a swipe tab (Twist, VR, Flat, SLR) by, at
+/// Score points a seeded deal moves each card of a swipe tab (Twist, VR, Flat) by, at
 /// most, either way (user, 2026-12-02: "max jitter of 2 everywhere"; Free space and
 /// Duplicates aren't shuffled).
 pub const JITTER: f64 = 2.0;
-/// Years back the swipe tabs (Twist, VR, Flat, SLR) deal first (`years`; user, 2026-11-26 for
-/// Flat; every tab since 2026-12-02: "most recent posts first" on VR and SLR too).
+/// Years back the swipe tabs (Twist, VR, Flat) deal first (`years`; user, 2026-11-26 for
+/// Flat; every tab since 2026-12-02: "most recent posts first").
 pub const DECK_YEARS: u32 = 1;
 /// Cards a swipe tab has to deal whenever it holds that many: a default window with fewer goes
 /// on with older cards, in deck order, until the deal holds this many or the tab has no more
@@ -68,7 +70,7 @@ pub const MAX_YEARS: u32 = 100;
 const DAYS_PER_YEAR: i64 = 365;
 /// Images per card.
 pub const MAX_IMAGES: usize = 5;
-/// Pictures a card needs before a swipe tab (Twist, VR, Flat, SLR) deals it: the ones that
+/// Pictures a card needs before a swipe tab (Twist, VR, Flat) deals it: the ones that
 /// pass the picture checks (crate::picture_checks), whatever they come from (user,
 /// 2026-12-14: "lots of cards with only one still"). scripts/scout-frames.mjs MIN_PICTURES
 /// and crates/slr-scout frames.rs take enough frames for a card to get there by them alone.
@@ -94,18 +96,18 @@ pub fn names_twist(axes: Option<&Value>) -> bool {
 }
 
 /// Which cards a deck request deals: anything whose video comes from SexLikeReal (an SLR
-/// scene, a post whose video is on SLR) → Slr, since those downloads cost the account's
-/// quota; else scripts with a hand-made twist (posts and scenes alike) → Twist, else VR, else
-/// flat. `Free` is the Free space tab: library videos to delete (crate::free_space); `Dupes`
-/// the Duplicates tab: pairs of library videos (crate::duplicates). Neither is ever a post or
-/// scene, so `build` deals them nothing.
+/// scene, a post whose video is on SLR) → Vr, whatever its axes (SLR is a VR site; those
+/// downloads cost the account's quota, which the VR tab shows, user 2026-12-21: "combine the
+/// SLR and VR tabs"); else scripts with a hand-made twist (posts and scenes alike) → Twist,
+/// else VR, else flat. `Free` is the Free space tab: library videos to delete
+/// (crate::free_space); `Dupes` the Duplicates tab: pairs of library videos
+/// (crate::duplicates). Neither is ever a post or scene, so `build` deals them nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Stack {
     #[default]
     Twist,
     Vr,
     Flat,
-    Slr,
     Free,
     Dupes,
 }
@@ -116,7 +118,6 @@ impl Stack {
             "twist" => Some(Stack::Twist),
             "vr" => Some(Stack::Vr),
             "flat" => Some(Stack::Flat),
-            "slr" => Some(Stack::Slr),
             "free" => Some(Stack::Free),
             "dupes" => Some(Stack::Dupes),
             _ => None,
@@ -126,15 +127,16 @@ impl Stack {
     /// Most score points a seeded deal of this stack moves a card, either way.
     fn jitter(self) -> f64 {
         match self {
-            Stack::Twist | Stack::Vr | Stack::Flat | Stack::Slr => JITTER,
+            Stack::Twist | Stack::Vr | Stack::Flat => JITTER,
             Stack::Free | Stack::Dupes => 0.0,
         }
     }
 
-    /// The tab a card goes to: SLR first (quota), then a hand-made twist, then VR or flat.
+    /// The tab a card goes to: a video on SLR is VR whatever else it is, then a hand-made
+    /// twist, then VR or flat.
     pub fn of(slr: bool, twist: bool, vr: bool) -> Stack {
         if slr {
-            Stack::Slr
+            Stack::Vr
         } else if twist {
             Stack::Twist
         } else if vr {
@@ -346,8 +348,8 @@ impl DeckCard {
         }
     }
 
-    /// Ties in score: posts first, then SLR, VRBangers, PMVHaven, FapTap; within a source
-    /// the newest (highest) id first.
+    /// Ties in score: posts first, then SLR, PMVHaven, FapTap; within a source the newest
+    /// (highest) id first.
     fn tie(&self, other: &DeckCard) -> Ordering {
         let rank =
             |s: &SceneCard| scenes::Source::parse(s.source).map_or(usize::MAX, |src| src as usize);
@@ -676,11 +678,8 @@ impl Deck {
         // The cards older than the years window.
         let mut late: Vec<usize> = Vec::new();
         let (mut remaining, mut years_used, mut older) = (self.remaining, self.years, None);
-        let default_years = matches!(
-            deal.stack,
-            Stack::Twist | Stack::Vr | Stack::Flat | Stack::Slr
-        )
-        .then_some(DECK_YEARS);
+        let default_years =
+            matches!(deal.stack, Stack::Twist | Stack::Vr | Stack::Flat).then_some(DECK_YEARS);
         let window = ages
             .as_ref()
             .zip(deal.years.or(default_years).filter(|y| *y > 0));
@@ -812,7 +811,7 @@ pub fn handmade_twist(cand: &Value) -> bool {
     cand_scenes(cand).iter().any(|s| names_twist(s.get("axes")))
 }
 
-/// A waiting post's tab: its video on SexLikeReal (a scene's `video.host` "slr") → Slr,
+/// A waiting post's tab: its video on SexLikeReal (a scene's `video.host` "slr") → VR,
 /// else a hand-made twist (`handmade_twist`) → Twist, else VR or Flat by `vr` (other
 /// hand-made axes and packed archives, whose axes aren't known, too).
 pub fn post_stack(cand: &Value) -> Stack {
@@ -854,7 +853,7 @@ pub fn build(f: &Files, stack: Stack) -> Deck {
         generated_at.insert(source.name(), str_of(file, "generatedAt"));
         for (id, scene) in scenes::scenes(*source, file) {
             if scenes::is_done(scene)
-                || covered.covers(*source, &id, scene)
+                || covered.covers(*source, &id)
                 || scenes::stack_of(*source, scene) != stack
             {
                 continue;
@@ -1048,7 +1047,7 @@ pub enum Origin {
     Post,
     /// A reply in the post's topic.
     Reply,
-    /// The site's own still of a scene (SLR, VRBangers, PMVHaven, FapTap).
+    /// The site's own still of a scene (SLR, PMVHaven, FapTap).
     Scene,
     /// A creator's picture (crate::creators::Person).
     Creator,
@@ -1233,9 +1232,8 @@ mod tests {
                         {"video": {"host": "slr", "slrSceneId": "51207", "url": "http://insecure/x"}}]},
             {"id": 19, "title": "SLR in library", "score": 9.0, "vr": true,
              "scenes": [{"video": {"host": "slr", "slrSceneId": 70000}}]},
-            {"id": 20, "title": "VRBangers post", "score": 4.0, "vr": true,
-             "scenes": [{"axes": [], "video": {"host": "vrbangers", "slug": "full-body-massage",
-                         "url": "https://vrbangers.com/video/full-body-massage/"}}]}
+            {"id": 20, "title": "VR post", "score": 4.0, "vr": true,
+             "scenes": [{"axes": [], "video": {"host": "MEGA"}}]}
         ]})
     }
 
@@ -1264,25 +1262,18 @@ mod tests {
         ]})
     }
 
-    /// vrb-scout.json: a1 comes with post 20 (same slug), a2 has a hand-made twist, a3 is in the
-    /// library, a5 hidden.
-    fn vrb() -> Value {
-        json!({"version": 1, "generatedAt": "2026-11-17T18:00:00.000Z", "scenes": [
-            {"id": "a1", "site": "vrbangers", "url": "https://vrbangers.com/video/full-body-massage/", "score": 70, "vr": true},
-            {"id": "a2", "site": "vrconk", "url": "https://vrconk.com/video/two/", "score": 7, "vr": true,
-             "script": {"url": "https://x/a2.funscript", "axes": ["twist"]}},
-            {"id": "a3", "site": "vrbangers", "url": "https://vrbangers.com/video/three/", "score": 60, "vr": true, "inLibrary": true},
-            {"id": "a4", "site": "vrbangers", "url": "https://vrbangers.com/video/four/", "score": 2, "vr": true,
-             "script": {"axes": []}},
-            {"id": "a5", "site": "vrbangers", "url": "https://vrbangers.com/video/five/", "score": 60, "vr": true}
-        ]})
-    }
-
+    /// pmvhaven-scout.json: p3 is downloaded, p4 has a hand-made twist, p5 is in the library,
+    /// p6 hidden.
     fn pmvhaven() -> Value {
         json!({"version": 1, "scenes": [
             {"id": "p1", "site": "pmvhaven", "score": 3, "vr": false, "pmv": true},
             {"id": "p2", "site": "pmvhaven", "score": 1, "vr": true},
-            {"id": "p3", "site": "pmvhaven", "score": 40, "vr": false, "fetchedAt": "2026-11-17T00:00:00.000Z"}
+            {"id": "p3", "site": "pmvhaven", "score": 40, "vr": false, "fetchedAt": "2026-11-17T00:00:00.000Z"},
+            {"id": "p4", "site": "pmvhaven", "score": 7, "vr": true,
+             "script": {"url": "https://x/p4.funscript", "axes": ["twist"]}},
+            {"id": "p5", "site": "pmvhaven", "score": 60, "vr": true, "inLibrary": true},
+            {"id": "p6", "site": "pmvhaven", "score": 60, "vr": true},
+            {"id": "p7", "site": "pmvhaven", "score": 2, "vr": true, "script": {"axes": []}}
         ]})
     }
 
@@ -1331,11 +1322,10 @@ mod tests {
                         ("901", Dir::Right),
                     ]),
                 ),
-                (Source::Vrb, vrb().into(), swipes(&[("a5", Dir::Left)])),
                 (
                     Source::Pmvhaven,
                     pmvhaven().into(),
-                    swipes(&[("p3", Dir::Right)]),
+                    swipes(&[("p3", Dir::Right), ("p6", Dir::Left)]),
                 ),
                 (
                     Source::Faptap,
@@ -1370,22 +1360,26 @@ mod tests {
 
     #[test]
     fn every_source_lands_in_its_tab_best_first() {
-        // SLR: whatever downloads from SexLikeReal, whatever its axes or VR: post 17 (a twist,
-        // its video on SLR) and the SLR scene; post 18 (swiped right) and 902 are its wanted.
-        let d = build(&files(), Stack::Slr);
-        assert_eq!(keys(&d), ["eroscripts:17", "slr:900"]);
-        assert_eq!((d.remaining, d.wanted), (2, 2));
         // Twist: posts and scenes with a hand-made twist, none of them on SLR.
         let d = build(&files(), Stack::Twist);
-        assert_eq!(keys(&d), ["vrb:a2", "eroscripts:10"]);
+        assert_eq!(keys(&d), ["pmvhaven:p4", "eroscripts:10"]);
         assert_eq!((d.remaining, d.wanted), (2, 0));
-        // VR: single-axis VR posts and VR scenes of every source but SLR.
+        // VR: single-axis VR posts and VR scenes, and whatever downloads from SexLikeReal,
+        // whatever its axes or VR: post 17 (a twist, its video on SLR) and the SLR scene, each
+        // once, by score among the rest; post 18 (swiped right) and SLR 902 are wanted.
         let d = build(&files(), Stack::Vr);
         assert_eq!(
             keys(&d),
-            ["faptap:f2", "eroscripts:20", "vrb:a4", "pmvhaven:p2"]
+            [
+                "eroscripts:17",
+                "faptap:f2",
+                "slr:900",
+                "eroscripts:20",
+                "pmvhaven:p7",
+                "pmvhaven:p2"
+            ]
         );
-        assert_eq!((d.remaining, d.wanted), (4, 0));
+        assert_eq!((d.remaining, d.wanted), (6, 2));
         // Flat: the rest; a topic and a FapTap video may share an id.
         let d = build(&files(), Stack::Flat);
         assert_eq!(
@@ -1404,8 +1398,8 @@ mod tests {
         assert_eq!(d.last_scan_at.as_deref(), Some("2026-11-17T00:00:00.000Z"));
         assert_eq!(
             serde_json::to_value(&d.generated_at).unwrap(),
-            json!({"slr": "2026-11-16T00:00:00.000Z", "vrb": "2026-11-17T18:00:00.000Z",
-                   "pmvhaven": null, "faptap": "2026-11-15T00:00:00.000Z"})
+            json!({"slr": "2026-11-16T00:00:00.000Z", "pmvhaven": null,
+                   "faptap": "2026-11-15T00:00:00.000Z"})
         );
         // The SLR quota rides along on every tab (the page shows it on SLR).
         assert_eq!(d.quota["videos"]["remaining"], 30);
@@ -1414,35 +1408,36 @@ mod tests {
 
     #[test]
     fn a_waiting_post_wins_over_its_scene() {
-        // SLR 66249 and 51207 come with posts 17 and 18, VRBangers a1 with post 20 (same slug):
-        // in no tab, whatever their swipes.
-        for stack in [Stack::Twist, Stack::Vr, Stack::Flat, Stack::Slr] {
+        // SLR 66249 and 51207 come with posts 17 and 18: in no tab, whatever their swipes.
+        for stack in STACKS {
             let k = keys(&build(&files(), stack));
-            for gone in ["slr:66249", "slr:51207", "vrb:a1"] {
+            for gone in ["slr:66249", "slr:51207"] {
                 assert!(!k.contains(&gone.to_string()), "{stack:?} {gone}");
             }
         }
         // Without the posts they stand on their own.
         let mut f = files();
         f.waiting = json!({"candidates": []}).into();
-        assert_eq!(&keys(&build(&f, Stack::Slr))[..2], ["slr:51207", "slr:900"]);
-        assert_eq!(keys(&build(&f, Stack::Vr))[0], "vrb:a1");
+        assert_eq!(
+            &keys(&build(&f, Stack::Vr))[..3],
+            ["slr:51207", "faptap:f2", "slr:900"]
+        );
         // 66249's right swipe counts once no post brings it.
-        assert_eq!(build(&f, Stack::Slr).wanted, 2);
+        assert_eq!(build(&f, Stack::Vr).wanted, 2);
     }
 
     #[test]
     fn fetched_in_library_and_swiped_scenes_stay_hidden() {
-        let all: Vec<String> = [Stack::Twist, Stack::Vr, Stack::Flat, Stack::Slr]
+        let all: Vec<String> = STACKS
             .into_iter()
             .flat_map(|s| keys(&build(&files(), s)))
             .collect();
         for gone in [
             "slr:901",
             "slr:902",
-            "vrb:a3",
-            "vrb:a5",
             "pmvhaven:p3",
+            "pmvhaven:p5",
+            "pmvhaven:p6",
             "faptap:f3",
         ] {
             assert!(!all.contains(&gone.to_string()), "{gone}");
@@ -1451,13 +1446,13 @@ mod tests {
         let mut f = files();
         f.post_swipes = swipes(&[("12", Dir::Left)]);
         assert!(keys(&build(&f, Stack::Flat)).contains(&"faptap:12".to_string()));
-        f.scenes[3].2 = swipes(&[("11", Dir::Left)]);
+        f.scenes[2].2 = swipes(&[("11", Dir::Left)]);
         assert!(keys(&build(&f, Stack::Flat)).contains(&"eroscripts:11".to_string()));
     }
 
     #[test]
     fn posts_on_slr_keep_their_video_link() {
-        let d = build(&files(), Stack::Slr);
+        let d = build(&files(), Stack::Vr);
         let c = serde_json::to_value(&d.cards[0]).unwrap();
         assert_eq!(
             (c["source"].as_str(), c["id"].as_u64()),
@@ -1471,7 +1466,7 @@ mod tests {
         // Only https links.
         let mut f = files();
         f.post_swipes = Arc::default();
-        let d = build(&f, Stack::Slr);
+        let d = build(&f, Stack::Vr);
         assert_eq!(
             post(&d, 18).slr_video,
             Some(SlrVideo {
@@ -1480,8 +1475,8 @@ mod tests {
             })
         );
         // A scene card: its id a string, its source where the swipe goes.
-        let d = build(&files(), Stack::Slr);
-        let c = serde_json::to_value(&d.cards[1]).unwrap();
+        let d = build(&files(), Stack::Vr);
+        let c = serde_json::to_value(&d.cards[2]).unwrap();
         assert_eq!(
             (c["source"].as_str(), c["id"].as_str(), c.get("slrVideo")),
             (Some("slr"), Some("900"), None)
@@ -1489,15 +1484,16 @@ mod tests {
     }
 
     #[test]
-    fn posts_go_by_slr_then_twist_then_vr() {
+    fn posts_on_slr_are_vr_and_the_rest_go_by_twist_then_vr() {
         let on_slr =
             json!([{"axes": ["twist"], "video": {"host": "MEGA"}}, {"video": {"host": "slr"}}]);
         let twist = json!([{"axes": []}, {"axes": ["roll", "twist"]}]);
         let other = json!([{"axes": ["roll", "pitch"]}, {"axes": ["surge", "sway"]}]);
         let packed = json!([{"packed": true, "axes": []}]);
         for (cand, stack) in [
-            (json!({"vr": true, "scenes": on_slr}), Stack::Slr),
-            (json!({"scenes": on_slr}), Stack::Slr),
+            // A video on SLR: VR, whatever its axes or `vr`.
+            (json!({"vr": true, "scenes": on_slr}), Stack::Vr),
+            (json!({"scenes": on_slr}), Stack::Vr),
             (json!({"vr": true, "scenes": twist}), Stack::Twist),
             (json!({"scenes": twist}), Stack::Twist),
             // Other hand-made axes are like none: VR or Flat by `vr`.
@@ -1741,7 +1737,6 @@ mod tests {
                 match deal.stack {
                     Stack::Twist => c["scenes"] = json!([{"axes": ["twist"]}]),
                     Stack::Vr => c["vr"] = json!(true),
-                    Stack::Slr => c["scenes"] = json!([{"video": {"host": "slr"}}]),
                     Stack::Flat | Stack::Free | Stack::Dupes => {}
                 }
                 c
@@ -1754,7 +1749,7 @@ mod tests {
         build(&f, deal.stack).dealt(deal)
     }
 
-    const STACKS: [Stack; 4] = [Stack::Twist, Stack::Vr, Stack::Flat, Stack::Slr];
+    const STACKS: [Stack; 3] = [Stack::Twist, Stack::Vr, Stack::Flat];
 
     #[test]
     fn jitter_stays_within_bounds_and_repeats_per_seed() {
@@ -1817,7 +1812,7 @@ mod tests {
     fn excludes_by_source_and_id_and_mixes_sources_when_seeded() {
         // eroscripts:11 isn't faptap:11.
         let mut f = files();
-        f.scenes[3].1 = json!({"candidates": [{"id": 11, "score": 5.0}]}).into();
+        f.scenes[2].1 = json!({"candidates": [{"id": 11, "score": 5.0}]}).into();
         let d = build(&f, Stack::Flat).dealt(&Deal {
             exclude: HashSet::from(["eroscripts:11".to_string(), "pmvhaven:p1".to_string()]),
             stack: Stack::Flat,
@@ -1834,7 +1829,14 @@ mod tests {
         sort(&mut tie.cards, |_| 1.0);
         assert_eq!(
             keys(&tie),
-            ["eroscripts:20", "vrb:a4", "pmvhaven:p2", "faptap:f2"]
+            [
+                "eroscripts:20",
+                "eroscripts:17",
+                "slr:900",
+                "pmvhaven:p7",
+                "pmvhaven:p2",
+                "faptap:f2"
+            ]
         );
         // The jitter: a card only passes ones within 2 × JITTER points, and
         // some seed reorders the sources.
@@ -1866,9 +1868,8 @@ mod tests {
         assert_eq!(Stack::parse("twist"), Some(Stack::Twist));
         assert_eq!(Stack::parse("vr"), Some(Stack::Vr));
         assert_eq!(Stack::parse("flat"), Some(Stack::Flat));
-        assert_eq!(Stack::parse("slr"), Some(Stack::Slr));
-        // `multi` was the Twist tab's name until 2026-12-12.
-        for bad in ["multi", "single", "SLR", "Twist", "VR", "both", ""] {
+        // `multi` was the Twist tab's name until 2026-12-12; SLR's cards are on VR.
+        for bad in ["multi", "single", "slr", "SLR", "Twist", "VR", "both", ""] {
             assert_eq!(Stack::parse(bad), None, "{bad}");
         }
         assert_eq!(Stack::default(), Stack::Twist);
@@ -1964,9 +1965,9 @@ mod tests {
 
         std::fs::write(dir.join(report::WAITING_FILE), waiting().to_string()).unwrap();
         std::fs::write(dir.join(report::STATE_FILE), state().to_string()).unwrap();
-        let mut scenes = vrb();
-        scenes["scenes"][1]["images"] = json!(four("https://v/a2"));
-        std::fs::write(dir.join(Source::Vrb.file()), scenes.to_string()).unwrap();
+        let mut scenes = pmvhaven();
+        scenes["scenes"][3]["images"] = json!(four("https://v/p4"));
+        std::fs::write(dir.join(Source::Pmvhaven.file()), scenes.to_string()).unwrap();
         let d = load(
             &dir,
             &Deal {
@@ -1974,15 +1975,15 @@ mod tests {
                 ..Deal::default()
             },
         );
-        // The default Twist tab: post 10 and scene a2 (post 17 is on SLR), both dealt.
+        // The default Twist tab: post 10 and scene p4 (post 17 is on SLR), both dealt.
         assert_eq!((d.remaining, d.waiting_pictures), (2, 0));
-        assert_eq!(keys(&d), ["vrb:a2", "eroscripts:10"]);
+        assert_eq!(keys(&d), ["pmvhaven:p4", "eroscripts:10"]);
         // A dealt card keeps MAX_IMAGES of its pictures.
         assert_eq!(post(&d, 10).images.len(), MAX_IMAGES);
 
         // Broken files are problems; the rest still deals.
         std::fs::write(dir.join(swipes::EROSCRIPTS.file), b"nope").unwrap();
-        std::fs::write(dir.join(Source::Pmvhaven.file()), b"{oops").unwrap();
+        std::fs::write(dir.join(Source::Slr.file()), b"{oops").unwrap();
         std::fs::write(dir.join(swipes::FAPTAP.file), b"[]").unwrap();
         let d = load(
             &dir,
@@ -1994,7 +1995,7 @@ mod tests {
         assert_eq!((d.remaining, d.cards.len()), (2, 0));
         for file in [
             swipes::EROSCRIPTS.file,
-            Source::Pmvhaven.file(),
+            Source::Slr.file(),
             swipes::FAPTAP.file,
         ] {
             assert!(
@@ -2296,7 +2297,7 @@ mod tests {
         assert_eq!((d.years, &d.older, d.remaining), (None, &None, 6));
         // Every swipe tab's own deal: the last year first, then (two cards being far fewer than
         // DECK_MIN) the older ones in deck order, undated included.
-        for stack in [Stack::Twist, Stack::Vr, Stack::Flat, Stack::Slr] {
+        for stack in STACKS {
             let d = tab(stack, None);
             assert_eq!(
                 keys(&d),
