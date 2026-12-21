@@ -30,11 +30,22 @@
   .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 0 24px; }
   th { text-align: left; font-weight: 600; color: #999; padding: 4px 6px; } td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
   h3 { font-size: 13px; color: #bbb; margin: 16px 0 4px; }
+  #sinceLists td { overflow-wrap: break-word; vertical-align: top; } #sinceLists td + td { overflow-wrap: anywhere; }
 </style>
 </head>
 <body>
 <main>
   <h1>Overview</h1>
+  <h2>Last run</h2>
+  <p class="note" id="runWhen"></p>
+  <div id="runBody" hidden>
+    <div class="tiles" id="run"></div>
+    <div id="runRated"><h3>Rated in this run</h3><div class="chart" id="runDist"></div></div>
+    <p class="note" id="runNote"></p>
+    <h3 id="sinceHead"></h3>
+    <div class="tiles" id="since"></div>
+    <div class="cols" id="sinceLists"></div>
+  </div>
   <h2>All time</h2>
   <div class="tiles" id="alltime"></div>
   <p class="note" id="alltimeNote"></p>
@@ -64,6 +75,11 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const gb = (b) => `${(b / 1e9).toFixed(1)} GB`;
 const tile = (label, value, href) => `<${href ? `a href="${href}"` : 'div'} class="tile">${esc(label)}<b>${esc(value)}</b></${href ? 'a' : 'div'}>`;
+// One column a bar: the bar, its count, its label underneath.
+const chart = (bars) => {
+  const top = Math.max(1, ...bars.map((b) => b.count));
+  return bars.map((b) => `<div class="col${b.unknown ? ' unknown' : ''}"><div class="track"><i style="height:${(100 * b.count) / top}%"></i></div><b>${b.count}</b><span>${esc(b.label)}</span></div>`).join('');
+};
 
 async function load() {
   const [settings, raw, remote] = await Promise.all(['/api/settings', '/api/videos', '/api/remote/videos'].map((u) => fetch(u).then((r) => r.json())));
@@ -116,11 +132,6 @@ async function loadStats() {
     + tile('Deleted', s.deleted) + tile('Favourites', s.favourites);
   $('alltimeNote').textContent = `Watched = rated, or played through without a rating (${s.playedUnrated}). `
     + (s.deletedUnrated ? `${s.deletedUnrated} videos were deleted for a rating of 2★ or lower before their ratings were kept: they count as watched, rated and deleted, but not in the averages.` : '');
-  // One column a bar: the bar, its count, its label underneath.
-  const chart = (bars) => {
-    const top = Math.max(1, ...bars.map((b) => b.count));
-    return bars.map((b) => `<div class="col${b.unknown ? ' unknown' : ''}"><div class="track"><i style="height:${(100 * b.count) / top}%"></i></div><b>${b.count}</b><span>${esc(b.label)}</span></div>`).join('');
-  };
   const bars = s.distribution.map((d) => ({ label: `${d.rating}★`, count: d.count }));
   if (s.deletedUnrated) bars.unshift({ label: '≤2★ (rating not kept)', count: s.deletedUnrated, unknown: true });
   $('dist').innerHTML = chart(bars);
@@ -136,6 +147,69 @@ async function loadStats() {
   $('cats').innerHTML = table(s.categories.slice(0, 12).map((t) => row(t)));
   $('rankNote').textContent = `Tags and categories with at least ${s.minRated} rated videos, by the share rated ${s.keepRating}★ or more. Average is of the ratings that were kept.`;
 }
+// The last run (`/api/remote/last-run`): the play sessions that followed each other within half
+// an hour, what was rated in them, and what happened since the run before.
+const dur = (ms) => {
+  const s = Math.round(ms / 1000);
+  const [h, m, two] = [Math.floor(s / 3600), Math.floor((s % 3600) / 60), (n) => String(n).padStart(2, '0')];
+  return h ? `${h} h ${two(m)} min` : m ? `${m} min ${two(s % 60)} s` : `${s} s`;
+};
+const clock = (ms) => new Date(ms).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+const dayClock = (ms) => `${new Date(ms).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}, ${clock(ms)}`;
+const screen = (s) => (s.source === 'vr' ? 'Headset' : ['127.0.0.1', '::1'].includes(s.identifier) ? 'This Mac' : `Browser ${s.identifier}`);
+const EDITS = { heart: 'hearted', unheart: 'heart taken off', 'playlist-add': 'added to a playlist', 'playlist-remove': 'taken off a playlist',
+  'queue-add': 'queued', 'queue-remove': 'taken off the queue', 'queue-clear': 'queue cleared' };
+const SOURCES = { eroscripts: 'EroScripts', slr: 'SexLikeReal', vrb: 'VRBangers', pmvhaven: 'PMVHaven', faptap: 'FapTap', creators: 'Creator posts' };
+async function loadLastRun() {
+  const [s, sum] = await Promise.all([
+    fetch('/api/remote/last-run').then((r) => r.json()),
+    // The swipe deck's header numbers (waiting, by hand, drive); that site may be down.
+    fetch('/swipe/api/summary').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+  ]);
+  const r = s.run;
+  if (!r) {
+    $('runWhen').textContent = 'No play session on record yet.';
+    return;
+  }
+  $('runBody').hidden = false;
+  $('runWhen').textContent = `${dayClock(r.start)} – ${r.live ? 'now' : clock(r.end)} (${dur(r.end - r.start)}) · `
+    + r.screens.map((x) => `${screen(x)} ${dur(x.ms)}`).join(', ');
+  const d = r.device;
+  $('run').innerHTML = tile('Play time', dur(r.playMs)) + tile('Videos', `${r.videos} (${r.playedThrough} played through)`)
+    + tile('Rated', r.rated) + tile(`Kept (${r.keepRating}★+)`, r.kept)
+    + tile('Video removed, script kept', r.removed) + tile('Deleted', r.deleted) + tile('Freed', gb(r.freedBytes))
+    + tile('Device', d ? `${d.videos} of ${d.of} videos${d.axes.length ? ` · ${d.axes.join(' ')}` : ''}` : '–')
+    + tile('Device drops', d ? d.drops : '–');
+  $('runRated').hidden = !r.rated;
+  $('runDist').innerHTML = chart(r.distribution.map((x) => ({ label: `${x.rating}★`, count: x.count })));
+  $('runNote').textContent = [
+    r.longest && `Longest: ${r.longest.name} (${dur(r.longest.ms)})`,
+    r.packs.length && `Cleared in bulk: ${r.packs.map((p) => `${p.name} (${p.count})`).join(', ')}`,
+    Object.entries(r.edits).map(([kind, n]) => `${n} ${EDITS[kind] || kind}`).join(', '),
+  ].filter(Boolean).join(' · ');
+
+  $('sinceHead').textContent = s.previous ? `Since the run before (ended ${dayClock(s.since)})` : 'Since this run started (no earlier run on record)';
+  const right = s.swipes.reduce((n, x) => n + x.right, 0);
+  const swiped = s.swipes.reduce((n, x) => n + x.left, right);
+  const drive = sum?.drive?.drive;
+  $('since').innerHTML = tile('Swipes', `${swiped} (${right} right)`, '/swipe/') + tile('Videos arrived', `${s.arrived.count} (${gb(s.arrived.bytes)})`)
+    + tile('Waiting to download', sum ? sum.wanted : '?', '/swipe/downloads') + tile('To save by hand', sum ? sum.byHand : '?', '/swipe/downloads')
+    + tile("Downloads that can't come", s.failed.length, '/swipe/downloads') + tile('Jobs failing', s.jobs.length)
+    + tile('Drive free', drive ? `${gb(drive.free)} (${((100 * drive.free) / drive.total).toFixed(1)} %)` : '?')
+    + tile('Code changes', s.commits.length);
+  // A titled table of rows of cells, the first `most` rows; nothing when there are no rows.
+  const list = (title, rows, total = rows.length, most = 12) => {
+    const shown = rows.slice(0, most);
+    if (total > shown.length) shown.push([`+ ${total - shown.length} more`]);
+    return rows.length ? `<div><h3>${esc(title)}</h3><table>${shown.map((cells) => `<tr>${cells.map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</table></div>` : '';
+  };
+  $('sinceLists').innerHTML = list('Swipes', s.swipes.map((x) => [SOURCES[x.source] || x.source, `${x.right} right`, `${x.left} left`]))
+    + list('Videos that arrived', s.arrived.names.map((n) => [n]), s.arrived.count)
+    + list("Downloads that can't come", s.failed.map((f) => [f.title, f.error ? `${f.reason}: ${f.error}` : f.reason]))
+    + list('Jobs failing', s.jobs.map((j) => [j.job, j.why || j.result]))
+    + list('Code changes', s.commits.map((c) => [c.subject]));
+}
+loadLastRun();
 loadStats();
 load();
 </script>
