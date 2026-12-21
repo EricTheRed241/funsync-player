@@ -957,6 +957,9 @@ export async function topicReplies(api, pacer, topicId, data) {
  * everyone else's, whose video must name the script set (or, when the post has one set, the post's title) or,
  * a streaming page, fit its length. Scripts never come from replies, and a reply video that fails the checks
  * is ignored. A reply's video carries `fromReply` (post number) and `replyBy` (poster), its scene `fromReply`.
+ * Script sets still open after the replies take a video from the video pools (`poolVideos()`: files of shared
+ * folders the user listed, not tied to any post), by the rule for other people's replies: the file must name
+ * the script set or the post. Its video carries `fromPool`.
  * Subtitle files (isSubtitleName) among the first post's files and the files of the replies read go on their
  * scenes (pairSubtitles; a reply's with `fromReply`), the first post's before a reply's of the same language.
  *
@@ -968,12 +971,13 @@ export async function topicReplies(api, pacer, topicId, data) {
  * @param {(html: string, reply: object|null) => Promise<{files: object[], hosts: string[], hostDown: boolean}>} o.linkedFiles
  * @param {() => Promise<object[]>} o.loadReplies the topic's replies, oldest first (topicReplies)
  * @param {(file: object) => Promise<number|null>} o.scriptMs see planWithStreams
+ * @param {() => Promise<object[]>} [o.poolVideos] the video pools' files (asked only for a post with an open set)
  * @returns {Promise<{ok: false, reason: string} | {ok: true, first: object, author: string, scenes: object[], inLibrary: number,
  *   dropped: object[], hosts: string[], hostDown: boolean, subtitleLanguages: string[]}>} `hostDown`: a video host couldn't
  *   be read (first post or reply); `subtitleLanguages`: the languages the title and the first post name for the
  *   subtitles (namedSubtitleLanguages; kept on the candidate for hasSubtitlesIn)
  */
-export async function judgePost(t, data, { vr = false, libraryVideos = [], linkedFiles, loadReplies, scriptMs }) {
+export async function judgePost(t, data, { vr = false, libraryVideos = [], linkedFiles, loadReplies, scriptMs, poolVideos = null }) {
   const op = data.post_stream.posts[0];
   const author = op.username;
   if (isBlockedCreator({ author })) return { ok: false, reason: 'blocked' };
@@ -1007,6 +1011,11 @@ export async function judgePost(t, data, { vr = false, libraryVideos = [], linke
       if (videos.length) plan = await fillFromReplies(plan, { ...planning, videos, unnamed: mine, title: t.title });
     }
   }
+  if (plan.open.length && !packed.length && !hostDown && poolVideos) {
+    const videos = (await poolVideos()).filter((f) => isVideoName(f.name)).map((f) => ({ ...f, fromPool: true }));
+    if (videos.length) plan = await fillFromReplies(plan, { ...planning, videos, unnamed: false, title: t.title });
+    for (const sc of plan.scenes) if (sc.video.fromPool) hosts.add(sc.video.host);
+  }
   const scenes = pairSubtitles(plan.scenes, subtitles, { lone: plan.scenes.length === 1 && !plan.inLibrary && !plan.open.length });
   const subtitleLanguages = [...new Set([...namedSubtitleLanguages(t.title), ...namedSubtitleLanguages(text, { text: true })])];
   return {
@@ -1015,11 +1024,18 @@ export async function judgePost(t, data, { vr = false, libraryVideos = [], linke
   };
 }
 
-/** For logs: `video from reply #4 by Mira` / `videos from replies #4 by Mira, #9 by Rook`; '' when every scene's video is the first post's. */
+/**
+ * For logs: `video from reply #4 by Mira` / `videos from replies #4 by Mira, #9 by Rook`, `video from a video pool`;
+ * '' when every scene's video is the first post's.
+ */
 export function replyNote(scenes) {
   const from = scenes.filter((sc) => sc.fromReply);
   const posts = [...new Map(from.map((sc) => [sc.fromReply, sc.video.replyBy])).entries()].map(([n, by]) => `#${n} by ${by}`);
-  return posts.length ? `video${from.length > 1 ? 's' : ''} from repl${posts.length > 1 ? 'ies' : 'y'} ${posts.join(', ')}` : '';
+  const pool = scenes.filter((sc) => sc.video?.fromPool).length;
+  return [
+    posts.length ? `video${from.length > 1 ? 's' : ''} from repl${posts.length > 1 ? 'ies' : 'y'} ${posts.join(', ')}` : '',
+    pool ? `video${pool > 1 ? 's' : ''} from a video pool` : '',
+  ].filter(Boolean).join(', ');
 }
 
 /**
