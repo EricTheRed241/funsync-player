@@ -50,8 +50,10 @@ const KICK_REPLACED: &str = "Another device took over this session.";
 const FUNSR_RESEND: Duration = Duration::from_millis(2500);
 /// Gap between FUNSR MINI settings commands (each one is a flash write).
 const FUNSR_GAP: Duration = Duration::from_millis(800);
-/// Sessions kept in `settings.sessions.history`.
-const HISTORY_MAX: usize = 50;
+/// Sessions kept in `settings.sessions.history` (a web-remote session is
+/// one video: an hour's run is 25 of them), and how many the pages get.
+const HISTORY_MAX: usize = 300;
+const HISTORY_SHOWN: usize = 50;
 /// After a phone's session ends, how long a video rated out while it played
 /// keeps its file: a dropped connection that comes back within it changes
 /// nothing.
@@ -197,6 +199,11 @@ impl Devices {
 
     fn connected(&self, kind: &str) -> bool {
         self.status(kind).lock().unwrap().connected
+    }
+
+    /// The session going on now, as the history will keep it.
+    pub(crate) fn current(&self) -> Option<Value> {
+        self.current.lock().unwrap().clone()
     }
 
     /// Whether the current session (a phone's player, the VR bridge) has
@@ -437,10 +444,11 @@ fn connect(st: &Arc<AppState>, kind: &'static str) {
             let unplugged = kind == "tcode"
                 && cfg["transport"] == "serial"
                 && !std::path::Path::new(cfg["port"].as_str().unwrap_or("")).exists();
-            let wait = {
+            let (wait, dropped) = {
                 let mut s = d.status(kind).lock().unwrap();
                 let now = now_ms();
-                if s.connected {
+                let dropped = s.connected;
+                if dropped {
                     s.connected = false;
                     s.attempts = 0;
                     s.since = Some(now);
@@ -466,8 +474,15 @@ fn connect(st: &Arc<AppState>, kind: &'static str) {
                 };
                 s.next_retry = Some(now + s.retry_ms);
                 s.error = Some((err, now));
-                s.retry_ms
+                (s.retry_ms, dropped)
             };
+            // The session counts the device's drops (`last_run.rs`).
+            if dropped
+                && kind == "tcode"
+                && let Some(c) = d.current.lock().unwrap().as_mut()
+            {
+                c["drops"] = json!(c["drops"].as_u64().unwrap_or(0) + 1);
+            }
             tokio::time::sleep(Duration::from_millis(wait)).await;
         }
     });
@@ -635,7 +650,7 @@ async fn session_end(st: &AppState, n: u64) {
 }
 
 /// Close a session and keep it in `settings.sessions.history` (newest last,
-/// 50 at most).
+/// [`HISTORY_MAX`] at most).
 async fn finish(st: &AppState, mut s: Value) {
     let now = now_ms();
     s["endedAt"] = json!(now);
@@ -700,6 +715,13 @@ async fn load_play(
         }
         _ => None,
     };
+    // The script's axes, and whether a device is there to play them: kept
+    // with the video for the Last run block (`last_run.rs`).
+    let axes: Vec<&str> = loaded
+        .iter()
+        .flat_map(|(a, _)| a.iter().map(|x| x.0.as_str()))
+        .collect();
+    let device = d.connected("tcode");
     if let Some(v) = video {
         let mut cur = d.current.lock().unwrap();
         if let Some(c) = cur.as_mut().filter(|c| c["id"] == n) {
@@ -708,20 +730,19 @@ async fn load_play(
             }
             c["videoName"] = json!(v.name);
             c["videoId"] = json!(v.id);
-            c["videos"]
-                .as_array_mut()
-                .unwrap()
-                .push(json!({"name": v.name, "startedAt": now_ms(), "endedAt": null}));
+            c["videos"].as_array_mut().unwrap().push(json!({
+                "name": v.name, "startedAt": now_ms(), "endedAt": null,
+                "axes": axes, "device": device,
+            }));
         }
     }
-    if let (Some(v), Some((a, routed))) = (video, &loaded) {
-        let ids: Vec<&str> = a.iter().map(|x| x.0.as_str()).collect();
+    if let (Some(v), Some((_, routed))) = (video, &loaded) {
         let what = variant.map_or(String::new(), |l| format!(" ({l})"));
         let routed = if *routed { ", custom routing" } else { "" };
         d.event(
             "script",
             "info",
-            format!("{}{what}: axes {}{routed}", v.name, ids.join(" ")),
+            format!("{}{what}: axes {}{routed}", v.name, axes.join(" ")),
         );
     }
     let ready = loaded.is_some();
@@ -1006,8 +1027,11 @@ async fn sessions_json(st: &AppState) -> Value {
         c["currentTime"] = json!(p.as_ref().map(|p| (p.time() / 1000.0).max(0.0)));
         c["actionCount"] = json!(p.as_ref().map(|p| p.axes[0].1.len()));
     }
-    let history = st.library.read().await.config["settings"]["sessions"]["history"].clone();
-    json!({"current": cur, "history": if history.is_array() { history } else { json!([]) }})
+    let lib = st.library.read().await;
+    let history = lib.config["settings"]["sessions"]["history"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
+    json!({"current": cur, "history": history[history.len().saturating_sub(HISTORY_SHOWN)..]})
 }
 
 async fn devices_json(st: &AppState) -> Value {

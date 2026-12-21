@@ -87,6 +87,10 @@ fn same_name(a: &Value, b: &str) -> bool {
 pub fn set_rating(lib: &mut Library, path: &str, rating: Option<f64>, favorite: Option<bool>) {
     let (cur, fav) = rating_entry(lib, path);
     let (rating, favorite) = (rating.unwrap_or(cur), favorite.unwrap_or(fav));
+    if favorite != fav {
+        let kind = if favorite { "heart" } else { "unheart" };
+        crate::last_run::note(lib, kind, now_ms());
+    }
     let ratings = lib.lib_mut("ratings");
     if !ratings.is_object() {
         *ratings = json!({});
@@ -145,10 +149,19 @@ pub fn edit_playlist(
         *p = json!([]);
     }
     let v = p.as_array_mut().unwrap();
+    let held = v.iter().any(|x| x == path);
     if !add {
         v.retain(|x| x != path);
-    } else if !v.iter().any(|x| x == path) {
+    } else if !held {
         v.push(json!(path));
+    }
+    if add != held {
+        let kind = if add {
+            "playlist-add"
+        } else {
+            "playlist-remove"
+        };
+        crate::last_run::note(lib, kind, now_ms());
     }
     true
 }

@@ -82,6 +82,27 @@ pub fn pick_config(cfg: &Value) -> Value {
     config
 }
 
+/// Take a `config.json`'s parts (`pick_config`) into the library's `config`:
+/// each part replaces its own, one that `config.json` no longer has goes,
+/// and what only this server keeps (`settings.sessions`: the play sessions
+/// and the edits `last_run.rs` counts) stays.
+pub fn adopt(config: &mut Value, mut picked: Value) {
+    fn put(to: &mut Value, from: &mut Value, keys: &[&str]) {
+        if !to.is_object() {
+            *to = json!({});
+        }
+        let to = to.as_object_mut().unwrap();
+        for k in keys {
+            match from.get_mut(*k) {
+                Some(v) => to.insert((*k).into(), v.take()),
+                None => to.remove(*k),
+            };
+        }
+    }
+    put(config, &mut picked, &TOP);
+    put(&mut config["settings"], &mut picked["settings"], &SETTINGS);
+}
+
 /// Write this server's parts of `config` into `cfg_path`, keeping every other
 /// key there (the forum session, …), with `settings.backend.port` = `port` so
 /// the CLIs reach this server.
@@ -111,9 +132,20 @@ pub fn write_through(config: &Value, cfg_path: &Path, port: u16) -> Result<(), S
     write_atomic(cfg_path, &bytes).map_err(|e| format!("{}: {e}", cfg_path.display()))
 }
 
+/// The library a server starts with: `library.json`, with `config.json`'s
+/// parts when that one changed while this server was down (a CLI wrote it).
+pub fn load(data_dir: &Path) -> Result<Library, String> {
+    let mut lib = load_library(data_dir)?;
+    if let Some(config) = newer_config(&lib, data_dir) {
+        adopt(&mut lib.config, config);
+    }
+    Ok(lib)
+}
+
 /// `config.json`'s parts when it changed after `library.json` was last
-/// written (someone else edited it while this server was down).
-pub fn newer_config(lib: &Library, data_dir: &Path) -> Option<Value> {
+/// written. Every save writes it after `library.json` (`write_through`), so
+/// it is the newer one at most starts.
+fn newer_config(lib: &Library, data_dir: &Path) -> Option<Value> {
     let cfg_path = Path::new(lib.imported_from.as_deref()?);
     let mtime = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
     (mtime(cfg_path)? > mtime(&data_dir.join(crate::data::LIBRARY_FILE))?)
@@ -155,6 +187,42 @@ mod tests {
         assert!(import(old.path(), new.path(), false).is_err());
         assert!(import(old.path(), new.path(), true).is_ok());
         assert!(new.path().join("vr-stereo-cache.json").is_file());
+    }
+
+    /// The play sessions, which only `library.json` holds, were lost at
+    /// every restart (2026-12-21): `config.json`'s parts replaced it whole.
+    #[test]
+    fn a_restart_keeps_what_only_the_server_holds() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = dir.path().join("config.json");
+        let lib = Library {
+            imported_from: Some(cfg.to_string_lossy().into_owned()),
+            config: json!({"playlists": [{"name": "Old"}], "categories": [{"id": "c"}],
+                "settings": {"library": {"ratings": {}}, "vr": {"enabled": true},
+                    "sessions": {"history": [{"id": 7}], "edits": [[1, "heart"]]}}}),
+            ..Default::default()
+        };
+        save_library(dir.path(), &lib).unwrap();
+        std::fs::write(
+            &cfg,
+            r#"{"playlists":[{"name":"New"}],"settings":{"library":{"ratings":{"/a":{"rating":5}}},
+                "eroscripts":{"session":"s"}}}"#,
+        )
+        .unwrap();
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+        std::fs::File::open(&cfg)
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+        let c = &load(dir.path()).unwrap().config;
+        assert_eq!(c["playlists"][0]["name"], "New");
+        assert_eq!(c["settings"]["library"]["ratings"]["/a"]["rating"], 5);
+        assert_eq!(c["settings"]["sessions"]["history"][0]["id"], 7);
+        assert_eq!(c["settings"]["sessions"]["edits"][0][1], "heart");
+        // Gone from config.json: gone here; never this server's: not taken.
+        assert_eq!(c.get("categories"), None);
+        assert_eq!(c["settings"].get("vr"), None);
+        assert_eq!(c["settings"].get("eroscripts"), None);
     }
 
     #[test]
