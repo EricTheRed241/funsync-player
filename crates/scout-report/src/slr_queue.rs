@@ -272,7 +272,7 @@ mod tests {
         for good in ["slr:51579", "eroscripts:12", "creators:eroscripts:5"] {
             assert!(is_key(good), "{good}");
         }
-        for bad in ["slr:", "vrb:1", "slr", "slr:a b", "eroscripts:1/2"] {
+        for bad in ["slr:", "pmvhaven:1", "slr", "slr:a b", "eroscripts:1/2"] {
             assert!(!is_key(bad), "{bad}");
         }
         let dir = std::env::temp_dir().join(format!("scout-report-slrq-{}", std::process::id()));
@@ -282,7 +282,7 @@ mod tests {
         let p = write(&dir, vec!["slr:2".into(), "slr:1".into(), "slr:2".into()]).unwrap();
         assert_eq!(p.first, ["slr:2", "slr:1"]);
         assert_eq!(read(&dir).unwrap().first, ["slr:2", "slr:1"]);
-        assert!(write(&dir, vec!["vrb:1".into()]).is_err());
+        assert!(write(&dir, vec!["pmvhaven:1".into()]).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

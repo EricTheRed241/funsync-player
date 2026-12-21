@@ -219,7 +219,7 @@ fn flag(v: &Value, key: &str) -> bool {
 }
 
 /// A creator post whose video is on SexLikeReal (`hosts` has "slr"): its download costs the
-/// account's quota, so it goes to the SLR tab.
+/// account's quota; it goes to the VR tab (deck::Stack::of).
 pub fn on_slr(p: &Value) -> bool {
     strings_of(p, "hosts")
         .unwrap_or_default()
@@ -512,7 +512,8 @@ impl Creators {
     /// (`<kind>:<id>` of every waiting post and FapTap scene) and not swiped; and how many of
     /// those posts of `stack` are swiped want. creators.json says of a post's script only
     /// whether the forum tags it multi-axis (`multiAxis`), not which axes, so no creator post
-    /// counts as a hand-made twist: SLR, else VR or Flat by its `vr` tag.
+    /// counts as a hand-made twist: VR when its video is on SLR, else VR or Flat by its `vr`
+    /// tag.
     pub fn cards(
         &self,
         stack: Stack,
@@ -822,7 +823,7 @@ mod tests {
         assert_eq!(names(scene("creators", "eroscripts-5", "x", &[])), ["Bea"]);
         // A performer by an alias, accents and case folded; one-word names count there.
         assert_eq!(
-            names(scene("vrb", "v1", "Hot scene", &["ZOE LOVE", "Pupu"])),
+            names(scene("slr", "v1", "Hot scene", &["ZOE LOVE", "Pupu"])),
             ["Kitty Sweet", "Pupu"]
         );
         // In the title as whole words, or run together; any creator, swiped no too.
@@ -859,7 +860,7 @@ mod tests {
         );
 
         // Her picture joins the card's images, once, with where it comes from.
-        let mut card = scene("vrb", "v1", "Sweetie Fox", &["Sweetie Fox"]);
+        let mut card = scene("slr", "v1", "Sweetie Fox", &["Sweetie Fox"]);
         c.add_people(&dir, &mut card, deck::MAX_IMAGES);
         let deck::DeckCard::Scene(s) = card else {
             unreachable!()
@@ -875,7 +876,7 @@ mod tests {
                     "pictureSource": "instagram", "pictureUrl": "https://www.instagram.com/p/A/"}])
         );
         // A full card makes room for her picture: its own last one gives way.
-        let mut card = scene("vrb", "v2", "Sweetie Fox", &["Sweetie Fox"]);
+        let mut card = scene("slr", "v2", "Sweetie Fox", &["Sweetie Fox"]);
         if let deck::DeckCard::Scene(s) = &mut card {
             s.images = (0..deck::MAX_IMAGES)
                 .map(|i| deck::Image::new(format!("frames/slr/2/{i}.jpg"), deck::Origin::Frame))

@@ -145,7 +145,7 @@ a:hover { text-decoration: underline; }
 .b-videos { --bc: #d08b2c; } .b-cream { --bc: #e0529c; } .b-time { --bc: #6b7280; }
 .b-hand { --bc: #14b8a6; } .b-music { --bc: #d08b2c; } .b-ai { --bc: #8b8b93; } .b-slr { --bc: #e8743b; }
 .b-fav { --bc: #e0529c; } .b-subs { --bc: #c9a227; }
-.b-src-eroscripts { --bc: #2f6fdf; } .b-src-slr { --bc: #e8743b; } .b-src-vrb { --bc: #d6336c; }
+.b-src-eroscripts { --bc: #2f6fdf; } .b-src-slr { --bc: #e8743b; }
 .b-src-pmvhaven { --bc: #9b59d0; } .b-src-faptap { --bc: #f08c00; }
 .b-creator { --bc: #14b8a6; }
 a.badge { color: var(--fg); }
@@ -293,9 +293,8 @@ a.badge { color: var(--fg); }
 </header>
 <nav class="stacks" id="stacks" aria-label="Which cards">
   <button type="button" data-stack="twist" title="Scripts with a hand-made twist, from every source but SLR: EroScripts posts and scenes whose script has a twist made by hand">Twist</button>
-  <button type="button" data-stack="vr" title="VR without a hand-made twist, from every source but SLR: EroScripts posts, VRBangers / VRConk, PMVHaven and FapTap scenes">VR</button>
+  <button type="button" data-stack="vr" title="VR without a hand-made twist (EroScripts posts, PMVHaven and FapTap scenes), and everything that downloads from SexLikeReal and so costs the account's quota: SLR scenes, and posts whose video is on SLR">VR</button>
   <button type="button" data-stack="flat" title="Flat without a hand-made twist, from every source but SLR: EroScripts posts, PMVHaven and FapTap videos">Flat</button>
-  <button type="button" data-stack="slr" title="Everything that downloads from SexLikeReal and so costs the account's quota: SLR scenes, and posts whose video is on SLR">SLR</button>
   <button type="button" data-stack="free" title="Library videos to delete when a drive is full: the most GB per preference-score point first; favourites, 4★ and up, favourite artists and hand-made twist are never shown">Free space</button>
   <button type="button" data-stack="dupes" title="Library videos that may be the same video, side by side, the likeliest first: keep one (← / →) and the other is deleted when you press Delete marked, or ↑ not duplicates">Duplicates</button>
 </nav>
@@ -331,13 +330,13 @@ const REFILL_AT = 5;
 const newSeed = () => Math.floor(Math.random() * 2 ** 32);
 let seed = newSeed();
 let generation = 0;     // bumped by Refresh / Shuffle / a tab change: answers to older deck requests are dropped
-// Which tab is dealt (twist, vr, flat, slr, free, dupes); remembered on this device. Any
+// Which tab is dealt (twist, vr, flat, free, dupes); remembered on this device. Any
 // other stored value (the old single-axis tab; `multi`, the Twist tab's name until
-// 2026-12-12) falls back to twist.
+// 2026-12-12; `slr`, whose cards are on VR) falls back to twist.
 // The same page is the Storage page (/storage; user, 2026-12-12): there it holds the two tabs
-// that delete library videos, here the four that pick downloads. Each remembers its own tab.
+// that delete library videos, here the three that pick downloads. Each remembers its own tab.
 const STORAGE = /\/storage\/?$/.test(location.pathname);
-const STACKS = STORAGE ? ['free', 'dupes'] : ['twist', 'vr', 'flat', 'slr'];
+const STACKS = STORAGE ? ['free', 'dupes'] : ['twist', 'vr', 'flat'];
 const STACK_KEY = STORAGE ? 'storageStack' : 'swipeStack';
 let stack = STACKS.includes(localStorage.getItem(STACK_KEY)) ? localStorage.getItem(STACK_KEY) : STACKS[0];
 for (const b of document.querySelectorAll('#stacks button')) if (!STACKS.includes(b.dataset.stack)) b.remove();
@@ -346,7 +345,7 @@ if (STORAGE) {
   document.querySelector('header.bar h1').textContent = 'Storage';
 }
 // Where a card comes from, and so where its swipe goes: an EroScripts post (source
-// "eroscripts") to /api/swipe and eroscripts-scout-swipes.json, a scout's scene (slr, vrb,
+// "eroscripts") to /api/swipe and eroscripts-scout-swipes.json, a scout's scene (slr,
 // pmvhaven, faptap) to /api/scenes/<source>/swipe and that scout's swipes file, a yes
 // creator's post (source "creators", site eroscripts / faptap) to /api/scenes/creators/swipe
 // and creator-swipes.json (creators:scout --fetch downloads it), a library video
@@ -365,22 +364,19 @@ const marks = (c, dir) => (isLibrary(c) ? dir === 'left' : isPair(c) ? dir === '
 const deletes = (s) => s === 'free' || s === 'dupes';
 // A card's identity across sources (two sources' ids may be equal); also the deck's exclude key.
 const keyOf = (c) => sourceOf(c) + ':' + c.id;
-const STACK_NAMES = { twist: 'Twist', vr: 'VR', flat: 'Flat', slr: 'SLR', free: 'Free space', dupes: 'Duplicates' };
+const STACK_NAMES = { twist: 'Twist', vr: 'VR', flat: 'Flat', free: 'Free space', dupes: 'Duplicates' };
 // The scan jobs (deploy/jobs.json, GET /api/jobs) whose runs fill each tab: an empty tab lists
 // them with their next run and a Scan now button (POST /api/jobs/start).
 const TAB_JOBS = {
-  twist: ['eroscripts-scout', 'deck-frames', 'vrb-scout', 'pmvhaven-scout', 'creators'],
-  vr: ['eroscripts-scout', 'deck-frames', 'vrb-scout', 'pmvhaven-scout', 'faptap-scout', 'creators'],
+  twist: ['eroscripts-scout', 'deck-frames', 'pmvhaven-scout', 'creators'],
+  vr: ['eroscripts-scout', 'deck-frames', 'slr-downloads', 'pmvhaven-scout', 'faptap-scout', 'creators'],
   flat: ['eroscripts-scout', 'deck-frames', 'pmvhaven-scout', 'faptap-scout', 'creators'],
-  slr: ['slr-downloads', 'eroscripts-scout', 'deck-frames', 'creators'],
   free: [],
   dupes: [],
 };
-// The source badge; VRBangers and VRConk share the vrb scout and differ by `site`, and a
-// creator card's `site` is the post's: EroScripts or FapTap.
-const SOURCE_NAMES = { eroscripts: 'EroScripts', slr: 'SLR', vrb: 'VRBangers', pmvhaven: 'PMVHaven', faptap: 'FapTap' };
-const SITE_NAMES = { vrbangers: 'VRBangers', vrconk: 'VRConk', eroscripts: 'EroScripts', faptap: 'FapTap' };
-const sourceName = (c) => SITE_NAMES[c.site] || SOURCE_NAMES[sourceOf(c)] || sourceOf(c);
+// The source badge; a creator card's `site` is the post's: EroScripts or FapTap.
+const SOURCE_NAMES = { eroscripts: 'EroScripts', slr: 'SLR', pmvhaven: 'PMVHaven', faptap: 'FapTap' };
+const sourceName = (c) => SOURCE_NAMES[c.site] || SOURCE_NAMES[sourceOf(c)] || sourceOf(c);
 const $ = (id) => document.getElementById(id);
 const deckEl = $('deck');
 
@@ -845,7 +841,7 @@ function cardNode(c, isTop) {
 }
 
 // A post's video hosts as the Watch link and the download chips name them (the scout's `video.host`).
-const HOST_NAMES = { mega: 'MEGA', slr: 'SLR', vrbangers: 'VRBangers', pmvhaven: 'PMVHaven', pornhub: 'Pornhub', forum: 'EroScripts' };
+const HOST_NAMES = { mega: 'MEGA', slr: 'SLR', pmvhaven: 'PMVHaven', pornhub: 'Pornhub', forum: 'EroScripts' };
 
 /** A time to come, short: "14:56" today, "Tue 14:56" within the week, else the date too. `t` in ms. */
 function when(t) {
@@ -978,7 +974,7 @@ function sceneDetails(c, best) {
     ['People', peopleNames(c)],
     ['Creator', c.creator],
     ['Favourite', c.favourite],
-    [c.source === 'slr' || c.source === 'vrb' ? 'Studio' : 'By', c.source === 'creators' ? null : c.author],
+    [c.source === 'slr' ? 'Studio' : 'By', c.source === 'creators' ? null : c.author],
     ['Released', c.date],
     [c.source === 'slr' ? 'Favourites' : 'Likes', c.likes],
     ['FPS', c.fps],
@@ -1008,7 +1004,7 @@ function sceneDetails(c, best) {
   return out;
 }
 
-const SCOUT_NAMES = { slr: 'SLR', vrb: 'VRBangers', pmvhaven: 'PMVHaven', faptap: 'FapTap' };
+const SCOUT_NAMES = { slr: 'SLR', pmvhaven: 'PMVHaven', faptap: 'FapTap' };
 
 /** "3 h ago" from an ISO time. */
 function ago(at) {
@@ -1066,10 +1062,10 @@ function deleteMarked(e) {
   }).catch((err) => toast('Not deleted: ' + err.message));
 }
 
-/** The SLR tab's line: the SLR account's downloads left, as slr:scout last read them (videos count for EroScripts posts on SLR too). */
+/** The VR tab's line, for its SLR cards: the SLR account's downloads left, as slr:scout last read them (videos count for EroScripts posts on SLR too). */
 function renderQuota(d) {
   const q = $('quota');
-  if (stack !== 'slr' || !d) { q.hidden = true; return; }
+  if (stack !== 'vr' || !d) { q.hidden = true; return; }
   const left = (x) => (x && x.total != null ? el('b', {}, `${x.remaining} of ${x.total}`) : null);
   const quota = d.quota || {};
   const line = [];
@@ -1303,7 +1299,7 @@ async function loadJobs() {
     && !jobs.jobs.find((j) => j.name === b.name).running);
   if (finished && !queue.length && !loading) { reload(); return; }
   for (const n of document.querySelectorAll('.jobs')) n.replaceChildren(...jobRows(n.dataset.jobs.split(',')));
-  if (stack === 'slr' && lastDeck) renderQuota(lastDeck);
+  if (stack === 'vr' && lastDeck) renderQuota(lastDeck);
 }
 
 /** Scan now: ask the job runner's scheduler to run the job (POST api/jobs/start). */
@@ -1796,7 +1792,7 @@ function showStack() {
   $('like').textContent = dupes ? '▶' : '♥';
   $('nope').setAttribute('aria-label', dupes ? 'Keep left' : 'Hide');
   $('like').setAttribute('aria-label', dupes ? 'Keep right' : 'Want');
-  if (stack !== 'slr') renderQuota(null);
+  if (stack !== 'vr') renderQuota(null);
   renderScanned(null);
   lastDeck = null;
   renderDrives(null);

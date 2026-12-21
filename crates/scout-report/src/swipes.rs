@@ -3,12 +3,12 @@
 //! - `<userData>/eroscripts-scout-swipes.json` (EROSCRIPTS): right = wanted (the scout's
 //!   `--fetch --auto` downloads the post whatever its score or axes), left = hidden from the
 //!   deck only (the scout ignores it). By forum topic id.
-//! - `slr-scout-swipes.json` (SLR), `vrb-scout-swipes.json` (VRB), `pmvhaven-scout-swipes.json`
-//!   (PMVHAVEN) and `faptap-scout-swipes.json` (FAPTAP): the same verdicts on the scenes of that
-//!   scout's file, by the site's own scene id; each scout's `--fetch` downloads its right swipes.
+//! - `slr-scout-swipes.json` (SLR), `pmvhaven-scout-swipes.json` (PMVHAVEN) and
+//!   `faptap-scout-swipes.json` (FAPTAP): the same verdicts on the scenes of that scout's
+//!   file, by the site's own scene id; each scout's `--fetch` downloads its right swipes.
 //!
-//! Ids are string keys here, as in the file: SLR and topic ids are numbers, VRBangers and
-//! PMVHaven ids hex strings, FapTap ids too long for a JavaScript number. Undo removes the entry.
+//! Ids are string keys here, as in the file: SLR and topic ids are numbers, PMVHaven ids hex
+//! strings, FapTap ids too long for a JavaScript number. Undo removes the entry.
 //!
 //! ```json
 //! { "version": 1, "swipes": { "343669": { "dir": "right", "at": "2026-11-13T15:00:00.000Z" } } }
@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 pub const VERSION: u32 = 1;
-/// Longest scene id accepted (a FapTap id is 19 digits, a VRBangers one 24 hex digits).
+/// Longest scene id accepted (a FapTap id is 19 digits, a PMVHaven one 24 hex digits).
 pub const MAX_ID_LEN: usize = 64;
 
 /// One source's swipes file and the previous copy every write keeps
@@ -41,12 +41,6 @@ pub const EROSCRIPTS: Store = Store {
 pub const SLR: Store = Store {
     file: "slr-scout-swipes.json",
     backup: "slr-scout-swipes.json.bak",
-};
-
-/// vrb-scout.json's scenes (VRBangers and VRConk), by the site's scene id.
-pub const VRB: Store = Store {
-    file: "vrb-scout-swipes.json",
-    backup: "vrb-scout-swipes.json.bak",
 };
 
 /// pmvhaven-scout.json's videos, by PMVHaven video id.
@@ -275,13 +269,12 @@ mod tests {
         assert!(SLR.undo(&dir, "85666").unwrap());
         assert_eq!(EROSCRIPTS.read(&dir).unwrap().dir("85666"), Some(Dir::Left));
         assert_eq!(FAPTAP.read(&dir).unwrap().dir("85666"), Some(Dir::Left));
-        assert!(VRB.read(&dir).unwrap().swipes.is_empty());
         assert!(PMVHAVEN.read(&dir).unwrap().swipes.is_empty());
-        let files: std::collections::HashSet<_> = [EROSCRIPTS, SLR, VRB, PMVHAVEN, FAPTAP]
+        let files: std::collections::HashSet<_> = [EROSCRIPTS, SLR, PMVHAVEN, FAPTAP]
             .iter()
             .map(|s| s.file)
             .collect();
-        assert_eq!(files.len(), 5);
+        assert_eq!(files.len(), 4);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

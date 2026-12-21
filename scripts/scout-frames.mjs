@@ -14,10 +14,9 @@
 // API gives), hanime1 and iwara (the direct file yt-dlp finds, the lowest
 // quality that still shows the scene), gofile (the guest account's ranged
 // downloads), MEGA (ranged megajs downloads; a
-// bandwidth error stops MEGA for the run), the SexLikeReal scene's public
+// bandwidth error stops MEGA for the run) and the SexLikeReal scene's public
 // trailer encodings (never the account's full download, which uses up the
-// weekly quota) and VRBangers' public scene gallery (stills, no video: its
-// videos need the paid account). MEGA gives every address a free allowance
+// weekly quota). MEGA gives every address a free allowance
 // the downloads live on, so frames read at most HOST_DAY_BYTES of it a day
 // (kept in the frames file). pixeldrain is never read (user, 2026-12-18):
 // its 6 GB a day at full speed all go to the downloads.
@@ -40,8 +39,6 @@ import { imageUrl, isVideoName } from './eroscripts-scout-lib.mjs';
 import { DECK_RECENCY } from '../shared/content-preferences.js';
 import { PMVHAVEN_HOST, RULE34VIDEO_HEADERS, RULE34VIDEO_HOST } from './stream-hosts.mjs';
 import { SLR_HOST, SLR_UA } from './slr-host.mjs';
-import { VRBANGERS_HOST } from './vrbangers-host.mjs';
-import { findScene, nuxtDataOf, reviveNuxt } from './vrbangers-lib.mjs';
 import { HANIME1_HOST, IWARA_HOST } from './ytdlp-hosts.mjs';
 import { GOFILE_HOST } from './gofile-host.mjs';
 
@@ -134,7 +131,6 @@ export const DEFAULT_FRAME_POSTS = 100;
 export const MIN_FLAT_HEIGHT = 480;
 export const MIN_STEREO_HEIGHT = 720;
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
-const VRBANGERS_CONTENT = 'https://content.vrbangers.com';
 
 /** A post's frames failed for `reason` (recorded as `framesFailed`); `stopHost`: the host's allowance is used up, skip it for the rest of the run. */
 export class FrameError extends Error {
@@ -210,7 +206,7 @@ export function frameArgs({ input, seekSec, out, layout, http = false, headers =
   ];
 }
 
-/** ffmpeg's arguments to save a still image (VRBangers' gallery) as a JPEG at most MAX_FRAME_WIDTH wide. */
+/** ffmpeg's arguments to save a still image (a rule34video poster) as a JPEG at most MAX_FRAME_WIDTH wide. */
 export function imageArgs({ input, out, headers = null }) {
   return [
     '-hide_banner', '-loglevel', 'error', '-nostdin', '-y',
@@ -412,7 +408,7 @@ export function framesQueue(candidates, { state, framesFile = emptyFramesFile(),
 // ── Sources ─────────────────────────────────────────────────────────────
 
 /** Hosts whose videos are pages or pseudo files, not file names (frameScenes takes them by host). */
-const PAGE_HOSTS = [RULE34VIDEO_HOST, PMVHAVEN_HOST, SLR_HOST, VRBANGERS_HOST];
+const PAGE_HOSTS = [RULE34VIDEO_HOST, PMVHAVEN_HOST, SLR_HOST];
 
 /** The scenes of a post that have a video to read, each video once (an archive's scenes have none to read). */
 export function frameScenes(c) {
@@ -438,8 +434,7 @@ export function frameScene(c) {
  * - `ytdlp`: a hanime1 or iwara page, read again with yt-dlp for its direct files;
  * - `gofile`: the file (`file`: the scout's record of it), read in ranges with the guest account;
  * - `mega`: the file, read in ranges;
- * - `slr-trailer`: the scene's public trailer (never the account's download: it uses up the weekly quota);
- * - `vrbangers-gallery`: the public scene page's stills (its videos need the paid account).
+ * - `slr-trailer`: the scene's public trailer (never the account's download: it uses up the weekly quota).
  * `{skip: <host>}` for anything else (Pornhub: its videos are HLS playlists, not a file to read ranges of).
  * `layout` is stereoLayout of the video name (null: VR, size decides); `lengthMs` the full video's length when
  * known (an SLR trailer is shorter: probed instead).
@@ -461,7 +456,6 @@ export function frameSource(c, sc = frameScene(c)) {
     case GOFILE_HOST: return v.gofileFolder ? { ...base, kind: 'gofile', file: v } : { skip: GOFILE_HOST };
     case 'mega': return { ...base, kind: 'mega', url: v.url, remote: v.remote || v.name };
     case SLR_HOST: return Number(v.slrSceneId) > 0 ? { ...base, kind: 'slr-trailer', sceneId: Number(v.slrSceneId), lengthMs: null } : { skip: SLR_HOST };
-    case VRBANGERS_HOST: return v.slug || v.url ? { ...base, kind: 'vrbangers-gallery', url: v.url || `https://vrbangers.com/video/${v.slug}/`, slug: v.slug || null } : { skip: VRBANGERS_HOST };
     default: return { skip: v.host || 'unknown' };
   }
 }
@@ -511,35 +505,6 @@ export function slrTrailer(scene, { minHeight = MIN_STEREO_HEIGHT } = {}) {
   }
   const preview = scene?.videoPreview;
   return typeof preview === 'string' && /^https:\/\//.test(preview) ? { url: preview, height: Number(/_(\d+)p\./.exec(preview)?.[1]) || null, kind: 'preview' } : null;
-}
-
-/**
- * A still of a VRBangers scene (`findScene` of its public page) for each of `points` (% of FRAME_POINTS): the
- * gallery image at that point of the gallery (one with fewer images than FRAME_POINTS: its images in order,
- * one per point of FRAME_POINTS, so a point asked for later never repeats a still), else the poster and
- * slider image; each the largest preview at most MAX_FRAME_WIDTH wide, else the original. Absolute URLs, in
- * the points' order; fewer than `points` when the scene has no more.
- */
-export function vrbangersGallery(scene, points = FRAME_POINTS) {
-  const abs = (p) => (typeof p !== 'string' || !p ? null : /^https?:\/\//.test(p) ? p : `${VRBANGERS_CONTENT}${p.startsWith('/') ? '' : '/'}${p}`);
-  const best = (img) => {
-    const fits = (Array.isArray(img?.previews) ? img.previews : [])
-      .filter((p) => Number(p?.width) > 0 && Number(p.width) <= MAX_FRAME_WIDTH && p.permalink)
-      .sort((a, b) => b.width - a.width);
-    return abs(fits[0]?.permalink || img?.permalink);
-  };
-  const gallery = (Array.isArray(scene?.galleryImages) ? scene.galleryImages : []).map(best).filter(Boolean);
-  const stills = gallery.length ? gallery : [scene?.poster, scene?.sliderImage].map(best).filter(Boolean);
-  const at = (p) => (stills.length > FRAME_POINTS.length ? stills[Math.floor(stills.length * p / 100)] : stills[FRAME_POINTS.indexOf(p)]);
-  return [...new Set(points.map(at).filter(Boolean))];
-}
-
-/** VRBangers' public scene page (HTML) → its stills for `points` (vrbangersGallery); [] when the page has no scene data. */
-export function vrbangersPageImages(html, slug, points = FRAME_POINTS) {
-  const flat = nuxtDataOf(html);
-  if (!flat) return [];
-  const scene = findScene(reviveNuxt(flat), slug);
-  return scene ? vrbangersGallery(scene, points) : [];
 }
 
 // ── The frames file ─────────────────────────────────────────────────────
@@ -1071,16 +1036,6 @@ async function sourceFrames(plan, dir, deps, at) {
 async function videoFrames(plan, dir, deps, { video, points }) {
   const { fetch = globalThis.fetch, run = spawnRunner, timeoutMs = FRAME_TIMEOUT_MS, maxBytes = MAX_POST_BYTES } = deps;
   let source = `${plan.host}: ${plan.name}`;
-  if (plan.kind === 'vrbangers-gallery') {
-    const resp = await fetch(plan.url, { headers: { 'User-Agent': UA, Accept: 'text/html' }, signal: AbortSignal.timeout(timeoutMs) });
-    if (!resp.ok) { await resp.body?.cancel?.().catch(() => {}); throw new FrameError(`vrbangers: HTTP ${resp.status} for the scene page`); }
-    const slug = plan.slug || /\/video\/([^/?#]+)/.exec(plan.url)?.[1] || '';
-    const urls = vrbangersPageImages(await resp.text(), slug, points);
-    if (!urls.length) throw new FrameError('vrbangers: no gallery images on the scene page');
-    const r = await grabImages({ urls, headers: { 'User-Agent': UA }, dir, points, video, clear: false, run, timeoutMs });
-    if (!r.files.length) throw new FrameError(`vrbangers: ${r.errors[0] || 'no image saved'}`);
-    return { files: r.files, source: `${source} (scene page stills)`, bytes: null };
-  }
   let reader;
   let lengthMs = plan.lengthMs;
   try {

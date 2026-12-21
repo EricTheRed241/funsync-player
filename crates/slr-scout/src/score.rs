@@ -559,7 +559,7 @@ mod tests {
         assert_eq!(case(&[], "Scene", true, Some(1800.0)), 3.0);
         assert_eq!(case(&[], "Scene", false, Some(3600.0)), 0.0);
         assert_eq!(case(&[], "PMV mix", true, Some(2400.0)), 3.0);
-        // The source's own word (an SLR / VRBangers title saying PMVs).
+        // The source's own word (an SLR title saying PMVs).
         let pmv = Candidate {
             title: "Best PMVs",
             vr: true,

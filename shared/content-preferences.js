@@ -46,7 +46,7 @@ const wordsPattern = (words) => new RegExp(`(?<![\\p{L}\\p{N}])(${words.join('|'
 // ── Discovery: what never comes in ──────────────────────────────────────
 
 // The screening values below live in content-preferences.json (`screening`), which the Rust
-// scouts (crates/slr-scout screen.rs, vrb-scout, pmvhaven-scout) read too.
+// scouts (crates/slr-scout screen.rs, pmvhaven-scout) read too.
 
 /** Excluded content, by tag, title or first post / description. Hyphenated tags (`futa-on-male`) match, `Futaba` doesn't. */
 export const EXCLUDED_TEXT = wordsPattern(data.screening.excludedWords);
@@ -110,7 +110,8 @@ export const FEED_TAGS = ['multi-axis', 'animation', '3d', 'vam', 'sfm', 'real']
 export const FEED_BACKFILL_SINCE = { real: '2025-01-01' };
 /**
  * Feeds the forum has no tag for, listed by a search of Free Scripts first posts instead (feed → search words).
- * Not in a default scan: `--feeds vrbangers` (posts naming VRBangers); `--feeds slr`
+ * Not in a default scan: `--feeds vrbangers` (posts naming VRBangers; one counts only with a video on a host the
+ * scout reads: MEGA, pixeldrain, gofile, a forum upload …, never vrbangers.com itself); `--feeds slr`
  * (posts whose video is on SexLikeReal, all performers; downloaded with the user's SLR account).
  */
 export const SEARCH_FEEDS = { vrbangers: 'vrbangers', slr: 'sexlikereal' };

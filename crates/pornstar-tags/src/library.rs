@@ -15,7 +15,7 @@ pub struct Video {
     /// What counts as one scene: the video's folder when it sits in a scene
     /// folder (`<source>/<artist>/<scene>/`), else the video itself.
     pub scene: String,
-    /// The folder's name (VRBangers scout scenes name their performers).
+    /// The folder's name (VRBangers scene folders name their performers).
     pub folder: String,
     pub text: Text,
     /// `faptap.json` performer names.

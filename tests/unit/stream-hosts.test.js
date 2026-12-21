@@ -150,14 +150,9 @@ describe('sceneSidecar', () => {
     });
   });
 
-  it('writes no posterUrl for other hosts, and keeps a VRBangers scene its site name', () => {
+  it('writes no posterUrl for other hosts', () => {
     const forum = sceneSidecar(post, { name: 'a.mp4', host: 'forum', url: 'https://discuss.eroscripts.com/uploads/a.mp4' }, 'a.mp4', 'T');
     expect(forum).not.toHaveProperty('posterUrl');
-    const vrb = sceneSidecar(post, {
-      name: 'b.mp4', host: 'vrbangers', url: 'https://vrbangers.com/video/b/', slug: 'b', title: 'B', performers: ['P'], projection: '180x180_3dh',
-    }, 'b.mp4', 'T');
-    expect(vrb.vrbangers).toEqual({ slug: 'b', url: 'https://vrbangers.com/video/b/', title: 'B', performers: ['P'], projection: '180x180_3dh' });
-    expect(vrb).not.toHaveProperty('posterUrl');
   });
 });
 

@@ -19,12 +19,11 @@ use serde_json::Value;
 use std::path::Path;
 
 /// The jobs whose runs bring new cards, with the name the page shows: the scouts' scans
-/// (eroscripts-scout, vrb-scout, pmvhaven-scout and faptap-scout hourly; creators by its Orca
+/// (eroscripts-scout, pmvhaven-scout and faptap-scout hourly; creators by its Orca
 /// automation), the daily SLR run, which scans SLR before it downloads, and the hourly frames
 /// run, which gives waiting posts the pictures a card is dealt at (crate::deck::MIN_PICTURES).
-pub const SCAN_JOBS: [(&str, &str); 7] = [
+pub const SCAN_JOBS: [(&str, &str); 6] = [
     ("eroscripts-scout", "EroScripts"),
-    ("vrb-scout", "VRBangers"),
     ("pmvhaven-scout", "PMVHaven"),
     ("faptap-scout", "FapTap"),
     ("creators", "Creators"),
@@ -246,7 +245,7 @@ mod tests {
     #[test]
     fn lists_the_scan_jobs_with_their_state() {
         let ud = user_data("jobs");
-        hold(&ud.join("job-runner/vrb-scout.lock"));
+        hold(&ud.join("job-runner/pmvhaven-scout.lock"));
         std::fs::write(
             ud.join("job-runner/eroscripts-scout.json"),
             json!({"last": {"trigger": "scheduled", "started": 100, "ended": 160, "exit": 0, "result": "done", "log": "x"}})
@@ -264,8 +263,8 @@ mod tests {
         assert_eq!(jobs[0]["running"], false);
         assert_eq!(jobs[1]["running"], true);
         // creators has no schedule: its Orca automation starts it.
-        assert_eq!(jobs[4]["schedule"], Value::Null);
-        assert_eq!(jobs[4]["next"], Value::Null);
+        assert_eq!(jobs[3]["schedule"], Value::Null);
+        assert_eq!(jobs[3]["next"], Value::Null);
     }
 
     #[test]

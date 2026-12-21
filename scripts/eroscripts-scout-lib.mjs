@@ -77,7 +77,6 @@ import { isHentaiOnly, lessPreferred, candidateScore, hasHandmadeTwist, hasSubti
 import { canonicalArtist } from '../shared/artist-playlists.js';
 import { computeBins } from '../shared/heatmap-strip.js';
 import { capBytes, durationMatches, PMVHAVEN_HOST, RULE34VIDEO_HOST, rule34videoPosterUrl, safeName, STEM_BYTES } from './stream-hosts.mjs';
-import { VRBANGERS_HOST } from './vrbangers-host.mjs';
 import { SLR_ACCOUNT_DOWNLOAD, SLR_HOST, slrSceneName } from './slr-host.mjs';
 import { PORNHUB_HOST } from './pornhub-host.mjs';
 import { HANIME1_HOST, IWARA_HOST } from './ytdlp-hosts.mjs';
@@ -774,8 +773,8 @@ export function planScenes({ scripts, videos, subtitles = [], vr = false, librar
   };
 }
 
-/** Hosts whose "files" are a streaming site's video page in one quality (scripts/stream-hosts.mjs, scripts/vrbangers-host.mjs, scripts/slr-host.mjs, scripts/pornhub-host.mjs, scripts/ytdlp-hosts.mjs). */
-export const STREAM_HOSTS = new Set([RULE34VIDEO_HOST, PMVHAVEN_HOST, VRBANGERS_HOST, SLR_HOST, PORNHUB_HOST, HANIME1_HOST, IWARA_HOST]);
+/** Hosts whose "files" are a streaming site's video page in one quality (scripts/stream-hosts.mjs, scripts/slr-host.mjs, scripts/pornhub-host.mjs, scripts/ytdlp-hosts.mjs). */
+export const STREAM_HOSTS = new Set([RULE34VIDEO_HOST, PMVHAVEN_HOST, SLR_HOST, PORNHUB_HOST, HANIME1_HOST, IWARA_HOST]);
 
 /**
  * planScenes, with each scene paired to a streaming page's video checked by
@@ -1186,9 +1185,9 @@ export function sceneTitle({ title, author, video, shared = false }) {
 }
 
 /**
- * Name of a scene whose video comes from vrbangers.com (the pseudo file of
- * vrbangers-host.mjs, or a sidecar's `vrbangers` record: `{performers, title,
- * slug, projection}`): folder = the first performer (canonicalArtist), stem = `<Performers> -
+ * Name of a library scene whose video came from vrbangers.com (its sidecar's
+ * `vrbangers` record: `{performers, title, slug, projection}`): folder = the
+ * first performer (canonicalArtist), stem = `<Performers> -
  * <Scene title> (VRBangers)` plus the projection suffix (`_180x180_3dh`), as
  * `Riley Reid - Anal Virginity (VRBangers)_180x180_3dh`. Bracket parts that
  * only name the encode (`(Remastered)`, `[8K]`) leave the title; performers
@@ -1207,12 +1206,11 @@ export function vrbangersSceneName({ performers = [], title = null, slug = '', p
 }
 
 /**
- * Folder and stem of a post's scene: vrbangersSceneName for a vrbangers.com
- * video, slrSceneName for a SexLikeReal one, else the post's
- * `<artist>/<Artist - Title (metadata)>` (creatorFolder, sceneTitle).
+ * Folder and stem of a post's scene: slrSceneName for a SexLikeReal video,
+ * else the post's `<artist>/<Artist - Title (metadata)>` (creatorFolder,
+ * sceneTitle).
  */
 export function sceneNameOf(c, sc) {
-  if (sc.video?.host === VRBANGERS_HOST) return vrbangersSceneName(sc.video);
   if (sc.video?.host === SLR_HOST) return slrSceneName(sc.video);
   return {
     creator: creatorFolder(c.title, c.author),
@@ -1228,8 +1226,7 @@ export function scriptFileName(stem, axis) {
 /**
  * The `eroscripts.json` sidecar of a fetched scene (read by the library
  * scan and by --retitle): the post, the post's video file name and the
- * file on disk. A vrbangers.com scene keeps its site name (`vrbangers`,
- * read by vrbangersSceneName), a SexLikeReal one too (`slrSceneId` and
+ * file on disk. A SexLikeReal scene keeps its site name (`slrSceneId` and
  * `slr`, read by slrSceneName); a rule34video one gets the page's cover as
  * `posterUrl`, which the app makes the scene's thumbnail; a pmvhaven one
  * keeps the video's id and page (`pmvhaven: {id, url}`), so the PMVHaven
@@ -1251,9 +1248,6 @@ export function sceneSidecar(c, video, file, at, subtitles = []) {
   return {
     topicId: c.id, url: c.url, title: c.title, author: c.author, tags: c.tags,
     video: video.name, file, scenes: c.scenes.length,
-    ...(video.host === VRBANGERS_HOST ? {
-      vrbangers: { slug: video.slug, url: video.url, title: video.title, performers: video.performers, projection: video.projection },
-    } : {}),
     ...(video.host === SLR_HOST ? {
       slrSceneId: video.slrSceneId,
       slr: { label: video.slrLabel, url: video.url, title: video.title, performers: video.performers, studio: video.studio, vrSuffix: video.vrSuffix },
@@ -1314,7 +1308,7 @@ export function retitlePlan(scenes, incoming, exists = () => false, nameOf = pos
   return moves;
 }
 
-/** An EroScripts scene's name from its post (`eroscripts.json`); a vrbangers.com or SexLikeReal video keeps its site name. */
+/** An EroScripts scene's name from its post (`eroscripts.json`); a scene fetched from vrbangers.com (a `vrbangers` record) or SexLikeReal keeps its site name. */
 function postSceneName(s, video, shared) {
   const { title, author } = s.rec;
   if (s.rec.vrbangers) return vrbangersSceneName(s.rec.vrbangers);
@@ -1383,9 +1377,10 @@ export function remapPaths(value, moves) {
  * 13: no sex rule; 14: SexLikeReal scene links, and an SLR scene search for posts naming SLR, count as videos;
  * 15: pmvhaven.com video links count as videos; 16: hanime1.me, iwara.tv and gofile.io videos count, and video
  * links in a topic's replies; 17: JAV VR is turned down, `jav-vr`, unless it has a creampie and English subtitles;
- * 18: a post whose videos are all on Pornhub needs a focus theme, else `pornhub-off-focus`).
+ * 18: a post whose videos are all on Pornhub needs a focus theme, else `pornhub-off-focus`;
+ * 19: vrbangers.com links no longer count as videos).
  */
-export const RULES_VERSION = 18;
+export const RULES_VERSION = 19;
 
 export function emptyScoutState() {
   return { version: 1, lastScanAt: null, feeds: {}, topics: {}, pending: {} };
@@ -1672,12 +1667,12 @@ export function creatorWants(json) {
 
 /**
  * Most downloads at once per host, so no host takes every slot and no account is hammered:
- * vrbangers.com (one headless Chrome session) and SexLikeReal (the account's quota) one at a time,
+ * SexLikeReal (the account's quota) one at a time,
  * MEGA (shared free bandwidth), pixeldrain, gofile, rule34video, Pornhub, hanime1 and iwara two, pmvhaven three, forum
  * attachments four. `local` (a copy saved by hand) touches no host. A host not listed gets one.
  */
 export const HOST_SLOTS = Object.freeze({
-  [VRBANGERS_HOST]: 1, [SLR_HOST]: 1, mega: 2, pixeldrain: 2, [GOFILE_HOST]: 2, [RULE34VIDEO_HOST]: 2, [PORNHUB_HOST]: 2,
+  [SLR_HOST]: 1, mega: 2, pixeldrain: 2, [GOFILE_HOST]: 2, [RULE34VIDEO_HOST]: 2, [PORNHUB_HOST]: 2,
   [HANIME1_HOST]: 2, [IWARA_HOST]: 2, [PMVHAVEN_HOST]: 3, forum: 4, local: Infinity,
 });
 
@@ -1885,6 +1880,29 @@ export function feedPage(api, { pacer, searchPacer = createPacer({ intervalMs: S
     if (r.error) throw new Error(r.error);
     return r;
   };
+}
+
+/** Video hosts a saved list may still name that the scout no longer reads: vrbangers.com (member downloads). */
+const RETIRED_HOSTS = new Set(['vrbangers']);
+const isRetiredHost = (host) => RETIRED_HOSTS.has(host);
+
+/**
+ * A saved list as every run reads it: a scene whose video sits on a host the
+ * scout no longer reads (RETIRED_HOSTS) is left out, and the host's name
+ * leaves the post's `hosts`; a post left with no scene leaves the list.
+ * Posts that name no such host are returned as they are.
+ *
+ * @param {object[]} candidates
+ * @returns {object[]}
+ */
+export function withoutRetiredHosts(candidates) {
+  const out = [];
+  for (const c of candidates || []) {
+    const scenes = (c.scenes || []).filter((sc) => !isRetiredHost(sc.video?.host));
+    if (scenes.length === (c.scenes || []).length && !(c.hosts || []).some(isRetiredHost)) out.push(c);
+    else if (scenes.length) out.push({ ...c, scenes, ...(c.hosts ? { hosts: c.hosts.filter((h) => !isRetiredHost(h)) } : {}) });
+  }
+  return out;
 }
 
 /**

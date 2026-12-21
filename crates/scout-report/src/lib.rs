@@ -1,19 +1,19 @@
 //! `npm run scout:report`: the swipe deck (`/swipe`; `/` redirects there) over the
 //! EroScripts Discovery scout's waiting list (`npm run eroscripts:scout`), the scenes the
-//! site scouts found (SexLikeReal, VRBangers / VRConk, PMVHaven, FapTap) and the posts of the
-//! creators you said yes to on the Creators site (crate::creators), in four tabs:
-//! Twist, VR, Flat and SLR (everything that downloads from SexLikeReal, so costs its quota),
-//! a fifth, Free space: library videos to delete when a drive is full (crate::free_space),
-//! and a sixth, Duplicates: pairs of library videos that may be one video, side by side, to
+//! site scouts found (SexLikeReal, PMVHaven, FapTap) and the posts of the
+//! creators you said yes to on the Creators site (crate::creators), in three tabs:
+//! Twist, VR (with everything that downloads from SexLikeReal, so costs its quota) and Flat,
+//! a fourth, Free space: library videos to delete when a drive is full (crate::free_space),
+//! and a fifth, Duplicates: pairs of library videos that may be one video, side by side, to
 //! keep one of (crate::duplicates); both through the running app's backend. A bar under the
-//! tabs shows the library drive's free space; while it's full the four download tabs take
+//! tabs shows the library drive's free space; while it's full the three download tabs take
 //! no swipes (crate::drive). The Downloads page (`/downloads`, crate::downloads) lists every
 //! right swipe: waiting, waiting on SLR, downloaded lately, or turned down. A status line in
 //! the top bar counts the waiting downloads and the pixeldrain files to save by hand, and an
 //! empty tab lists the scan jobs that fill it, with Scan now (crate::summary).
 //! Reads `eroscripts-scout-state.json`, `eroscripts-scout.json`,
 //! `eroscripts-scout-frames.json`, `eroscripts-scout-hosts.json`,
-//! `eroscripts-scout-rejected.json`, `slr-scout.json`, `vrb-scout.json`,
+//! `eroscripts-scout-rejected.json`, `slr-scout.json`,
 //! `pmvhaven-scout.json`, `faptap-scout.json`, `creators.json`, `config.json` and
 //! `deck-picture-checks.json` (crate::picture_checks) in userData
 //! (the deck keeps them parsed between requests and reads one again when it changes,
@@ -23,7 +23,7 @@
 //! the card-sized copies of the hosts' pictures deck:pictures makes (`deck-thumbs/`,
 //! crate::thumbs).
 //! The only files it writes are the deck's swipes, one per source:
-//! `eroscripts-scout-swipes.json`, `slr-scout-swipes.json`, `vrb-scout-swipes.json`,
+//! `eroscripts-scout-swipes.json`, `slr-scout-swipes.json`,
 //! `pmvhaven-scout-swipes.json` and `faptap-scout-swipes.json` (which the scouts' `--fetch`
 //! reads), the `posts` of `creator-swipes.json` (which `creators:scout --fetch` reads; the
 //! Creators site writes its `creators`), `free-space-swipes.json` (the Free space tab's marks) and

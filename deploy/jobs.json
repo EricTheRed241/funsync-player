@@ -11,12 +11,6 @@
       ]
     },
     {
-      "name": "downloads-vrb",
-      "schedule": "2 * * * *",
-      "timeout": "6h",
-      "steps": [["npm", "run", "-s", "vrb:scout", "--", "--fetch"]]
-    },
-    {
       "name": "downloads-pmvhaven",
       "schedule": "4 * * * *",
       "timeout": "3h",
@@ -39,12 +33,6 @@
       "schedule": "15 * * * *",
       "timeout": "1h",
       "steps": [["npm", "run", "-s", "eroscripts:scout"]]
-    },
-    {
-      "name": "vrb-scout",
-      "schedule": "30 * * * *",
-      "timeout": "30m",
-      "steps": [["npm", "run", "-s", "vrb:scout"]]
     },
     {
       "name": "pmvhaven-scout",

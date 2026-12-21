@@ -48,7 +48,7 @@ describe('SLR links and leads', () => {
       'https://www.sexlikereal.com/pornstars/miss-lexa-7954',
       'https://www.sexlikereal.com/scenes',
       'https://www.sexlikereal.com/scenes/no-id-here',
-      'https://vrbangers.com/video/x/',
+      'https://www.czechvr.com/video/x/',
     ])).toEqual([
       { id: 49489, label: 'sharing-is-caring-a-wifes-surprise-49489', url: 'https://www.sexlikereal.com/scenes/sharing-is-caring-a-wifes-surprise-49489' },
       { id: 77001, label: null, url: 'https://www.sexlikereal.com/scenes/77001' },

@@ -15,9 +15,9 @@ import {
   manualDownloads, manualListText, findLocalCopy, archiveScenes, unpackedScenes, isArchiveName, megaKeyOk, sceneNameOf, vrbangersSceneName, leaveOutSlr,
   scriptPreview, mainScriptOf, candidatesMissingPreview, HEAT_BINS, IMAGES_VERSION, creatorWants, nextFetchUnit, HOST_SLOTS, smallestFirstOnHost,
   megaBandwidthUntil, permanentFailure, pixeldrainFileId, withPixeldrainCaptcha, feedSince, scoutStatus,
-  judgePost, topicReplies, replyNote, sceneSidecar, REPLY_CAP, imageUrl, imageFrom,
+  judgePost, topicReplies, replyNote, sceneSidecar, REPLY_CAP, imageUrl, imageFrom, withoutRetiredHosts, feedPage, ALL_FEEDS,
 } from '../../scripts/eroscripts-scout-lib.mjs';
-import { RateLimitedError } from '../../scripts/eroscripts-sync-lib.mjs';
+import { RateLimitedError, SessionExpiredError } from '../../scripts/eroscripts-sync-lib.mjs';
 import { SLR_HOST } from '../../scripts/slr-host.mjs';
 import { MIN_VIDEO_MS, RANKING, FEED_TAGS } from '../../shared/content-preferences.js';
 import { DEFAULT_TAG_SCORES as D } from '../../shared/preference-score.js';
@@ -716,6 +716,66 @@ describe('retitlePlan', () => {
     const exists = (p) => p === '/in/manluo77/manluo77 - Linger 2 (VAM)';
     expect(retitlePlan([s], '/in', exists)[0].to).toBe('/in/manluo77/manluo77 - Linger 2 (VAM) (2)');
   });
+
+  it('leaves a library scene fetched from vrbangers.com under its site name', () => {
+    const stem = 'Riley Reid - Anal Virginity (VRBangers)_180x180_3dh';
+    const rec = {
+      topicId: 161227, title: 'VRBangers - Riley Reid - Anal Virginity (Remastered)', author: 'crwxaj', scenes: 1,
+      video: 'VRBANGERS_anal_virginity_remastered_8K_180x180_3dh.mp4', file: `${stem}.mp4`,
+      vrbangers: { slug: 'anal-virginity', title: 'Anal Virginity (Remastered)', performers: ['Riley Reid'], projection: '180x180_3dh' },
+    };
+    const dir = `/lib/EroScripts/Riley Reid/${stem}`;
+    expect(retitlePlan([{ dir, rec, files: [`${stem}.mp4`, `${stem}.funscript`, 'eroscripts.json'] }], '/lib/EroScripts')).toEqual([]);
+  });
+});
+
+describe('names of library scenes fetched from vrbangers.com (vrbangersSceneName)', () => {
+  it('names the folder by the first performer and the scene by performers, title and projection', () => {
+    expect(vrbangersSceneName({ performers: ['Riley Reid'], title: 'Anal Virginity (Remastered)', projection: '180x180_3dh' }))
+      .toEqual({ creator: 'Riley Reid', stem: 'Riley Reid - Anal Virginity (VRBangers)_180x180_3dh' });
+    expect(vrbangersSceneName({ performers: ['Mia Malkova', 'Riley Reid'], title: 'One Last Bang', projection: '180x180_3dh' }))
+      .toEqual({ creator: 'Mia Malkova', stem: 'Mia Malkova, Riley Reid - One Last Bang (VRBangers)_180x180_3dh' });
+  });
+
+  it('keeps bracket parts that are not encode words, and falls back to the slug and the studio', () => {
+    expect(vrbangersSceneName({ performers: ['Lena Paul'], title: 'Entertainment Tax (Part 2) [8K]', projection: '180x180_3dh' }).stem)
+      .toBe('Lena Paul - Entertainment Tax (Part 2) (VRBangers)_180x180_3dh');
+    expect(vrbangersSceneName({ performers: [], title: null, slug: 'super-hole-lvi', projection: 'mono360' }))
+      .toEqual({ creator: 'VRBangers', stem: 'VRBangers - super hole lvi (VRBangers)_mono360' });
+  });
+
+  it('drops performers from the end when the name gets too long', () => {
+    const many = Array.from({ length: 12 }, (_, i) => `Performer Number ${i + 1}`);
+    const { creator, stem } = vrbangersSceneName({ performers: many, title: 'World Cup 2026', projection: '180x180_3dh' });
+    expect(creator).toBe('Performer Number 1');
+    expect(Buffer.byteLength(stem)).toBeLessThanOrEqual(180 + '_180x180_3dh'.length);
+    expect(stem).toMatch(/^Performer Number 1, .* - World Cup 2026 \(VRBangers\)_180x180_3dh$/);
+  });
+});
+
+describe('saved lists and vrbangers.com (withoutRetiredHosts)', () => {
+  const scene = (name, host, extra = {}) => ({ base: name, axes: [], scripts: [], video: { name: `${name}.mp4`, host, ...extra } });
+  const mega = scene('Wedding Crasher', 'mega', { url: 'https://mega.nz/file/x#k' });
+  const member = (name) => scene(name, 'vrbangers', { url: `https://vrbangers.com/video/${name}/`, slug: name });
+
+  it('keeps only the scenes on other hosts; a post with none left is gone', () => {
+    const both = { id: 219926, title: 'Wedding Crasher', hosts: ['MEGA', 'vrbangers'], scenes: [mega, member('the-wedding-planner'), member('wedding-crasher')] };
+    const only = { id: 81348, title: 'VRBangers - Fixing Her Pipes - Blair Williams', hosts: ['vrbangers'], scenes: [member('fixing-her-pipes')] };
+    const out = withoutRetiredHosts([both, only]);
+    expect(out).toEqual([{ id: 219926, title: 'Wedding Crasher', hosts: ['MEGA'], scenes: [mega] }]);
+    expect(both.scenes).toHaveLength(3);
+  });
+
+  it('keeps a post that names VRBangers with a free video as it is, and what the queue then offers has no member video', () => {
+    const free = { id: 7, title: 'VRBangers - Lulu Chu - Little Asian Brat', tags: ['real', 'vr'], vr: true, live: true, favourite: 'VRBangers', hosts: ['MEGA'], scenes: [mega] };
+    const stale = { ...free, id: 8, hosts: ['MEGA', 'vrbangers'] };
+    const gone = { ...free, id: 9, hosts: ['vrbangers'], scenes: [member('little-asian-brat')] };
+    const out = withoutRetiredHosts([free, stale, gone]);
+    expect(out[0]).toBe(free);
+    expect(out[1]).toEqual({ ...free, id: 8 });
+    expect(downloadQueue(out).map((c) => [c.id, c.scenes.map((sc) => sc.video.host)])).toEqual([[7, ['mega']], [8, ['mega']]]);
+    expect(withoutRetiredHosts(undefined)).toEqual([]);
+  });
 });
 
 describe('remapPaths', () => {
@@ -1249,6 +1309,58 @@ describe('scan state', () => {
   });
 });
 
+describe('search feeds (posts naming VRBangers)', () => {
+  function fakeForum(pages) {
+    const calls = [];
+    const api = {
+      async listFreeSearchTopics(q, page) { calls.push(['search', q, page]); return pages[page] || { topics: [], more: false }; },
+      async listFreeTagTopics(tag, page) { calls.push(['tag', tag, page]); return { topics: [], more: false }; },
+    };
+    return { api, calls };
+  }
+  const listed = (id, bumped = '2026-09-01T00:00:00Z') => ({ id, title: `VRBangers - Scene ${id}`, tags: ['vr', 'real'], likes: 1, bumped });
+
+  it('is a feed --feeds takes, listed by forum search, with its own backfill cursor', async () => {
+    expect(ALL_FEEDS).toEqual([...FEED_TAGS, 'vrbangers', 'slr']);
+    const { api, calls } = fakeForum({
+      0: { topics: [listed(338156), listed(336077)], more: true },
+      1: { topics: [listed(321639)], more: true },
+      2: { topics: [listed(170767)], more: false },
+    });
+    const waits = { forum: 0, search: 0 };
+    const listPage = feedPage(api, { pacer: { wait: async () => { waits.forum++; } }, searchPacer: { wait: async () => { waits.search++; } } });
+    const state = emptyScoutState();
+    state.feeds['multi-axis'] = { backfillPage: 7, exhausted: false };
+    const r = await listFeed(state, 'vrbangers', listPage, { maxNew: 1, backfill: 1, keepPending: true });
+    expect(r.topics.map((t) => t.id)).toEqual([338156, 336077, 321639]);
+    expect(calls).toEqual([['search', 'vrbangers', 0], ['search', 'vrbangers', 1]]);
+    expect(state.feeds.vrbangers).toMatchObject({ backfillPage: 2, exhausted: false });
+    expect(state.feeds['multi-axis'].backfillPage).toBe(7);
+    expect(Object.keys(state.pending).map(Number).sort()).toEqual([321639, 336077, 338156]);
+    expect(waits).toEqual({ forum: 2, search: 2 });
+
+    const next = await listFeed(state, 'vrbangers', listPage, { maxNew: 0, backfill: 2 });
+    expect(next.topics.map((t) => t.id)).toEqual([170767]);
+    expect(state.feeds.vrbangers.exhausted).toBe(true);
+  });
+
+  it('tag feeds still read their tag, without the search pace', async () => {
+    const { api, calls } = fakeForum({});
+    const searched = [];
+    await feedPage(api, { pacer: { wait: async () => {} }, searchPacer: { wait: async () => { searched.push(1); } } })('multi-axis', 3);
+    expect(calls).toEqual([['tag', 'multi-axis', 3]]);
+    expect(searched).toEqual([]);
+  });
+
+  it('turns forum errors into the scout errors', async () => {
+    const pacer = { wait: async () => {} };
+    const answer = (r) => feedPage({ listFreeSearchTopics: async () => r }, { pacer, searchPacer: pacer });
+    await expect(answer({ topics: [], rateLimited: true })('vrbangers', 0)).rejects.toBeInstanceOf(RateLimitedError);
+    await expect(answer({ topics: [], authExpired: true })('vrbangers', 0)).rejects.toBeInstanceOf(SessionExpiredError);
+    await expect(answer({ topics: [], error: 'boom' })('vrbangers', 0)).rejects.toThrow('boom');
+  });
+});
+
 describe('addLibrarySource', () => {
   it("adds the scout's folder as a source once, a trailing slash counting as the same path", () => {
     let n = 0;
@@ -1421,10 +1533,10 @@ describe('nextFetchUnit', () => {
   const u = (host, dir = `/lib/${host}/${n++}`) => ({ host, dir });
 
   it('caps each host so none takes every slot', () => {
-    expect(HOST_SLOTS).toMatchObject({ vrbangers: 1, slr: 1, mega: 2, pixeldrain: 2, rule34video: 2, pornhub: 2, pmvhaven: 3, forum: 4 });
+    expect(HOST_SLOTS).toMatchObject({ slr: 1, mega: 2, pixeldrain: 2, rule34video: 2, pornhub: 2, pmvhaven: 3, forum: 4 });
     const running = [u('mega'), u('mega')];
     expect(nextFetchUnit([u('mega'), u('forum')], { running, parallel: 8 })).toBe(1);
-    expect(nextFetchUnit([u('vrbangers'), u('slr'), u('pixeldrain')], { running: [u('vrbangers'), u('slr')], parallel: 8 })).toBe(2);
+    expect(nextFetchUnit([u('slr'), u('pixeldrain')], { running: [u('slr')], parallel: 8 })).toBe(1);
     expect(nextFetchUnit([u('pmvhaven')], { running: [u('pmvhaven'), u('pmvhaven')], parallel: 8 })).toBe(0);
     expect(nextFetchUnit([u('pmvhaven')], { running: [u('pmvhaven'), u('pmvhaven'), u('pmvhaven')], parallel: 8 })).toBe(-1);
   });

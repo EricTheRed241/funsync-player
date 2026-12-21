@@ -45,7 +45,7 @@ pub struct Download {
     pub video: String,
     /// The scout's host name, which the card shows as where the video downloads from: `mega`,
     /// `pixeldrain`, `gofile`, `rule34video`, `pmvhaven`, `pornhub`, `hanime1`, `iwara`,
-    /// `forum`, `slr`, `vrbangers`.
+    /// `forum`, `slr`.
     pub host: Option<String>,
     pub state: State,
     /// MegaWait: when MEGA's bandwidth resets (ISO).

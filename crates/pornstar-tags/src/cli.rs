@@ -33,8 +33,8 @@ each performer's name, aliases and scene phrases are matched as whole words
 (case, full-width letters and punctuation don't matter) against each video's path
 below its library source (artist, scene folder, file name), its eroscripts.json
 title, its faptap.json title and performers, and its EroScripts topic URL slug
-(library.scriptTags in config.json). Performers the VRBangers scout names in its
-scene folders (\"<Performers> - <Title> (VRBangers)\") join the list. A tag is
+(library.scriptTags in config.json). Performers the library's VRBangers scene
+folders name (\"<Performers> - <Title> (VRBangers)\") join the list. A tag is
 applied once it shows in minScenes distinct scene folders; below that it's pending.
 FapTap performers not in the list are reported as candidates, never applied.
 

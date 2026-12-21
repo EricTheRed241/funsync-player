@@ -55,7 +55,7 @@ Probe results (2026-11-03, from this Mac, no account):
 Workarounds considered:
 - **Plain HTTP page scrape:** works for files under about 800 MB. This is the main path.
 - **`get_links.php` direct_download:** doesn't work; needs an account session (error 45).
-- **Hidden browser window for `?action=check` files:** works (tested with a hidden Electron window, which passed Cloudflare non-interactively in about 7 s), and the link it yields is cookie-free, so the existing Node stream/size-check path does the download. Electron is no longer in the repo (2026-11-25), so use headless Google Chrome over CDP, as `vrb:scout --fetch` and `slr:scout --login` already do.
+- **Hidden browser window for `?action=check` files:** works (tested with a hidden Electron window, which passed Cloudflare non-interactively in about 7 s), and the link it yields is cookie-free, so the existing Node stream/size-check path does the download. Electron is no longer in the repo (2026-11-25), so use headless Google Chrome over CDP, as `slr:scout --login` already does.
 - **Playwright:** possible, but no Playwright browsers are installed (`~/Library/Caches/ms-playwright` is missing). Playwright 1.59 is only a transitive dependency. Not needed: the repo already drives `/Applications/Google Chrome.app` over CDP.
 - **Copying `cf_clearance` cookies into Node `fetch`:** not tested and not needed. Cloudflare binds clearance to the browser's TLS fingerprint/UA, so this is fragile.
 - **CAPTCHA-solving services:** not considered (out of scope).
