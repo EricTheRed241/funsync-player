@@ -959,7 +959,8 @@ export async function topicReplies(api, pacer, topicId, data) {
  * is ignored. A reply's video carries `fromReply` (post number) and `replyBy` (poster), its scene `fromReply`.
  * Script sets still open after the replies take a video from the video pools (`poolVideos()`: files of shared
  * folders the user listed, not tied to any post), by the rule for other people's replies: the file must name
- * the script set or the post. Its video carries `fromPool`.
+ * the script set or the post. Its video carries `fromPool`. A pool file also replaces a SexLikeReal video
+ * (a free file instead of one of the account's downloads); the SexLikeReal video stays when no pool file fits.
  * Subtitle files (isSubtitleName) among the first post's files and the files of the replies read go on their
  * scenes (pairSubtitles; a reply's with `fromReply`), the first post's before a reply's of the same language.
  *
@@ -1011,9 +1012,18 @@ export async function judgePost(t, data, { vr = false, libraryVideos = [], linke
       if (videos.length) plan = await fillFromReplies(plan, { ...planning, videos, unnamed: mine, title: t.title });
     }
   }
-  if (plan.open.length && !packed.length && !hostDown && poolVideos) {
+  const onSlr = plan.scenes.filter((sc) => sc.video.host === SLR_HOST);
+  if ((plan.open.length || onSlr.length) && !packed.length && !hostDown && poolVideos) {
     const videos = (await poolVideos()).filter((f) => isVideoName(f.name)).map((f) => ({ ...f, fromPool: true }));
-    if (videos.length) plan = await fillFromReplies(plan, { ...planning, videos, unnamed: false, title: t.title });
+    if (videos.length) {
+      const asOpen = { ...plan, scenes: plan.scenes.filter((sc) => sc.video.host !== SLR_HOST), open: [...plan.open, ...onSlr.map((sc) => sc.base)] };
+      const filled = await fillFromReplies(asOpen, { ...planning, videos, unnamed: false, title: t.title });
+      const got = new Set(filled.scenes.map((sc) => sc.base));
+      const stay = onSlr.filter((sc) => !got.has(sc.base));
+      const stayed = new Set(stay.map((sc) => sc.base));
+      plan = { ...filled, scenes: [...filled.scenes, ...stay], open: filled.open.filter((base) => !stayed.has(base)) };
+      if (onSlr.length && !stay.length) hosts.delete(SLR_HOST);
+    }
     for (const sc of plan.scenes) if (sc.video.fromPool) hosts.add(sc.video.host);
   }
   const scenes = pairSubtitles(plan.scenes, subtitles, { lone: plan.scenes.length === 1 && !plan.inLibrary && !plan.open.length });
