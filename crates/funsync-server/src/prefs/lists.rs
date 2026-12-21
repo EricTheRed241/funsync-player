@@ -500,6 +500,28 @@ pub(super) fn smart_playlists(lib: &mut Library, cx: &Ctx) {
             .map(|v| v.path.clone())
             .collect();
         by_score(&mut want, &scores);
+        if let Some(n) = d["random"].as_u64() {
+            let mut fill: Vec<String> = cx
+                .videos
+                .iter()
+                .filter(|v| {
+                    d["fill"] == true
+                        && cx.vr[v.path.as_str()] != (d["vr"] == true)
+                        && !crate::remote::is_watched(lib, &v.path)
+                })
+                .map(|v| v.path.clone())
+                .collect();
+            by_score(&mut fill, &scores);
+            let key = s(&d["key"]);
+            let lists = lib.config["playlists"]
+                .as_array()
+                .map_or(&[][..], Vec::as_slice);
+            let have = (state["drawn"][key] == cx.day.as_str())
+                .then(|| by_name(lists, s(&d["name"]), fold))
+                .flatten()
+                .map(|i| paths_of(&lists[i]));
+            want = daily(&cx.day, key, have, want, fill, n as usize);
+        }
         members.push(want);
     }
     let drawn: Map<String, Value> = defs("smartPlaylists")
