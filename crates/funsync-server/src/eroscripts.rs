@@ -273,9 +273,14 @@ pub fn login_with_cookie(cookie: &str) -> Result<Session, Fail> {
     })
 }
 
+/// `url` as an absolute one: as is, a protocol-relative one (`//host/path`: the forum's
+/// redirect to its upload bucket) on `base`'s scheme, anything else under `base`.
 fn absolute(base: &str, url: &str) -> String {
     if url.starts_with("http") {
         url.to_string()
+    } else if url.starts_with("//") {
+        let scheme = base.split_once("//").map_or("https:", |(s, _)| s);
+        format!("{scheme}{url}")
     } else {
         format!("{base}{url}")
     }

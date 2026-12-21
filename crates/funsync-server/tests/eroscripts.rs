@@ -61,12 +61,18 @@ fn forum(listener: TcpListener) {
         let target = line.split(' ').nth(1).unwrap_or("");
         let path = target.split('?').next().unwrap();
         let authed = headers.contains("_t=TOKEN");
-        // A zip upload: the forum redirects to its CDN, which serves bytes.
+        // A zip upload: the forum redirects to its CDN, which serves bytes. As the forum
+        // does, without a scheme (`//host/path`).
         if path == "/uploads/short-url/pack.zip" && authed {
+            let host = headers
+                .lines()
+                .find_map(|l| l.strip_prefix("Host: "))
+                .unwrap_or("")
+                .to_string();
             let mut s = r.into_inner();
             let _ = write!(
                 s,
-                "HTTP/1.1 302 Found\r\nLocation: /cdn/pack.zip\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                "HTTP/1.1 302 Found\r\nLocation: //{host}/cdn/pack.zip\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
             );
             continue;
         }

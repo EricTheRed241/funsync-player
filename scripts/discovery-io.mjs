@@ -99,6 +99,7 @@ export function libraryState(roots) {
   const creatorNames = new Map();
   const sceneNames = [];
   const videos = [];
+  const videoNames = [];
   for (const root of roots) {
     walk(root, 0, (full, e, depth) => {
       if (e.isDirectory()) {
@@ -108,10 +109,10 @@ export function libraryState(roots) {
           if (!creatorNames.has(creator.toLowerCase())) creatorNames.set(creator.toLowerCase(), creator);
         }
         if (depth === 1) sceneNames.push(normName(e.name));
-      } else if (isVideoName(e.name)) videos.push(coreName(e.name));
+      } else if (isVideoName(e.name)) { videos.push(coreName(e.name)); videoNames.push(e.name); }
     });
   }
-  return { creators, creatorNames: [...creatorNames.values()], sceneNames, videos };
+  return { creators, creatorNames: [...creatorNames.values()], sceneNames, videos, videoNames };
 }
 
 /** Rename `from` to `to`, with its AppleDouble `._` sidecar if the volume keeps one. */
