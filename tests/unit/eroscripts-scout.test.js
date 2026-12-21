@@ -1645,6 +1645,8 @@ describe('videos linked in replies', () => {
         for (const [, url] of html.matchAll(/href="(https:\/\/[^"]+)"/g)) {
           const onHost = url.match(/^https:\/\/files\.test\/(.+)$/);
           const onTube = url.match(/^https:\/\/tube\.test\/(\d+)\/(.+)$/);
+          const onSlr = url.match(/^https:\/\/slr\.test\/(\d+)\/(.+)$/);
+          if (onSlr) files.push({ name: `${decodeURIComponent(onSlr[2])}.mp4`, size: 0, host: 'slr', url, duration: Number(onSlr[1]) });
           if (onHost) files.push({ name: decodeURIComponent(onHost[1]), size: 1e8, host: 'mega', url });
           if (onTube) files.push({ name: `${decodeURIComponent(onTube[2])}.mp4`, size: 1e8, host: 'rule34video', url, duration: Number(onTube[1]) });
         }
@@ -1673,6 +1675,15 @@ describe('videos linked in replies', () => {
     expect(scenesOf(reply.post)).toEqual([['Rooftop Ride', 'final_export_v2.mp4', 2]]);
     const none = await judge([scriptPost], { pool: ['Other Girl - studio_beach-day_180.mp4'] });
     expect(none.post.scenes).toEqual([]);
+  });
+
+  it('takes a pool file instead of a SexLikeReal video, and keeps the SexLikeReal one when no pool file fits', async () => {
+    const slrPost = ['Mira', `${file('Rooftop Ride.funscript')} ${link(`https://slr.test/600/${encodeURIComponent('Rooftop Ride')}`)}`];
+    const lengths = { 'Rooftop Ride.funscript': 600_000 };
+    const swapped = await judge([slrPost], { lengths, pool: ['Mira - studio_rooftop-ride-7k_180.mp4'] });
+    expect(swapped.post.scenes.map((sc) => [sc.video.host, sc.video.name])).toEqual([['gofile', 'Mira - studio_rooftop-ride-7k_180.mp4']]);
+    const kept = await judge([slrPost], { lengths, pool: ['Other Girl - studio_beach-day_180.mp4'] });
+    expect(kept.post.scenes.map((sc) => [sc.video.host, sc.video.name])).toEqual([['slr', 'Rooftop Ride.mp4']]);
   });
 
   it('takes a post\'s only video from its author\'s reply, as it would from the first post, and records the reply', async () => {
