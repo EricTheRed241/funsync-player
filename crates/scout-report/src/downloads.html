@@ -62,7 +62,7 @@ a:hover { text-decoration: underline; }
 .note { font-size: 12px; color: var(--warn-fg); background: var(--warn-bg); border-radius: 4px; padding: 1px 6px; align-self: flex-start; }
 .badge { padding: 0 8px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap;
   background: color-mix(in srgb, var(--bc, #888) 22%, transparent); border: 1px solid var(--bc, #888); color: var(--fg); }
-.b-eroscripts { --bc: #2f6fdf; } .b-slr { --bc: #e8743b; } .b-vrbangers, .b-vrconk { --bc: #d6336c; }
+.b-eroscripts { --bc: #2f6fdf; } .b-slr { --bc: #e8743b; }
 .b-pmvhaven { --bc: #9b59d0; } .b-faptap { --bc: #f08c00; } .b-vr { --bc: #a46ad6; }
 .links { display: flex; gap: 12px; font-size: 13px; }
 .empty { color: var(--muted); text-align: center; padding: 30px 10px; }
@@ -110,11 +110,10 @@ let data = null;
 let error = null;
 let timer = 0;
 
-const SITE_NAMES = { eroscripts: 'EroScripts', slr: 'SLR', vrb: 'VRBangers', vrbangers: 'VRBangers', vrconk: 'VRConk',
-  pmvhaven: 'PMVHaven', faptap: 'FapTap' };
+const SITE_NAMES = { eroscripts: 'EroScripts', slr: 'SLR', pmvhaven: 'PMVHaven', faptap: 'FapTap' };
 // Where a video link goes, by its host's address.
 const HOSTS = [['rule34video', 'rule34video'], ['pixeldrain', 'pixeldrain'], ['mega.nz', 'MEGA'], ['sexlikereal', 'SLR'],
-  ['vrbangers', 'VRBangers'], ['vrconk', 'VRConk'], ['pmvhaven', 'PMVHaven'], ['faptap', 'FapTap'], ['pornhub', 'Pornhub']];
+  ['pmvhaven', 'PMVHaven'], ['faptap', 'FapTap'], ['pornhub', 'Pornhub']];
 const hostName = (url) => (HOSTS.find(([k]) => url.includes(k)) || [null, 'video'])[1];
 
 function el(tag, attrs, ...children) {

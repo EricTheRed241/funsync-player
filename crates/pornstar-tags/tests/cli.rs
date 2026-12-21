@@ -88,7 +88,7 @@ fn env() -> Env {
             .join("Riley Reid - Anal Virginity (VRBangers)_180x180_3dh"),
         &["v.mp4"],
     );
-    // Jane Doe isn't listed: the VRBangers scout's folders name her.
+    // Jane Doe isn't listed: the VRBangers scene folders name her.
     scene(
         &eroscripts
             .join("Jane Doe")

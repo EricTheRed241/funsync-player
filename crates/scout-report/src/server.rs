@@ -2,7 +2,7 @@
 //! `GET /` (redirects to the deck page),
 //! `GET /swipe` (the deck page), `GET /downloads` and `GET /api/downloads` (every right swipe:
 //! waiting, downloaded lately or turned down, and the download job, crate::downloads),
-//! `GET /api/deck?stack=twist|vr|flat|slr|free|dupes&limit=N&seed=N&exclude=<source>:<id>,…`
+//! `GET /api/deck?stack=twist|vr|flat|free|dupes&limit=N&seed=N&exclude=<source>:<id>,…`
 //! (the next cards of a tab, every source mixed, crate::deck: only cards with four pictures,
 //! `waitingPictures` counting the rest; `free` is the Free space tab's
 //! library videos, crate::free_space; `dupes` the Duplicates tab's pairs, crate::duplicates),
@@ -10,7 +10,7 @@
 //! `GET /frames/<eroscripts|slr>/<id>/<point>.jpg` (the scouts' preview frames,
 //! crate::frames), `GET /pictures/<slug>/<file>` (the creators' pictures,
 //! crate::creator_pictures), `POST /api/swipe {id, dir}` and `POST /api/swipe/undo {id}` (waiting
-//! posts), `POST /api/scenes/<slr|vrb|pmvhaven|faptap>/swipe {id, dir}` and `…/undo {id}`
+//! posts), `POST /api/scenes/<slr|pmvhaven|faptap>/swipe {id, dir}` and `…/undo {id}`
 //! (that scout's scenes), `POST /api/scenes/creators/swipe {id, dir}` and `…/undo {id}` (a yes
 //! creator's post, `<kind>-<id>`, into creator-swipes.json, crate::creators),
 //! `POST /api/free-space/swipe {id, dir}`, `…/undo {id}` (marks on
@@ -262,7 +262,7 @@ pub fn route(method: &str, target: &str, body: &[u8], user_data: &Path) -> Respo
 /// most MAX_EXCLUDE),
 /// `years=N` (only cards dated within N years; 0 = all; default on the swipe tabs: the last
 /// deck::DECK_YEARS, then older cards while that holds fewer than deck::DECK_MIN) and
-/// `stack=twist|vr|flat|slr|free|dupes` (default twist). Today is the server's date
+/// `stack=twist|vr|flat|free|dupes` (default twist). Today is the server's date
 /// (the recency bonus and the years window count from it).
 fn deal(query: &str) -> Result<deck::Deal, String> {
     let mut d = deck::Deal {
@@ -311,7 +311,7 @@ fn deal(query: &str) -> Result<deck::Deal, String> {
             }
             "stack" => {
                 d.stack = deck::Stack::parse(v).ok_or_else(|| {
-                    format!("stack is twist, vr, flat, slr, free or dupes, got {v:?}\n")
+                    format!("stack is twist, vr, flat, free or dupes, got {v:?}\n")
                 })?;
             }
             _ => {}
@@ -480,7 +480,7 @@ fn swipe(body: &[u8], user_data: &Path, source: Option<Source>) -> Response {
                 .ok_or(format!("is not in {}", src.file()))
         }
         None => {
-            let waiting = report::read_json(user_data, report::WAITING_FILE, &mut problems);
+            let waiting = report::read_waiting(user_data, &mut problems);
             id.parse()
                 .is_ok_and(|n| deck::is_waiting(&waiting, n))
                 .then_some(())
@@ -979,10 +979,11 @@ mod tests {
             "/api/deck?exclude=eroscripts:",
             "/api/deck?exclude=nope:8",
             "/api/deck?exclude=slr:",
-            "/api/deck?exclude=vrb:a%20b",
-            "/api/deck?exclude=vrb:a:b",
+            "/api/deck?exclude=pmvhaven:a%20b",
+            "/api/deck?exclude=pmvhaven:a:b",
             "/api/deck?stack=single",
             "/api/deck?stack=multi",
+            "/api/deck?stack=slr",
             "/api/deck?stack=SLR",
             "/api/deck?stack=VR",
             "/api/deck?stack=",
@@ -1024,8 +1025,8 @@ mod tests {
             ("eroscripts:0008", Some("eroscripts:8")),
             ("slr:66249", Some("slr:66249")),
             (
-                "vrb:6accfc2cff316f0c39086f52",
-                Some("vrb:6accfc2cff316f0c39086f52"),
+                "pmvhaven:6accfc2cff316f0c39086f52",
+                Some("pmvhaven:6accfc2cff316f0c39086f52"),
             ),
             ("pmvhaven:abc_1-2", Some("pmvhaven:abc_1-2")),
             (
@@ -1038,9 +1039,9 @@ mod tests {
             ("eroscripts", None),
             (":8", None),
             ("SLR:8", None),
-            ("vrb:", None),
-            ("vrb:a:b", None),
-            ("vrb:a/b", None),
+            ("pmvhaven:", None),
+            ("pmvhaven:a:b", None),
+            ("pmvhaven:a/b", None),
             ("dupes:a1b2-c3d4", Some("dupes:a1b2-c3d4")),
             ("dupes:c3d4-a1b2", None),
             ("dupes:a1b2", None),
@@ -1164,15 +1165,12 @@ mod tests {
                               {"id": 66249, "score": 6, "vr": true, "images": pics("s66249")}]}),
         );
         write(
-            Source::Vrb,
-            json!({"version": 1, "scenes": [
-                {"id": "6accfc2cff316f0c39086f52", "site": "vrbangers", "score": 5, "vr": true,
-                 "url": "https://vrbangers.com/video/x/", "script": {"axes": []}, "images": pics("b1")},
-                {"id": "b2", "site": "vrconk", "score": 20, "vr": true, "script": {"axes": ["twist"]}, "images": pics("b2")}]}),
-        );
-        write(
             Source::Pmvhaven,
-            json!({"version": 1, "scenes": [{"id": "p1", "score": 2, "vr": false, "images": pics("p1")}]}),
+            json!({"version": 1, "scenes": [
+                {"id": "p1", "score": 2, "vr": false, "images": pics("p1")},
+                {"id": "6accfc2cff316f0c39086f52", "score": 5, "vr": true,
+                 "url": "https://pmvhaven.com/video/x_6accfc2cff316f0c39086f52", "script": {"axes": []}, "images": pics("b1")},
+                {"id": "b2", "score": 20, "vr": true, "script": {"axes": ["twist"]}, "images": pics("b2")}]}),
         );
         write(
             Source::Faptap,
@@ -1187,17 +1185,28 @@ mod tests {
         let dir = with_scenes("tabs");
         assert_eq!(
             keys(&get_json("/api/deck", &dir)),
-            ["vrb:b2", "eroscripts:8", "eroscripts:9", "eroscripts:7"]
+            [
+                "pmvhaven:b2",
+                "eroscripts:8",
+                "eroscripts:9",
+                "eroscripts:7"
+            ]
         );
-        let v = get_json("/api/deck?stack=slr", &dir);
-        assert_eq!(keys(&v), ["slr:66249", "slr:8"]);
+        // VR: the SLR scenes among the other sources' VR scenes, by score, each once; the
+        // SLR account's quota comes with it.
+        let v = get_json("/api/deck?stack=vr", &dir);
+        assert_eq!(
+            keys(&v),
+            [
+                "slr:66249",
+                "pmvhaven:6accfc2cff316f0c39086f52",
+                "faptap:f2",
+                "slr:8"
+            ]
+        );
         assert_eq!(v["quota"]["scripts"]["remaining"], 1);
         assert_eq!(v["quotaError"], "session expired");
         assert_eq!(v["cards"][0]["id"], "66249", "scene ids are strings");
-        assert_eq!(
-            keys(&get_json("/api/deck?stack=vr", &dir)),
-            ["vrb:6accfc2cff316f0c39086f52", "faptap:f2"]
-        );
         assert_eq!(
             keys(&get_json("/api/deck?stack=flat", &dir)),
             ["faptap:1957860091331874817", "pmvhaven:p1"]
@@ -1205,14 +1214,10 @@ mod tests {
         // The page's cards go in one exclude list, by source.
         assert_eq!(
             keys(&get_json(
-                "/api/deck?stack=vr&exclude=slr:66249,vrb:6accfc2cff316f0c39086f52,eroscripts:8",
+                "/api/deck?stack=vr&exclude=slr:66249,pmvhaven:6accfc2cff316f0c39086f52,eroscripts:8",
                 &dir
             )),
-            ["faptap:f2"]
-        );
-        assert_eq!(
-            keys(&get_json("/api/deck?stack=slr&exclude=slr:66249", &dir)),
-            ["slr:8"]
+            ["faptap:f2", "slr:8"]
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1236,7 +1241,7 @@ mod tests {
         );
         assert_eq!(
             post(
-                "/api/scenes/vrb/swipe",
+                "/api/scenes/pmvhaven/swipe",
                 r#"{"id":"6accfc2cff316f0c39086f52","dir":"right"}"#
             )
             .0,
@@ -1258,7 +1263,7 @@ mod tests {
         assert_eq!(read(swipes::SLR).dir("66249"), Some(Dir::Right));
         assert_eq!(read(swipes::SLR).dir("8"), Some(Dir::Left));
         assert_eq!(
-            read(swipes::VRB).dir("6accfc2cff316f0c39086f52"),
+            read(swipes::PMVHAVEN).dir("6accfc2cff316f0c39086f52"),
             Some(Dir::Right)
         );
         assert_eq!(read(swipes::PMVHAVEN).dir("p1"), Some(Dir::Left));
@@ -1270,15 +1275,20 @@ mod tests {
         assert!(!dir.join(swipes::EROSCRIPTS.file).exists());
         assert_eq!(
             keys(&get_json("/api/deck", &dir)),
-            ["vrb:b2", "eroscripts:8", "eroscripts:9", "eroscripts:7"]
+            [
+                "pmvhaven:b2",
+                "eroscripts:8",
+                "eroscripts:9",
+                "eroscripts:7"
+            ]
         );
+        // VR: the SLR scene and the PMVHaven one swiped right are wanted, each from its own
+        // file; SLR 8, swiped left, is hidden.
         let v = get_json("/api/deck?stack=vr", &dir);
         assert_eq!(
             (keys(&v), v["wanted"].as_u64()),
-            (vec!["faptap:f2".to_string()], Some(1))
+            (vec!["faptap:f2".to_string()], Some(2))
         );
-        let v = get_json("/api/deck?stack=slr", &dir);
-        assert_eq!((keys(&v).len(), v["wanted"].as_u64()), (0, Some(1)));
         assert_eq!(get_json("/api/deck?stack=flat", &dir)["wanted"], 1);
 
         let (status, v) = post("/api/scenes/slr/swipe/undo", r#"{"id":"66249"}"#);
@@ -1303,22 +1313,19 @@ mod tests {
             ["faptap:1957860091331874817"]
         );
 
-        let before = std::fs::read(dir.join(swipes::VRB.file)).unwrap();
+        let before = std::fs::read(dir.join(swipes::PMVHAVEN.file)).unwrap();
+        let pmvhaven = "/api/scenes/pmvhaven/swipe";
         for (path, body, status) in [
             // Only scenes in that source's file.
-            ("/api/scenes/vrb/swipe", r#"{"id":"p1","dir":"right"}"#, 400),
+            (pmvhaven, r#"{"id":"f2","dir":"right"}"#, 400),
             ("/api/scenes/slr/swipe", r#"{"id":9,"dir":"right"}"#, 400),
-            ("/api/scenes/vrb/swipe", r#"{"id":"b2","dir":"up"}"#, 400),
-            ("/api/scenes/vrb/swipe", r#"{"id":"b2"}"#, 400),
-            (
-                "/api/scenes/vrb/swipe",
-                r#"{"id":"a:b","dir":"right"}"#,
-                400,
-            ),
-            ("/api/scenes/vrb/swipe", r#"{"id":1.5,"dir":"right"}"#, 400),
-            ("/api/scenes/vrb/swipe", r#"{"dir":"right"}"#, 400),
-            ("/api/scenes/vrb/swipe", "nope", 400),
-            ("/api/scenes/vrb/swipe/undo", "{}", 400),
+            (pmvhaven, r#"{"id":"b2","dir":"up"}"#, 400),
+            (pmvhaven, r#"{"id":"b2"}"#, 400),
+            (pmvhaven, r#"{"id":"a:b","dir":"right"}"#, 400),
+            (pmvhaven, r#"{"id":1.5,"dir":"right"}"#, 400),
+            (pmvhaven, r#"{"dir":"right"}"#, 400),
+            (pmvhaven, "nope", 400),
+            ("/api/scenes/pmvhaven/swipe/undo", "{}", 400),
             // Unknown sources and actions.
             (
                 "/api/scenes/eroscripts/swipe",
@@ -1330,21 +1337,24 @@ mod tests {
                 r#"{"id":"b2","dir":"right"}"#,
                 404,
             ),
-            ("/api/scenes/vrb", r#"{"id":"b2","dir":"right"}"#, 404),
-            ("/api/scenes/vrb/", r#"{"id":"b2","dir":"right"}"#, 404),
+            ("/api/scenes/pmvhaven", r#"{"id":"b2","dir":"right"}"#, 404),
+            ("/api/scenes/pmvhaven/", r#"{"id":"b2","dir":"right"}"#, 404),
             (
-                "/api/scenes/vrb/swipe/",
+                "/api/scenes/pmvhaven/swipe/",
                 r#"{"id":"b2","dir":"right"}"#,
                 404,
             ),
-            ("/api/scenes/vrb/undo", r#"{"id":"b2"}"#, 404),
+            ("/api/scenes/pmvhaven/undo", r#"{"id":"b2"}"#, 404),
             // The old SLR-only routes are gone.
             ("/api/slr/swipe", r#"{"id":66249,"dir":"right"}"#, 404),
             ("/api/slr/swipe/undo", r#"{"id":66249}"#, 404),
         ] {
             assert_eq!(post(path, body).0, status, "{path} {body}");
         }
-        assert_eq!(std::fs::read(dir.join(swipes::VRB.file)).unwrap(), before);
+        assert_eq!(
+            std::fs::read(dir.join(swipes::PMVHAVEN.file)).unwrap(),
+            before
+        );
         // A scene file that can't be read: a 500, nothing written.
         std::fs::write(dir.join(Source::Pmvhaven.file()), b"{oops").unwrap();
         assert_eq!(
@@ -1519,8 +1529,8 @@ mod tests {
             ])
         );
 
-        // The SLR tab: post 40 (its video on SLR) and SLR scenes with their own frames.
-        let v = get_json("/api/deck?stack=slr", &dir);
+        // The VR tab: post 40 (its video on SLR) and SLR scenes with their own frames.
+        let v = get_json("/api/deck?stack=vr", &dir);
         assert_eq!(v["cards"][0]["id"], 40);
         assert_eq!(
             images(&v, 0),
@@ -1597,12 +1607,12 @@ mod tests {
             ("GET", "/eroscripts-scout-state.json"),
             ("GET", "/eroscripts-scout-swipes.json"),
             ("GET", "/slr-scout.json"),
-            ("GET", "/vrb-scout-swipes.json"),
+            ("GET", "/pmvhaven-scout-swipes.json"),
             ("GET", "/api/slr/deck"),
             ("GET", "/api/slr/swipe"),
             ("POST", "/api/slr/deck"),
-            ("GET", "/api/scenes/vrb/swipe"),
-            ("PUT", "/api/scenes/vrb/swipe"),
+            ("GET", "/api/scenes/pmvhaven/swipe"),
+            ("PUT", "/api/scenes/pmvhaven/swipe"),
             ("GET", "/api/swipe"),
             ("GET", "/swipe/"),
             ("POST", "/api/drive"),

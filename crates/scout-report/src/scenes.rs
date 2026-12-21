@@ -1,8 +1,7 @@
 //! The scenes the site scouts found, as deck cards: SexLikeReal (`slr-scout.json`,
-//! `npm run slr:scout`), VRBangers and VRConk (`vrb-scout.json`, `vrb:scout`), PMVHaven
-//! (`pmvhaven-scout.json`, `pmvhaven:scout`) and FapTap (`faptap-scout.json`'s `candidates`,
-//! `faptap:scout`). Each source has its own swipes file (crate::swipes); a right swipe is
-//! what that scout's `--fetch` downloads.
+//! `npm run slr:scout`), PMVHaven (`pmvhaven-scout.json`, `pmvhaven:scout`) and FapTap
+//! (`faptap-scout.json`'s `candidates`, `faptap:scout`). Each source has its own swipes file
+//! (crate::swipes); a right swipe is what that scout's `--fetch` downloads.
 //!
 //! A scene leaves the deck once downloaded (`fetchedAt`), when the library already holds it
 //! (`inLibrary`), and when a waiting EroScripts post brings the same video (Covered: the post
@@ -20,18 +19,16 @@ use std::collections::HashSet;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Source {
     Slr,
-    Vrb,
     Pmvhaven,
     Faptap,
 }
 
 impl Source {
-    pub const ALL: [Source; 4] = [Source::Slr, Source::Vrb, Source::Pmvhaven, Source::Faptap];
+    pub const ALL: [Source; 3] = [Source::Slr, Source::Pmvhaven, Source::Faptap];
 
     pub fn name(self) -> &'static str {
         match self {
             Source::Slr => "slr",
-            Source::Vrb => "vrb",
             Source::Pmvhaven => "pmvhaven",
             Source::Faptap => "faptap",
         }
@@ -45,7 +42,6 @@ impl Source {
     pub fn file(self) -> &'static str {
         match self {
             Source::Slr => "slr-scout.json",
-            Source::Vrb => "vrb-scout.json",
             Source::Pmvhaven => "pmvhaven-scout.json",
             Source::Faptap => "faptap-scout.json",
         }
@@ -54,7 +50,6 @@ impl Source {
     pub fn swipes(self) -> Store {
         match self {
             Source::Slr => swipes::SLR,
-            Source::Vrb => swipes::VRB,
             Source::Pmvhaven => swipes::PMVHAVEN,
             Source::Faptap => swipes::FAPTAP,
         }
@@ -106,8 +101,8 @@ fn handmade_twist(source: Source, s: &Value) -> bool {
     source != Source::Faptap && deck::names_twist(s.get("script").and_then(|sc| sc.get("axes")))
 }
 
-/// The deck tab a scene goes to: SexLikeReal's → Slr (its downloads cost the quota); else a
-/// script with a hand-made twist → Twist, else VR or Flat by `vr`, whatever other axes it has.
+/// The deck tab a scene goes to: SexLikeReal's → VR (deck::Stack::of); else a script with a
+/// hand-made twist → Twist, else VR or Flat by `vr`, whatever other axes it has.
 pub fn stack_of(source: Source, s: &Value) -> Stack {
     Stack::of(
         source == Source::Slr,
@@ -122,63 +117,30 @@ pub fn stack_of(source: Source, s: &Value) -> Stack {
 pub struct Covered {
     /// SLR scene ids (a post video's `slrSceneId`).
     pub slr: HashSet<String>,
-    /// VRBangers page slugs (a post video's `slug`, else its URL's), lowercased.
-    pub vrb: HashSet<String>,
 }
 
 impl Covered {
-    /// From every waiting post's scene videos with host `slr` or `vrbangers`.
+    /// From every waiting post's scene videos with host `slr`.
     pub fn of(waiting: &Value) -> Covered {
-        let mut c = Covered::default();
-        let videos = waiting
+        let slr = waiting
             .get("candidates")
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
             .filter_map(|p| p.get("scenes").and_then(Value::as_array))
             .flatten()
-            .filter_map(|s| s.get("video"));
-        for v in videos {
-            match v.get("host").and_then(Value::as_str) {
-                Some("slr") => {
-                    if let Some(id) = v.get("slrSceneId").and_then(id_of) {
-                        c.slr.insert(id.to_string());
-                    }
-                }
-                Some("vrbangers") => {
-                    let slug =
-                        str_of(v, "slug").or_else(|| str_of(v, "url").and_then(|u| url_slug(&u)));
-                    if let Some(slug) = slug {
-                        c.vrb.insert(slug.to_lowercase());
-                    }
-                }
-                _ => {}
-            }
-        }
-        c
+            .filter_map(|s| s.get("video"))
+            .filter(|v| v.get("host").and_then(Value::as_str) == Some("slr"))
+            .filter_map(|v| v.get("slrSceneId").and_then(id_of))
+            .map(|id| id.to_string())
+            .collect();
+        Covered { slr }
     }
 
     /// Whether a waiting post brings `source`'s scene `id`.
-    pub fn covers(&self, source: Source, id: &str, scene: &Value) -> bool {
-        match source {
-            Source::Slr => self.slr.contains(id),
-            Source::Vrb => str_of(scene, "url")
-                .and_then(|u| url_slug(&u))
-                .is_some_and(|slug| self.vrb.contains(&slug.to_lowercase())),
-            Source::Pmvhaven | Source::Faptap => false,
-        }
+    pub fn covers(&self, source: Source, id: &str) -> bool {
+        source == Source::Slr && self.slr.contains(id)
     }
-}
-
-/// The last path segment of a page URL (`https://vrbangers.com/video/wet-and-wild/` →
-/// `wet-and-wild`), without query or fragment.
-fn url_slug(url: &str) -> Option<String> {
-    let path = url.split(['?', '#']).next()?;
-    let path = path.split_once("://").map_or(path, |(_, rest)| rest);
-    let (_, path) = path.split_once('/')?;
-    path.split('/')
-        .rfind(|seg| !seg.is_empty())
-        .map(str::to_string)
 }
 
 fn flag(v: &Value, key: &str) -> bool {
@@ -192,10 +154,11 @@ fn https(u: Option<String>) -> Option<String> {
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SceneCard {
-    /// `slr`, `vrb`, `pmvhaven`, `faptap` or `creators` (crate::creators): where the swipe
-    /// goes (`/api/scenes/<source>/swipe`).
+    /// `slr`, `pmvhaven`, `faptap` or `creators` (crate::creators): where the swipe goes
+    /// (`/api/scenes/<source>/swipe`).
     pub source: &'static str,
-    /// The site the scene is on (`vrbangers` or `vrconk` for vrb; else the source): the badge.
+    /// The site the scene is on (the scout's `site`, else the source; a creator post's kind):
+    /// the badge.
     pub site: String,
     /// The site's own id, always a string (SLR's numbers too).
     pub id: String,
@@ -221,7 +184,7 @@ pub struct SceneCard {
     pub vr: bool,
     pub creampie: bool,
     pub runtime_ms: Option<u64>,
-    /// Release (SLR, VRBangers) or upload date.
+    /// Release (SLR) or upload date.
     pub date: Option<String>,
     pub fps: Option<f64>,
     pub passthrough: bool,
@@ -314,7 +277,7 @@ fn scene_url(source: Source, id: &str, s: &Value) -> Option<String> {
             None => format!("https://www.sexlikereal.com/scenes/{id}"),
         }),
         Source::Faptap => Some(format!("https://faptap.net/v/{id}")),
-        Source::Vrb | Source::Pmvhaven => None,
+        Source::Pmvhaven => None,
     })
 }
 
@@ -357,7 +320,7 @@ pub fn card(source: Source, id: String, s: &Value) -> SceneCard {
         script: match source {
             Source::Slr => script_source.is_some(),
             Source::Faptap => true,
-            Source::Vrb | Source::Pmvhaven => s.get("script").is_some_and(Value::is_object),
+            Source::Pmvhaven => s.get("script").is_some_and(Value::is_object),
         },
         axes: if source == Source::Faptap {
             Vec::new()
@@ -394,35 +357,34 @@ mod tests {
         assert_eq!(Source::parse("eroscripts"), None);
         assert_eq!(Source::parse("SLR"), None);
         assert_eq!(Source::Faptap.file(), "faptap-scout.json");
-        assert_eq!(Source::Vrb.swipes().file, "vrb-scout-swipes.json");
+        assert_eq!(Source::Pmvhaven.swipes().file, "pmvhaven-scout-swipes.json");
     }
 
     #[test]
-    fn tabs_slr_then_twist_then_vr() {
+    fn tabs_slr_is_vr_then_twist_then_vr() {
         let twist = json!({"vr": true, "script": {"url": "https://x/a.funscript", "axes": ["twist", "roll"]}});
         let vr = json!({"vr": true, "script": {"axes": []}});
         let flat = json!({"vr": false, "script": null});
-        for src in [Source::Vrb, Source::Pmvhaven] {
-            assert_eq!(stack_of(src, &twist), Stack::Twist, "{src:?}");
-            assert_eq!(stack_of(src, &vr), Stack::Vr, "{src:?}");
-            assert_eq!(stack_of(src, &flat), Stack::Flat, "{src:?}");
-            assert_eq!(stack_of(src, &json!({"vr": true})), Stack::Vr);
-            // Hand-made axes without a twist are like none: VR or Flat by `vr`.
-            for vr in [true, false] {
-                let other = json!({"vr": vr, "script": {"axes": ["roll", "pitch"]}});
-                let tab = if vr { Stack::Vr } else { Stack::Flat };
-                assert_eq!(stack_of(src, &other), tab, "{src:?}");
-                let c = card(src, "x".into(), &other);
-                assert_eq!(
-                    (c.handmade_twist, &c.axes[..]),
-                    (false, &["roll".to_string(), "pitch".to_string()][..])
-                );
-            }
-            assert!(card(src, "x".into(), &twist).handmade_twist);
+        let src = Source::Pmvhaven;
+        assert_eq!(stack_of(src, &twist), Stack::Twist);
+        assert_eq!(stack_of(src, &vr), Stack::Vr);
+        assert_eq!(stack_of(src, &flat), Stack::Flat);
+        assert_eq!(stack_of(src, &json!({"vr": true})), Stack::Vr);
+        // Hand-made axes without a twist are like none: VR or Flat by `vr`.
+        for vr in [true, false] {
+            let other = json!({"vr": vr, "script": {"axes": ["roll", "pitch"]}});
+            let tab = if vr { Stack::Vr } else { Stack::Flat };
+            assert_eq!(stack_of(src, &other), tab);
+            let c = card(src, "x".into(), &other);
+            assert_eq!(
+                (c.handmade_twist, &c.axes[..]),
+                (false, &["roll".to_string(), "pitch".to_string()][..])
+            );
         }
-        // Every SLR scene costs the quota: the SLR tab, whatever its script or VR.
+        assert!(card(src, "x".into(), &twist).handmade_twist);
+        // Every SLR scene is on VR, whatever its script or `vr`.
         for s in [&twist, &vr, &flat] {
-            assert_eq!(stack_of(Source::Slr, s), Stack::Slr);
+            assert_eq!(stack_of(Source::Slr, s), Stack::Vr);
         }
         // FapTap is always single-axis, whatever its list says.
         assert_eq!(stack_of(Source::Faptap, &twist), Stack::Vr);
@@ -430,67 +392,30 @@ mod tests {
         assert_eq!(stack_of(Source::Faptap, &json!({"vr": false})), Stack::Flat);
         // An axes list of empty names counts as none.
         assert_eq!(
-            stack_of(Source::Vrb, &json!({"script": {"axes": [""]}})),
+            stack_of(Source::Pmvhaven, &json!({"script": {"axes": [""]}})),
             Stack::Flat
         );
     }
 
     #[test]
-    fn waiting_posts_cover_their_slr_and_vrbangers_videos() {
+    fn waiting_posts_cover_their_slr_videos() {
         let waiting = json!({"candidates": [
             {"id": 1, "scenes": [
                 {"video": {"host": "slr", "slrSceneId": 66249}},
-                {"video": {"host": "slr", "slrSceneId": "51207"}},
-                {"video": {"host": "vrbangers", "slug": "Full-Body-Massage", "url": "https://vrbangers.com/video/other/"}}]},
+                {"video": {"host": "slr", "slrSceneId": "51207"}}]},
             {"id": 2, "scenes": [
-                {"video": {"host": "vrbangers", "url": "https://vrbangers.com/video/and-the-award/?x=1"}},
-                {"video": {"host": "MEGA", "slug": "mega-slug"}}]},
+                {"video": {"host": "MEGA", "slrSceneId": 70000}},
+                {"video": {"host": "slr"}}]},
             {"id": 3}
         ]});
         let c = Covered::of(&waiting);
         assert_eq!(c.slr, HashSet::from(["66249".into(), "51207".into()]));
-        assert_eq!(
-            c.vrb,
-            HashSet::from(["full-body-massage".into(), "and-the-award".into()])
-        );
-        assert!(c.covers(Source::Slr, "66249", &Value::Null));
-        assert!(!c.covers(Source::Slr, "1", &Value::Null));
-        let vrb = |url: &str| json!({"url": url});
-        assert!(c.covers(
-            Source::Vrb,
-            "x",
-            &vrb("https://vrbangers.com/video/full-body-massage/")
-        ));
-        assert!(c.covers(
-            Source::Vrb,
-            "x",
-            &vrb("https://vrbangers.com/video/and-the-award")
-        ));
-        assert!(!c.covers(
-            Source::Vrb,
-            "x",
-            &vrb("https://vrbangers.com/video/other-one/")
-        ));
-        assert!(!c.covers(Source::Vrb, "x", &json!({})));
-        // A VRBangers slug never covers another source's scene; nor a MEGA video's slug.
-        assert!(!c.covers(
-            Source::Pmvhaven,
-            "x",
-            &vrb("https://pmvhaven.com/video/full-body-massage")
-        ));
-        assert!(!c.vrb.contains("mega-slug"));
+        assert!(c.covers(Source::Slr, "66249"));
+        assert!(!c.covers(Source::Slr, "1"));
+        // An SLR scene id never covers another source's scene with the same id.
+        assert!(!c.covers(Source::Pmvhaven, "66249"));
+        assert!(!c.covers(Source::Faptap, "51207"));
         assert_eq!(Covered::of(&Value::Null), Covered::default());
-    }
-
-    #[test]
-    fn url_slugs() {
-        assert_eq!(
-            url_slug("https://vrbangers.com/video/wet-and-wild-in-malibu/").as_deref(),
-            Some("wet-and-wild-in-malibu")
-        );
-        assert_eq!(url_slug("https://x.com/a/b?c=/d#e").as_deref(), Some("b"));
-        assert_eq!(url_slug("https://x.com/"), None);
-        assert_eq!(url_slug("https://x.com"), None);
     }
 
     #[test]
@@ -504,9 +429,9 @@ mod tests {
     #[test]
     fn a_contract_scene_as_a_card() {
         let s = json!({
-            "id": "6accfc2cff316f0c39086f52", "site": "vrconk",
-            "url": "https://vrconk.com/video/wet-and-wild/", "title": "Wet & Wild",
-            "studio": "VRConk", "actors": ["Angel Youngs"], "date": "2026-10-14", "durationS": 4041,
+            "id": "6accfc2cff316f0c39086f52", "site": "pmvhaven",
+            "url": "https://pmvhaven.com/video/wet-and-wild_6accfc2cff316f0c39086f52", "title": "Wet & Wild",
+            "studio": "Uploader", "actors": ["Angel Youngs"], "date": "2026-10-14", "durationS": 4041,
             "thumbnail": "https://c/t.jpg",
             "images": ["https://c/1.jpg", "http://c/2.jpg", "https://c/t.jpg", "https://c/3.jpg",
                        "https://c/4.jpg", "https://c/5.jpg", "https://c/6.jpg"],
@@ -517,14 +442,18 @@ mod tests {
             "inLibrary": false, "fetchedAt": null, "score": 7.5,
             "scoreParts": {"vr": 3, "tag:creampie": 2}
         });
-        let c =
-            serde_json::to_value(card(Source::Vrb, "6accfc2cff316f0c39086f52".into(), &s)).unwrap();
+        let c = serde_json::to_value(card(
+            Source::Pmvhaven,
+            "6accfc2cff316f0c39086f52".into(),
+            &s,
+        ))
+        .unwrap();
         assert_eq!(
             c,
             json!({
-                "source": "vrb", "site": "vrconk", "id": "6accfc2cff316f0c39086f52",
-                "url": "https://vrconk.com/video/wet-and-wild/", "title": "Wet & Wild",
-                "author": "VRConk", "actors": ["Angel Youngs"],
+                "source": "pmvhaven", "site": "pmvhaven", "id": "6accfc2cff316f0c39086f52",
+                "url": "https://pmvhaven.com/video/wet-and-wild_6accfc2cff316f0c39086f52", "title": "Wet & Wild",
+                "author": "Uploader", "actors": ["Angel Youngs"],
                 "images": (["t", "1", "3", "4", "5", "6"].map(|n| json!({"url": format!("https://c/{n}.jpg"), "from": "scene"}))),
                 "score": 7.5, "scoreParts": {"vr": 3, "tag:creampie": 2}, "vr": true, "creampie": true,
                 "runtimeMs": 4_041_000, "date": "2026-10-14", "fps": 60.0, "passthrough": true,
@@ -596,7 +525,7 @@ mod tests {
         assert_eq!(ids, ["1957860091331874817", "12"]);
         assert!(is_scene(Source::Faptap, &file, "12"));
         assert!(!is_scene(Source::Faptap, &file, "not-read"));
-        assert!(!is_scene(Source::Vrb, &file, "12"));
+        assert!(!is_scene(Source::Slr, &file, "12"));
     }
 
     #[test]

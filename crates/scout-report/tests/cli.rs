@@ -328,9 +328,8 @@ fn every_source_deals_into_the_tabs_and_swipes_into_its_own_file() {
         {"id": 34, "title": "SLR post", "score": 4, "axisType": "single", "vr": true, "tagScores": {"pov": 2},
          "scenes": [{"axes": [], "video": {"name": "A - B (C)_180_LR.mp4", "host": "slr", "slrSceneId": 66249,
              "slrLabel": "b-66249", "url": "https://www.sexlikereal.com/scenes/b-66249", "size": null, "height": 2880}}]},
-        {"id": 35, "title": "VRBangers post", "score": 3, "vr": true,
-         "scenes": [{"axes": [], "video": {"host": "vrbangers", "slug": "same-scene",
-             "url": "https://vrbangers.com/video/same-scene/"}}]}
+        {"id": 35, "title": "VR post", "score": 3, "vr": true,
+         "scenes": [{"axes": [], "video": {"host": "MEGA"}}]}
     ]});
     let slr = json!({"generatedAt": "2026-11-13T18:00:00.000Z",
     "quota": {"videos": {"remaining": 30, "total": 35}},
@@ -341,18 +340,14 @@ fn every_source_deals_into_the_tabs_and_swipes_into_its_own_file() {
          "scriptSource": "slr-handcrafted", "scoreParts": {"vr": 2, "tag:milf": 2}},
         {"id": 70001, "title": "Downloaded", "score": 9, "vr": true, "fetchedAt": "2026-11-13T19:00:00.000Z"}
     ]});
-    let vrb = json!({"version": 1, "generatedAt": "2026-11-17T18:00:00.000Z", "scenes": [
-        {"id": "6accfc2cff316f0c39086f52", "site": "vrbangers", "url": "https://vrbangers.com/video/same-scene/",
-         "title": "Same as post 35", "score": 50, "vr": true, "script": {"axes": []}},
-        {"id": "7b", "site": "vrconk", "url": "https://vrconk.com/video/hand-made/", "title": "Hand-made twist",
-         "studio": "VRConk", "score": 7, "vr": true, "script": {"url": "https://mov/x.funscript", "axes": ["twist", "roll"]},
-         "thumbnail": "https://content/7b.jpg", "images": ["https://content/7b-2.jpg", "https://content/7b-3.jpg", "https://content/7b-4.jpg"]},
-        {"id": "8c", "site": "vrbangers", "url": "https://vrbangers.com/video/in-library/", "score": 70, "vr": true,
-         "inLibrary": true}
-    ]});
-    let pmvhaven = json!({"version": 1, "scenes": [
+    let pmvhaven = json!({"version": 1, "generatedAt": "2026-11-17T18:00:00.000Z", "scenes": [
         {"id": "pmv1", "site": "pmvhaven", "url": "https://pmvhaven.com/video/x_pmv1", "title": "Flat PMV",
-         "score": 2, "vr": false, "pmv": true, "script": {"axes": []}, "images": four("https://pmv/1")}
+         "score": 2, "vr": false, "pmv": true, "script": {"axes": []}, "images": four("https://pmv/1")},
+        {"id": "7b", "site": "pmvhaven", "url": "https://pmvhaven.com/video/hand-made_7b", "title": "Hand-made twist",
+         "studio": "Uploader", "score": 7, "vr": true, "script": {"url": "https://mov/x.funscript", "axes": ["twist", "roll"]},
+         "thumbnail": "https://content/7b.jpg", "images": ["https://content/7b-2.jpg", "https://content/7b-3.jpg", "https://content/7b-4.jpg"]},
+        {"id": "8c", "site": "pmvhaven", "url": "https://pmvhaven.com/video/in-library_8c", "score": 70, "vr": true,
+         "inLibrary": true}
     ]});
     let faptap = json!({"generatedAt": "2026-11-15T00:00:00.000Z", "candidates": [
         {"id": "1957860091331874817", "title": "FapTap flat", "url": "https://faptap.net/v/1957860091331874817",
@@ -376,7 +371,6 @@ fn every_source_deals_into_the_tabs_and_swipes_into_its_own_file() {
     fs::write(ud.join("eroscripts-scout.json"), waiting.to_string()).unwrap();
     for (name, v) in [
         ("slr-scout.json", &slr),
-        ("vrb-scout.json", &vrb),
         ("pmvhaven-scout.json", &pmvhaven),
         ("faptap-scout.json", &faptap),
     ] {
@@ -404,7 +398,7 @@ fn every_source_deals_into_the_tabs_and_swipes_into_its_own_file() {
 
     // Twist: the post and the scene with a hand-made twist.
     let twist = deck("/api/deck?stack=twist&years=0");
-    assert_eq!(cards(&twist), ["eroscripts:31", "vrb:7b"]);
+    assert_eq!(cards(&twist), ["eroscripts:31", "pmvhaven:7b"]);
     assert_eq!(
         twist["cards"][1]["images"],
         json!(
@@ -417,28 +411,36 @@ fn every_source_deals_into_the_tabs_and_swipes_into_its_own_file() {
     for c in twist["cards"].as_array().unwrap() {
         assert_eq!(c["handmadeTwist"], true, "{c}");
     }
-    // VR: VRBangers same-scene loses to its post; 8c is in the library; nothing from SLR. A
-    // post with other hand-made axes (36) is here like a single-axis one, without the chip.
+    // VR: the VR posts and everything that downloads from SexLikeReal in one stack, by score,
+    // each card once: SLR scene 51207, post 34 (its video on SLR; it wins over SLR 66249, and
+    // 70001 is downloaded), then posts 35 and 36. PMVHaven 8c is in the library. A post with
+    // other hand-made axes (36) is here like a single-axis one, without the chip.
     let vr = deck("/api/deck?stack=vr&years=0");
-    assert_eq!(cards(&vr), ["eroscripts:35", "eroscripts:36"]);
-    assert_eq!(vr["cards"][1]["handmadeTwist"], false);
     assert_eq!(
-        vr["cards"][1]["scenes"][0]["axes"],
+        cards(&vr),
+        [
+            "slr:51207",
+            "eroscripts:34",
+            "eroscripts:35",
+            "eroscripts:36"
+        ]
+    );
+    assert_eq!(vr["cards"][3]["handmadeTwist"], false);
+    assert_eq!(
+        vr["cards"][3]["scenes"][0]["axes"],
         json!(["roll", "pitch"])
     );
     assert_eq!(
         (vr["remaining"].as_u64(), vr["wanted"].as_u64()),
-        (Some(2), Some(0))
+        (Some(4), Some(0))
     );
-    assert_eq!(vr["generatedAt"]["vrb"], "2026-11-17T18:00:00.000Z");
-    // SLR: everything that downloads from SexLikeReal; post 34 wins over SLR 66249, 70001 is
-    // downloaded.
-    let slr_tab = deck("/api/deck?stack=slr&years=0");
-    assert_eq!(cards(&slr_tab), ["slr:51207", "eroscripts:34"]);
-    assert_eq!(slr_tab["quota"]["videos"]["remaining"], 30);
-    assert_eq!(slr_tab["cards"][0]["scriptSource"], "slr-handcrafted");
+    assert_eq!(vr["generatedAt"]["pmvhaven"], "2026-11-17T18:00:00.000Z");
+    // What a swipe on an SLR card goes by: the account's quota, the scene's script source,
+    // the post's video on SLR.
+    assert_eq!(vr["quota"]["videos"]["remaining"], 30);
+    assert_eq!(vr["cards"][0]["scriptSource"], "slr-handcrafted");
     assert_eq!(
-        slr_tab["cards"][1]["slrVideo"]["url"],
+        vr["cards"][1]["slrVideo"]["url"],
         "https://www.sexlikereal.com/scenes/b-66249"
     );
     // Flat: FapTap and PMVHaven (undated: every year, `years=0`), and the posts with other
@@ -458,11 +460,13 @@ fn every_source_deals_into_the_tabs_and_swipes_into_its_own_file() {
     }
     assert_eq!(flat["cards"][0]["runtimeMs"], 300_000);
 
-    // One right swipe per source, each into its own file.
+    // One right swipe per source, each into its own file: on VR, the posts into the
+    // EroScripts file and the SLR scene into SLR's.
     for (path, body) in [
         ("/api/swipe", r#"{"id":34,"dir":"right"}"#),
+        ("/api/swipe", r#"{"id":35,"dir":"right"}"#),
         ("/api/scenes/slr/swipe", r#"{"id":51207,"dir":"right"}"#),
-        ("/api/scenes/vrb/swipe", r#"{"id":"7b","dir":"right"}"#),
+        ("/api/scenes/pmvhaven/swipe", r#"{"id":"7b","dir":"right"}"#),
         (
             "/api/scenes/pmvhaven/swipe",
             r#"{"id":"pmv1","dir":"right"}"#,
@@ -484,19 +488,29 @@ fn every_source_deals_into_the_tabs_and_swipes_into_its_own_file() {
     let slr_swipes = read("slr-scout-swipes.json");
     assert_eq!(slr_swipes["swipes"]["51207"]["dir"], "right");
     assert_eq!(slr_swipes["swipes"]["70001"]["dir"], "right", "kept");
-    assert_eq!(
-        read("vrb-scout-swipes.json")["swipes"]["7b"]["dir"],
-        "right"
-    );
-    assert_eq!(
-        read("pmvhaven-scout-swipes.json")["swipes"]["pmv1"]["dir"],
-        "right"
-    );
+    let swiped = |name: &str| -> Vec<String> {
+        let mut ids: Vec<String> = read(name)["swipes"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect();
+        ids.sort();
+        ids
+    };
+    assert_eq!(swiped("eroscripts-scout-swipes.json"), ["34", "35"]);
+    assert_eq!(swiped("slr-scout-swipes.json"), ["51207", "70001"]);
+    for id in ["7b", "pmv1"] {
+        assert_eq!(
+            read("pmvhaven-scout-swipes.json")["swipes"][id]["dir"],
+            "right"
+        );
+    }
     assert_eq!(
         read("faptap-scout-swipes.json")["swipes"]["1957860091331874817"]["dir"],
         "right"
     );
-    for (tab, left, wanted) in [("twist", 1, 1), ("vr", 2, 0), ("slr", 0, 2), ("flat", 2, 2)] {
+    for (tab, left, wanted) in [("twist", 1, 1), ("vr", 1, 3), ("flat", 2, 2)] {
         let d = deck(&format!("/api/deck?stack={tab}&years=0"));
         assert_eq!(
             (d["remaining"].as_u64(), d["wanted"].as_u64()),
@@ -507,22 +521,128 @@ fn every_source_deals_into_the_tabs_and_swipes_into_its_own_file() {
 
     // Undo, each through its own endpoint.
     assert_eq!(
-        post(port, "/api/scenes/vrb/swipe/undo", r#"{"id":"7b"}"#).1["removed"],
+        post(port, "/api/scenes/pmvhaven/swipe/undo", r#"{"id":"7b"}"#).1["removed"],
         true
     );
     assert_eq!(
         post(port, "/api/swipe/undo", r#"{"id":34}"#).1["removed"],
         true
     );
-    assert!(read("vrb-scout-swipes.json")["swipes"].get("7b").is_none());
+    assert!(
+        read("pmvhaven-scout-swipes.json")["swipes"]
+            .get("7b")
+            .is_none()
+    );
     assert_eq!(cards(&deck("/api/deck?stack=twist&years=0")).len(), 2);
-    assert_eq!(cards(&deck("/api/deck?stack=slr&years=0")).len(), 1);
-    // The old SLR tab's routes are gone.
+    assert_eq!(
+        cards(&deck("/api/deck?stack=vr&years=0")),
+        ["eroscripts:34", "eroscripts:36"]
+    );
+    // SLR has no tab or routes of its own.
+    assert_eq!(get(port, "/api/deck?stack=slr").0, 400);
     assert_eq!(get(port, "/api/slr/deck").0, 404);
     assert_eq!(
         post(port, "/api/slr/swipe", r#"{"id":51207,"dir":"left"}"#).0,
         404
     );
+}
+
+#[test]
+fn a_video_on_vrbangers_only_is_not_offered() {
+    let tmp = TempDir::new("vrbangers");
+    let ud = tmp.0.join("userData");
+    fs::create_dir_all(&ud).unwrap();
+    let on_site = json!({"axes": [], "video": {"name": "VRBANGERS_scene_8K_180x180_3dh.mp4",
+        "host": "vrbangers", "url": "https://vrbangers.com/video/scene/", "size": 9_000_000_000u64}});
+    let on_mega = json!({"axes": [], "video": {"name": "free.mp4", "host": "mega",
+        "url": "https://mega.nz/file/x", "size": 2_000_000_000u64}});
+    let waiting = json!({"candidates": [
+        {"id": 41, "title": "VRBangers - Only on the site", "score": 9, "vr": true,
+         "hosts": ["vrbangers"], "scenes": [on_site]},
+        {"id": 42, "title": "VRBangers - Also on MEGA", "score": 5, "vr": true,
+         "hosts": ["vrbangers", "MEGA"], "scenes": [on_site, on_mega]},
+        {"id": 43, "title": "VRBangers - Swiped right earlier", "score": 4, "vr": true,
+         "hosts": ["vrbangers"], "scenes": [on_site]},
+        {"id": 44, "title": "VRBangers - Also on MEGA, swiped right", "score": 3, "vr": true,
+         "hosts": ["vrbangers", "MEGA"], "scenes": [on_site, on_mega]}
+    ]});
+    let topics: serde_json::Map<String, Value> = (41..=44)
+        .map(|id| {
+            (
+                id.to_string(),
+                json!({"images": four(&format!("https://x/{id}"))}),
+            )
+        })
+        .collect();
+    let right = json!({"dir": "right", "at": "2026-12-01T10:00:00.000Z"});
+    for (name, v) in [
+        ("eroscripts-scout.json", waiting),
+        (
+            "eroscripts-scout-state.json",
+            json!({"version": 1, "topics": topics}),
+        ),
+        (
+            "eroscripts-scout-swipes.json",
+            json!({"version": 1, "swipes": {"43": right, "44": right}}),
+        ),
+    ] {
+        fs::write(ud.join(name), v.to_string()).unwrap();
+    }
+    let (_server, port) = start(&ud);
+    let json_of = |path: &str| -> Value { serde_json::from_slice(&get(port, path).2).unwrap() };
+
+    // The deck: only the post with a video elsewhere, and of it only that video.
+    let vr = json_of("/api/deck?stack=vr&years=0");
+    let cards = vr["cards"].as_array().unwrap();
+    assert_eq!(cards.len(), 1);
+    assert_eq!(
+        (vr["remaining"].as_u64(), vr["wanted"].as_u64()),
+        (Some(1), Some(1))
+    );
+    let card = &cards[0];
+    assert_eq!(
+        (card["id"].as_u64(), card["videos"].as_u64()),
+        (Some(42), Some(1))
+    );
+    assert_eq!(card["hosts"], json!(["MEGA"]));
+    assert_eq!(card["gb"], 2.0);
+    let scenes = card["scenes"].as_array().unwrap();
+    assert_eq!(scenes.len(), 1);
+    assert_eq!(
+        (scenes[0]["name"].as_str(), scenes[0]["host"].as_str()),
+        (Some("free.mp4"), Some("mega"))
+    );
+    assert_eq!(card["download"].as_array().unwrap().len(), 1);
+    for tab in ["twist", "flat"] {
+        let d = json_of(&format!("/api/deck?stack={tab}&years=0"));
+        assert_eq!(d["cards"], json!([]), "{tab}");
+    }
+    // A swipe on the post that isn't offered is refused.
+    assert_eq!(
+        post(port, "/api/swipe", r#"{"id":41,"dir":"right"}"#).0,
+        400
+    );
+
+    // Downloads: the post with a MEGA video waits for it; the one on the site only is off
+    // the list.
+    let d = json_of("/api/downloads");
+    let listed = |tab: &str| -> Vec<String> {
+        d[tab]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| format!("{}:{}", i["source"].as_str().unwrap(), i["id"]))
+            .collect()
+    };
+    assert_eq!(listed("waiting"), [r#"eroscripts:"44""#]);
+    assert_eq!(d["waiting"][0]["gb"], 2.0);
+    assert_eq!(
+        d["waiting"][0]["videoUrl"], "https://mega.nz/file/x",
+        "its Watch link is the video that downloads"
+    );
+    assert_eq!(listed("wont"), [r#"eroscripts:"43""#]);
+    assert_eq!(d["wont"][0]["note"], "not on the waiting list any more");
+    assert!(listed("slr").is_empty() && listed("recent").is_empty());
 }
 
 #[test]

@@ -1,7 +1,7 @@
 //! `npm run pornstar:tags`: tag library videos with the pornstars they show.
 //! The list and threshold are `pornstarTags` in
-//! shared/content-preferences.json; performers the VRBangers scout names
-//! in its scene folders join it. Each run recomputes
+//! shared/content-preferences.json; performers the library's VRBangers
+//! scene folders name join it. Each run recomputes
 //! `<userData>/pornstar-tags.json` from the library (applied tags per video,
 //! every performer's scene count), which the app merges into
 //! `library.scriptTags` on every scan, next to video-tags.json
@@ -152,7 +152,7 @@ fn io(e: std::io::Error) -> String {
     format!("output: {e}")
 }
 
-/// Performer names from the VRBangers scout's scene folders, first seen
+/// Performer names from the library's VRBangers scene folders, first seen
 /// first.
 pub fn discovered(videos: &[Video]) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();

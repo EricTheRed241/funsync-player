@@ -14,7 +14,6 @@
 //   npm run eroscripts:scout -- --daily      scan, then download the waiting
 //                                            posts swiped right in npm run scout:report (or wanted on the Creators site)
 //   npm run eroscripts:scout -- --frames     frames of unswiped waiting posts' videos for the swipe deck (scripts/scout-frames.mjs)
-//   vrbangers.com scenes a post links come from the paid account (scripts/vrbangers-host.mjs)
 //   SexLikeReal scenes a post links (or, for a post naming SLR without a video, SLR's scene search finds by
 //   title and script length) come from the user's SLR account (scripts/slr-host.mjs; npm run slr:scout -- --login),
 //   only with --slr: the weekly npm run slr:scout -- --fetch hands them over post by post (account quota)
@@ -37,7 +36,7 @@
 // last pass / downloads left for lack of disk space / SLR download quota used up / app running (--retitle) / another
 // scout run doing the same kind of work (one lock per kind: scan, downloads,
 // frames; lib.SCOUT_LOCKS), 3 not logged in / session expired (EroScripts,
-// VRBangers, or SexLikeReal when its scenes were all that was left to do).
+// or SexLikeReal when its scenes were all that was left to do).
 
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -65,9 +64,6 @@ const { createPacer, parseInterval, RateLimitedError, SessionExpiredError } = aw
 const { defaultUserDataDir, describeHolder, releasePidLock, takePidLock } = await import('./host-env.mjs');
 const live = await import('./scout-live.mjs');
 const streams = await import('./stream-hosts.mjs');
-const vrbHost = await import('./vrbangers-host.mjs');
-const { DEFAULT_CREDENTIALS: VRB_CREDENTIALS, LoginError } = await import('./vrbangers-browser.mjs');
-const { redactUrl } = await import('./vrbangers-lib.mjs');
 const slrHost = await import('./slr-host.mjs');
 const frames = await import('./scout-frames.mjs');
 const prefs = await import('../shared/content-preferences.js');
@@ -95,8 +91,6 @@ const YT_DLP_HOSTS = [
 const gofileHost = await import('./gofile-host.mjs');
 /** The height cap a post's videos are downloaded within (content-preferences videoCaps). */
 const heightCap = (vr) => (vr ? prefs.VR_MAX_HEIGHT : prefs.FLAT_MAX_HEIGHT);
-// Set in main (it needs the data folder and the credentials file): vrbangers.com reads, and Chrome for --fetch.
-let vrbangers = null;
 // Set in main (it needs the data folder, which holds the SLR session): sexlikereal.com reads and downloads.
 let slr = null;
 // Set in main (it needs the data folder, which holds the guest account): gofile.io listings and downloads, ≥ 1 s apart.
@@ -159,9 +153,6 @@ Download:
                          gofile.io folders (gofile.io/d/<code>) are listed as a guest (<userData>/${gofileHost.GOFILE_TOKEN_FILE};
                          gofile's own token script is fetched each run), ≥ 1 s apart, and their files paired by name
                          like MEGA's; with --dry-run each video is listed again and asked for 1 byte
-                         vrbangers.com scenes come from the paid account through headless Google Chrome (logged in
-                         once per pass; ≤ 8K, the planned file); with --dry-run the signed link is resolved and
-                         probed for 1 byte instead
                          SexLikeReal scenes (only with --slr) come from the SLR account (<userData>/slr-session.json,
                          saved by npm run slr:scout -- --login): one of its video downloads each (35 per rolling 7
                          days; none left: SLR scenes wait, exit 2), the encode within the caps, never the trailer;
@@ -171,7 +162,6 @@ Download:
                          fetch) and --manual-list leave them out and print how many: each costs one of the account's
                          weekly downloads, so the weekly npm run slr:scout -- --fetch hands them over in the user's
                          order, one post at a time (eroscripts:scout --fetch --ids <id> --slr)
-  --vrb-credentials <f>  VRBangers account file (default: ${VRB_CREDENTIALS}; lines "Username: …", "password: …")
 By hand (pixeldrain's hotlink protection needs a CAPTCHA in a browser):
   --manual-list          write ~/Downloads/download-for-fs.txt: the waiting posts' pixeldrain files with
                          their pages and instructions (with --ids: only those posts; with --auto: only posts swiped
@@ -194,8 +184,8 @@ Frames (for the swipe deck's cards; free reads only):
                          score; at most N posts (default ${frames.DEFAULT_FRAME_POSTS}).
                          Hosts: forum, rule34video, pmvhaven, hanime1 and iwara (the direct file yt-dlp finds), gofile
                          (the guest account), MEGA (stops at its
-                         bandwidth limit), SexLikeReal's free trailer (never an account download), VRBangers' public
-                         scene stills; not Pornhub (HLS only), archives or pixeldrain (its free transfer is the downloads'). ffmpeg reads a few MB per frame
+                         bandwidth limit), SexLikeReal's free trailer (never an account download); not Pornhub
+                         (HLS only), archives or pixeldrain (its free transfer is the downloads'). ffmpeg reads a few MB per frame
                          (≤ ${Math.round(frames.MAX_POST_BYTES / 1048576)} MB a video); of MEGA at most ${Math.round(frames.HOST_DAY_BYTES.mega / 1048576)} MB a day, so the downloads keep
                          their free allowance (the rest waits for the next day).
                          Each post is recorded in <userData>/${frames.FRAMES_FILE} (only --frames writes it;
@@ -226,7 +216,7 @@ Both:
   --incoming <dir>       download folder (default: the EroScripts library source, else <library parent>/EroScripts)`;
 
 function parseArgs(argv) {
-  const opts = { pages: 6, animPages: 3, backfill: 2, top: 40, passes: 1, wait: 3600, fetch: false, dryRun: false, full: false, manualDir: path.join(DOWNLOADS, 'for-fs'), vrbCredentials: VRB_CREDENTIALS };
+  const opts = { pages: 6, animPages: 3, backfill: 2, top: 40, passes: 1, wait: 3600, fetch: false, dryRun: false, full: false, manualDir: path.join(DOWNLOADS, 'for-fs') };
   const value = (i, flag) => {
     if (i + 1 >= argv.length) throw new Error(`${flag} needs a value`);
     return argv[i + 1];
@@ -265,7 +255,6 @@ function parseArgs(argv) {
       case '--user-data': opts.userData = path.resolve(value(i, a)); i++; break;
       case '--incoming': opts.incoming = path.resolve(value(i, a)); i++; break;
       case '--slr': opts.slr = true; break;
-      case '--vrb-credentials': opts.vrbCredentials = path.resolve(value(i, a)); i++; break;
       case '-h': case '--help': opts.help = true; break;
       default: throw new Error(`Unknown option: ${a}`);
     }
@@ -321,8 +310,7 @@ async function pixeldrainFiles(kind, id) {
 /**
  * Every script, video and subtitle file a post offers: author's forum uploads first (scripts, then subtitles), then MEGA, pixeldrain, gofile folders, rule34video pages
  * (one pseudo file per quality), pmvhaven pages (one pseudo file each), Pornhub, hanime1 and iwara videos (one pseudo file each,
- * the best quality within the caps), VRBangers scenes (one pseudo file each, the best quality within the VR caps:
- * a vrbangers.com/video link, a `VRBANGERS_<folder>…` file name, else the parts of a title naming VRBangers)
+ * the best quality within the caps)
  * and SexLikeReal scenes (one pseudo file each: a sexlikereal.com/scenes link, else, for a post without a video
  * that names SLR, SLR's scene search on its title, a hit counting only when its length fits a main script read
  * now into `cache`).
@@ -390,15 +378,6 @@ async function topicFiles(api, pacer, topicId, cooked, title, tags = [], cache =
         }
         process.stderr.write(`! ${topicId} ${err.message}\n`);
       }
-    }
-  }
-  const leads = vrbHost.vrbangersLeads({ hrefs, names: files.map((f) => f.name), title });
-  if (leads.length) {
-    const { files: scenes, missed } = await vrbangers.filesFor(leads);
-    if (scenes.length) hosts.add(vrbHost.VRBANGERS_HOST);
-    files.push(...scenes);
-    for (const { lead, why } of missed) {
-      if (lead.from !== 'title') process.stderr.write(`! ${topicId} vrbangers ${lead.from} ${lead.folder || lead.slugs[0]}: ${why}\n`);
     }
   }
   const slrLeads = slrHost.slrLeads({ hrefs, title, tags, text: cooked.replace(/<[^>]+>/g, ' '), hasVideo: files.some((f) => lib.isVideoName(f.name)) });
@@ -502,9 +481,9 @@ async function addScenePreviews(api, pacer, scenes, cache = new Map()) {
  * its scripts paired with its video files (topicFiles on the first post), and, for script sets that leaves
  * without a video, with the videos its replies link (lib.topicReplies; each reply's links through topicFiles
  * as a reply, without the title's leads; a reply whose links can't be read is skipped). A scene with a
- * streaming page (rule34video, pmvhaven, Pornhub, hanime1, iwara, vrbangers.com, sexlikereal.com) is checked by the length of its main
+ * streaming page (rule34video, pmvhaven, Pornhub, hanime1, iwara, sexlikereal.com) is checked by the length of its main
  * script (read now); a rule34video one gets the chosen quality's size, a pmvhaven one too when its API didn't
- * give it (a vrbangers.com page gives it; an SLR scene's comes at --fetch).
+ * give it (an SLR scene's comes at --fetch).
  * Scenes get their script preview for the swipe deck (addScenePreviews).
  */
 async function judgePost(api, pacer, t, data, { vr, libraryVideos }) {
@@ -554,6 +533,13 @@ function readScoutState(userData) {
 function writeScoutState(userData, state) {
   if (fs.existsSync(path.join(userData, frames.FRAMES_FILE))) lib.dropFrameRecords(state);
   writeAtomic(statePath(userData), JSON.stringify(state));
+}
+
+/** The saved waiting list as it reads now (lib.withoutRetiredHosts); null when there is none yet or it can't be read. */
+function readScoutList(userData) {
+  let saved;
+  try { saved = JSON.parse(fs.readFileSync(listPath(userData), 'utf8')); } catch { return null; }
+  return { ...saved, candidates: lib.withoutRetiredHosts(saved?.candidates) };
 }
 
 /** Save the waiting list (atomically: `--fetch` and `--frames` read it while a scan, `--add` or `--titles` writes it). */
@@ -696,9 +682,7 @@ async function scan(opts, { api, userData, config, incoming }) {
   }
 
   const out = listPath(userData);
-  let previous = [];
-  try { previous = JSON.parse(fs.readFileSync(out, 'utf8')).candidates || []; } catch { /* first scan */ }
-  const candidates = mergeSaved(userData, state, previous, fresh, { turnedDown, scoring, favourites, incoming, wanted });
+  const candidates = mergeSaved(userData, state, readScoutList(userData)?.candidates || [], fresh, { turnedDown, scoring, favourites, incoming, wanted });
   writeScoutList(userData, { generatedAt: new Date().toISOString(), listed, judged, rejected, candidates });
 
   const gb = (c) => c.scenes.reduce((n, sc) => n + (sc.video.size || 0), 0) / 1e9;
@@ -763,10 +747,8 @@ async function addPicked(opts, { api, userData, config, incoming }) {
   } finally {
     writeScoutState(userData, state);
   }
-  const out = listPath(userData);
-  let saved = { candidates: [] };
-  try { saved = JSON.parse(fs.readFileSync(out, 'utf8')); } catch { /* no list yet */ }
-  const candidates = mergeSaved(userData, state, saved.candidates || [], fresh, { turnedDown, scoring, favourites, incoming, wanted });
+  const saved = readScoutList(userData) || { candidates: [] };
+  const candidates = mergeSaved(userData, state, saved.candidates, fresh, { turnedDown, scoring, favourites, incoming, wanted });
   writeScoutList(userData, { ...saved, generatedAt: new Date().toISOString(), candidates });
   console.log(`\nAdded ${fresh.length} of ${opts.add.length}.${fresh.length ? ` Download them with: npm run eroscripts:scout -- --fetch --ids ${fresh.map((c) => c.id).join(',')}` : ''}`);
   return 0;
@@ -869,10 +851,9 @@ function videoSeconds(file) {
  * the main script (`scriptMs`, else the page's length) before and after
  * the download (streams.downloadFits; ffprobe afterwards) and be whole (streams.wholeDownload: the Content-Length,
  * else within 1 % of the size pmvhaven's API gives now or the size probed at the scan). Other hosts' files and
- * copies saved by hand must have the exact size listed. A vrbangers.com
- * scene's signed link is read right now (logged-in Chrome), and the host
- * checks size and length itself (vrbangers-host.mjs download); so does a
- * SexLikeReal scene's (slr-host.mjs download: quota, download type, a fresh link).
+ * copies saved by hand must have the exact size listed. A SexLikeReal
+ * scene's host checks size and length itself (slr-host.mjs download: quota,
+ * download type, a fresh link).
  * A pixeldrain file refused with HTTP 403 (CAPTCHA / hotlink protection) is marked in
  * `<userData>/eroscripts-scout-hosts.json` (`pixeldrain.captcha[<file id>]`, when) and the mark removed once
  * that file is downloaded, from the network or saved by hand (`userData` given).
@@ -928,8 +909,6 @@ async function download(api, file, dest, staging, local = [], { scriptMs = null,
       const resp = await inTurn(file.host, () => streamed.stream(now.direct));
       contentLength = resp.headers.get('content-length');
       await pipeline(Readable.fromWeb(resp.body), fs.createWriteStream(tmp));
-    } else if (file.host === vrbHost.VRBANGERS_HOST) {
-      await vrbangers.download(file, tmp, { scriptMs, videoSeconds });
     } else if (file.host === slrHost.SLR_HOST) {
       await slr.download(file, tmp, { scriptMs, videoSeconds });
     } else if (file.host === phHost.PORNHUB_HOST) {
@@ -944,7 +923,7 @@ async function download(api, file, dest, staging, local = [], { scriptMs = null,
     }
     const size = fs.statSync(tmp).size;
     // These hosts check the download against what they read right before it (size, length).
-    const selfChecked = [vrbHost.VRBANGERS_HOST, slrHost.SLR_HOST, ytSites.HANIME1_HOST, ytSites.IWARA_HOST].includes(file.host);
+    const selfChecked = [slrHost.SLR_HOST, ytSites.HANIME1_HOST, ytSites.IWARA_HOST].includes(file.host);
     if (streamed && !byHand) {
       const broken = streams.wholeDownload(size, { contentLength, listed: wantSize });
       if (broken) throw new Error(`${file.host}: ${broken}`);
@@ -1041,9 +1020,8 @@ async function pixeldrainThrottled() {
  * free bandwidth used up (`Bandwidth limit reached: N seconds until it resets`) is recorded in
  * `<userData>/eroscripts-scout-hosts.json` (`mega.until`); until then no MEGA unit starts, in this pass or a
  * later run (`megaLeft`, left for later). A unit that fails for good (lib.permanentFailure: gone, broken,
- * wrong video) is recorded as rejected with that reason (`dropped`), so no later run tries it again. Not
- * logged in to vrbangers.com ends the pass: no unit starts any more, the running ones finish, then the
- * LoginError is thrown. With `parallel` > 1 each unit prints a start line as well as its end line.
+ * wrong video) is recorded as rejected with that reason (`dropped`), so no later run tries it again.
+ * With `parallel` > 1 each unit prints a start line as well as its end line.
  */
 async function fetchPass(queue, { api, userData, incoming, staging, manualDir, parallel = 1 }) {
   const done = fetchedScenes(incoming, userData);
@@ -1095,7 +1073,6 @@ async function fetchPass(queue, { api, userData, incoming, staging, manualDir, p
   const running = new Set();
   // A folder another running unit is writing: fetchPacked leaves it alone like one already in the library.
   const busy = (u) => (dir) => [...running].some((o) => o !== u && o.dir === dir);
-  let loginError = null;
 
   const runScene = async (u, local) => {
     const { c, sc, dir, stem, video } = u;
@@ -1125,8 +1102,6 @@ async function fetchPass(queue, { api, userData, incoming, staging, manualDir, p
       console.log(`${now()} ✓ ${u.name}${kind}${note}${got === 'local' ? ' (from Downloads)' : ''}${reply && ` (${reply})`}`);
       r.ok++;
     } catch (err) {
-      // Not logged in to vrbangers.com: every later VRBangers scene would fail the same way.
-      if (err instanceof LoginError) throw err;
       // Not logged in to SexLikeReal, or no download left: the pass's other SLR scenes wait, the rest goes on.
       if (err instanceof slrHost.SlrLoginError || err instanceof slrHost.SlrQuotaError) {
         r.slrStop = err instanceof slrHost.SlrQuotaError ? 'quota' : 'login';
@@ -1147,7 +1122,7 @@ async function fetchPass(queue, { api, userData, incoming, staging, manualDir, p
   };
   const oneFinished = () => Promise.race([...running].map((u) => u.promise));
 
-  while (!loginError) {
+  for (;;) {
     const local = readLocal();
     for (let i = 0; i < pending.length;) {
       const u = pending[i];
@@ -1171,12 +1146,9 @@ async function fetchPass(queue, { api, userData, incoming, staging, manualDir, p
     const size = u.sc.video.size ? `, ${(u.sc.video.size / 1e9).toFixed(1)} GB` : '';
     if (parallel > 1) console.log(`${now()} → ${u.name}: ${u.host === 'local' ? 'saved by hand' : u.host}${size}`);
     running.add(u);
-    u.promise = (u.sc.packed ? runPacked(u, local) : runScene(u, local))
-      .catch((err) => { loginError ||= err; })
-      .finally(() => running.delete(u));
+    u.promise = (u.sc.packed ? runPacked(u, local) : runScene(u, local)).finally(() => running.delete(u));
   }
   await Promise.all([...running].map((u) => u.promise));
-  if (loginError) throw loginError;
   if (r.megaLeft) {
     const at = new Date(megaUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
     console.log(`MEGA: free bandwidth used up until ${at}; ${r.megaLeft} MEGA scene(s) left for later`);
@@ -1317,10 +1289,10 @@ function wantedPosts(userData) {
  * they cost the account's weekly quota, and the weekly SLR run takes them post by post.
  */
 function savedQueue(opts, { userData, config, incoming }) {
-  const file = listPath(userData);
-  if (!fs.existsSync(file)) throw new Error(`No scout list at ${file}; run npm run eroscripts:scout first.`);
+  const saved = readScoutList(userData);
+  if (!saved) throw new Error(`No scout list at ${listPath(userData)}; run npm run eroscripts:scout first.`);
   const { favourites, scoring } = live.scoutPreferences(config);
-  const candidates = JSON.parse(fs.readFileSync(file, 'utf8')).candidates.map((c) => lib.withCurrentFavourite(c, favourites));
+  const candidates = saved.candidates.map((c) => lib.withCurrentFavourite(c, favourites));
   const wanted = wantedPosts(userData);
   const breaks = {};
   for (const c of candidates) {
@@ -1360,10 +1332,9 @@ async function fetchAll(opts, { api, userData, config, incoming }) {
   console.log(`Queue: ${queue.length} posts, ${queue.reduce((n, c) => n + c.scenes.length, 0)} videos, ${gb.toFixed(1)} GB → ${incoming}`);
   if (opts.dryRun) {
     for (const c of queue) console.log(`  ${(lib.hasHandmadeTwist(c) ? 'twist' : '-').padEnd(6)} ${c.id} ${c.title}`);
-    const vrb = await probeVrbangers(queue, { userData, incoming });
     const slrExit = await planSlr(queue, { userData, incoming });
     const gofileExit = await planGofile(queue, { userData, incoming });
-    return Math.max(vrb, slrExit, gofileExit, await planYtDlp(queue, { userData, incoming }));
+    return Math.max(slrExit, gofileExit, await planYtDlp(queue, { userData, incoming }));
   }
   ensureLibrarySource(userData, { name: FOLDER, path: incoming });
   const staging = path.join(path.dirname(incoming), '_staging');
@@ -1371,8 +1342,7 @@ async function fetchAll(opts, { api, userData, config, incoming }) {
   let did = false;
   for (let pass = 1; pass <= Math.max(1, opts.passes); pass++) {
     console.log(`Pass ${pass}/${Math.max(1, opts.passes)}`);
-    // Chrome (vrbangers.com) starts with the pass's first VRBangers scene and is closed when the pass ends, failed or not.
-    const r = await vrbangers.run(() => fetchPass(queue, { api, userData, incoming, staging, manualDir: opts.manualDir, parallel: opts.parallel ?? 1 }));
+    const r = await fetchPass(queue, { api, userData, incoming, staging, manualDir: opts.manualDir, parallel: opts.parallel ?? 1 });
     const slrWaiting = r.slrSkipped ? `; ${r.slrSkipped} SexLikeReal scene${r.slrSkipped > 1 ? 's' : ''} waiting (${r.slrStop === 'quota' ? 'no video download left on the account' : 'not logged in to SexLikeReal'})` : '';
     const noRoom = r.noRoom ? `; ${r.noRoom} left for later: not enough disk space (${prefs.DISK.minFreePercent}% kept free)` : '';
     const dropped = r.dropped ? `; ${r.dropped} given up for good (file gone, broken or the wrong video)` : '';
@@ -1391,37 +1361,6 @@ async function fetchAll(opts, { api, userData, config, incoming }) {
   // SexLikeReal scenes left: not logged in is 3 when they were all there was to do; no download left is work left.
   if (last.slrStop === 'login') return did ? 2 : 3;
   return last.slrStop ? 2 : 0;
-}
-
-/**
- * `--fetch --dry-run`: each waiting vrbangers.com scene's signed link is
- * read (logged in) and asked for its first byte, nothing downloaded; the
- * file taken, its size and when the link expires are printed (the token
- * redacted). Chrome is closed at the end.
- */
-async function probeVrbangers(queue, { userData, incoming }) {
-  const done = fetchedScenes(incoming, userData);
-  const scenes = queue.flatMap((c) => c.scenes.filter((sc) => sc.video.host === vrbHost.VRBANGERS_HOST && !done.has(lib.fetchedKey(c.id, sc.video.name))).map((sc) => ({ c, sc })));
-  if (!scenes.length) return 0;
-  console.log(`vrbangers.com: resolving ${scenes.length} signed link${scenes.length > 1 ? 's' : ''} (1-byte probe, nothing downloaded)`);
-  let failed = 0;
-  await vrbangers.run(async () => {
-    for (const { c, sc } of scenes) {
-      const { creator, stem } = lib.sceneNameOf(c, sc);
-      try {
-        const { link, status, total } = await vrbangers.probe(sc.video);
-        const hours = link.expires ? Math.round((link.expires * 1000 - Date.now()) / 3_600_000) : null;
-        const planned = link.file === sc.video.name ? 'as planned' : `planned ${sc.video.name}`;
-        console.log(`  ${c.id} ${creator}/${stem}\n    ${link.file} (${link.quality}, ${planned}) → HTTP ${status}, ${total ? `${(total / 1e9).toFixed(2)} GB` : 'size unknown'}${link.expires ? `, link expires ${new Date(link.expires * 1000).toISOString()} (in ${hours} h)` : ''}\n    ${redactUrl(link.url)}`);
-        if (status !== 206 && status !== 200) failed++;
-      } catch (err) {
-        if (err instanceof LoginError) throw err;
-        console.log(`  ${c.id} ${creator}/${stem}: ✗ ${err.message}`);
-        failed++;
-      }
-    }
-  });
-  return failed ? 2 : 0;
 }
 
 /**
@@ -1541,12 +1480,12 @@ async function makeFrames(opts, { api, userData, config, incoming }) {
     frames.writeFramesFile(userData, framesFile);
     console.log(`Frames: ${frames.FRAMES_FILE} took in ${moved.fromState} records from the scan state and ${moved.fromDisk} frames folders without a record`);
   }
-  const listFile = listPath(userData);
-  let candidates;
-  try { candidates = JSON.parse(fs.readFileSync(listFile, 'utf8')).candidates || []; } catch {
-    console.log(`No scout list at ${listFile}; no frames to make.`);
+  const saved = readScoutList(userData);
+  if (!saved) {
+    console.log(`No scout list at ${listPath(userData)}; no frames to make.`);
     return 0;
   }
+  const { candidates } = saved;
   const { wanted, hidden } = readSwipesFile(userData);
   const { library, knownTopics, turnedDown } = scoutContext(config, userData, incoming);
   const ownTopics = new Set();
@@ -1679,8 +1618,7 @@ const DAILY_FILE = 'eroscripts-scout-daily.json';
 function status({ userData, config, incoming }) {
   const state = readScoutState(userData);
   const { favourites, scoring } = live.scoutPreferences(config);
-  let saved = [];
-  try { saved = JSON.parse(fs.readFileSync(path.join(userData, 'eroscripts-scout.json'), 'utf8')).candidates || []; } catch { /* no list yet */ }
+  const saved = readScoutList(userData)?.candidates || [];
   const done = fetchedScenes(incoming, userData);
   const wanted = wantedPosts(userData);
   const candidates = lib.downloadQueue(saved, scoring, favourites, wanted).filter((c) => c.scenes.some((sc) => !done.has(lib.fetchedKey(c.id, sc.video.name))));
@@ -1690,14 +1628,13 @@ function status({ userData, config, incoming }) {
   return 0;
 }
 
-/** The exit code of a run step: rate limit 2, expired session or VRBangers login 3; other errors are thrown. */
+/** The exit code of a run step: rate limit 2, expired session 3; other errors are thrown. */
 async function exitCodeOf(step) {
   try {
     return await step();
   } catch (err) {
     if (err instanceof RateLimitedError) { console.error(err.message); return 2; }
     if (err instanceof SessionExpiredError) { console.error(err.message); return 3; }
-    if (err instanceof LoginError) { console.error(`vrbangers.com: ${err.message}`); return 3; }
     throw err;
   }
 }
@@ -1712,8 +1649,7 @@ async function exitCodeOf(step) {
 async function fillTitles({ api, userData }) {
   const pacer = createPacer();
   const state = readScoutState(userData);
-  let saved = null;
-  try { saved = JSON.parse(fs.readFileSync(listPath(userData), 'utf8')); } catch { /* no list yet */ }
+  const saved = readScoutList(userData);
   const waiting = saved?.candidates || [];
   // Pictures picked the old way are read again only for the posts the deck still deals (not swiped either way):
   // theirs are the pictures that show. Swiped ones are read only when they lack a title or images.
@@ -1844,7 +1780,6 @@ async function main() {
   const { EroScriptsAPI } = require('../shared/eroscripts-api.js');
   const api = new EroScriptsAPI();
   api.restoreSession(session.cookie, session.username);
-  vrbangers = vrbHost.createVrbangers({ userData, credentialsFile: opts.vrbCredentials, log: (m) => process.stderr.write(`  vrbangers.com: ${m}\n`) });
   slr = slrHost.createSlr({ userData, log: (m) => process.stderr.write(`  sexlikereal.com: ${m}\n`) });
   gofile = gofileHost.createGofile({ tokenFile: path.join(userData, gofileHost.GOFILE_TOKEN_FILE) });
 

@@ -39,9 +39,8 @@ pub const RECENT_DAYS: u64 = 30;
 pub const MAX_RECENT: usize = 100;
 /// The hourly jobs that download the right swipes but SLR's, one per source, with the name the
 /// page shows; and the daily one that downloads SLR's (deploy/jobs.json).
-pub const DOWNLOAD_JOBS: [(&str, &str); 5] = [
+pub const DOWNLOAD_JOBS: [(&str, &str); 4] = [
     ("downloads-eroscripts", "EroScripts"),
-    ("downloads-vrb", "VRBangers"),
     ("downloads-pmvhaven", "PMVHaven"),
     ("downloads-faptap", "FapTap"),
     ("downloads-creators", "Creators"),
@@ -120,9 +119,9 @@ pub fn blocked(drive: &crate::drive::Status, slr: &[Item], quota: &Value) -> Vec
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Item {
-    /// `eroscripts`, a scene source (`slr`, `vrb`, `pmvhaven`, `faptap`) or `creators`.
+    /// `eroscripts`, a scene source (`slr`, `pmvhaven`, `faptap`) or `creators`.
     pub source: &'static str,
-    /// The badge: the source, `vrbangers` / `vrconk` for vrb, the post's kind for creators.
+    /// The badge: the source, or the post's kind for creators.
     pub site: String,
     pub id: String,
     pub title: Option<String>,
@@ -192,7 +191,7 @@ pub fn load(user_data: &Path) -> Downloads {
 
     // EroScripts posts.
     let state = report::read_json(user_data, report::STATE_FILE, &mut problems);
-    let waiting = report::read_json(user_data, report::WAITING_FILE, &mut problems);
+    let waiting = report::read_waiting(user_data, &mut problems);
     let rejected = report::read_json(user_data, REJECTED_FILE, &mut problems);
     let made = report::read_json(user_data, frames::EROSCRIPTS_FILE, &mut problems);
     let candidates: HashMap<u64, &Value> = waiting
@@ -606,13 +605,9 @@ fn scene_item(src: Source, id: String, s: &Value) -> Item {
     let url = https(str_of(s, "url"));
     Item {
         source: src.name(),
-        note: if site == "vrconk" {
-            Some("needs a VRConk membership".to_string())
-        } else {
-            // An SLR video that came without its script (slr-scout's `scriptPending`).
-            str_of(s, "scriptPending")
-                .map(|_| "video only so far: its script comes when one can be had".to_string())
-        },
+        // An SLR video that came without its script (slr-scout's `scriptPending`).
+        note: str_of(s, "scriptPending")
+            .map(|_| "video only so far: its script comes when one can be had".to_string()),
         site,
         id,
         title: str_of(s, "title"),
@@ -785,16 +780,6 @@ mod tests {
             "p4": {"dir": "right", "at": "2026-11-22T00:00:00.000Z"},
             "p9": {"dir": "right", "at": "2026-11-17T00:00:00.000Z"}}}),
         );
-        write(
-            &dir,
-            Source::Vrb.file(),
-            json!({"scenes": [{"id": "c1", "site": "vrconk", "url": "https://vrconk.com/c1"}]}),
-        );
-        write(
-            &dir,
-            swipes::VRB.file,
-            json!({"version": 1, "swipes": {"c1": {"dir": "right", "at": "2026-11-15T00:00:00.000Z"}}}),
-        );
 
         // What downloads from SexLikeReal waits apart, with the quota: an SLR scene and a post
         // whose video is on SLR.
@@ -810,7 +795,7 @@ mod tests {
             json!({"version": 1, "swipes": {"900": {"dir": "right", "at": "2026-11-16T00:00:00.000Z"}}}),
         );
         let d = load(&dir);
-        assert_eq!(ids(&d.waiting), ["pmvhaven:p3", "eroscripts:11", "vrb:c1"]);
+        assert_eq!(ids(&d.waiting), ["pmvhaven:p3", "eroscripts:11"]);
         assert_eq!(ids(&d.slr), ["eroscripts:15", "slr:900"]);
         assert_eq!(
             (&d.quota["videos"]["remaining"], d.quota_error.as_deref()),
@@ -847,10 +832,6 @@ mod tests {
         );
         assert_eq!(d.waiting[0].gb, Some(1.5));
         assert_eq!(
-            d.waiting[2].note.as_deref(),
-            Some("needs a VRConk membership")
-        );
-        assert_eq!(
             d.wont[0].note.as_deref(),
             Some(
                 "too short; the host's video isn't this scene's (length doesn't match the script)"
@@ -866,7 +847,6 @@ mod tests {
             names,
             [
                 ("EroScripts", false),
-                ("VRBangers", false),
                 ("PMVHaven", false),
                 ("FapTap", false),
                 ("Creators", false)

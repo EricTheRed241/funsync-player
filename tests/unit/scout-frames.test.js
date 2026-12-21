@@ -4,7 +4,7 @@
  */
 // Frames for the swipe deck (scripts/scout-frames.mjs, npm run eroscripts:scout -- --frames):
 // the one-eye crop per video name, the frame times, which free source each host gives (never
-// SLR's account download or VRBangers' paid video), which waiting posts get frames (unswiped
+// SLR's account download), which waiting posts get frames (unswiped
 // only) and in what order, the frames file (records, migration from the scan state and from
 // folders on disk), the ffmpeg arguments (fake runner), and real ffmpeg runs on a generated
 // test video through the local range proxy. No network: hosts are fakes.
@@ -16,7 +16,7 @@ import { PassThrough, Readable } from 'node:stream';
 import { afterEach, beforeAll, describe, it, expect } from 'vitest';
 import {
   stereoLayout, layoutFromSize, frameFilter, frameTimes, frameArgs, imageArgs, probeArgs, parseProbe, imageKey, usableImages,
-  imageCounts, framesQueue, frameSource, frameScene, pickVariant, minHeightFor, slrTrailer, vrbangersGallery, vrbangersPageImages,
+  imageCounts, framesQueue, frameSource, frameScene, pickVariant, minHeightFor, slrTrailer,
   recordFrames, recordFramesFailed, recentlyFailed, postFramesDir, grabFrames, grabImages, startRangeProxy, httpSource, megaSource, megaRange,
   readerFailure, postFrames, rule34videoPoster, FrameError, FRAME_POINTS, FAILED_RETRY_MS, MAX_FRAME_WIDTH, SHARED_IMAGE_POSTS, FRAMES_WANTED,
   jpegSize, isBlankFrame, FRAMES_FILE, emptyFramesFile, normalizeFramesFile, readFramesFile, writeFramesFile, framesOnDisk, migrateFrames,
@@ -148,10 +148,6 @@ describe('frameSource: free sources only', () => {
     const p = frameSource(post({ name: 'Miss Lexa - X (Miss Lexa VR)_180_LR.mp4', host: 'slr', slrSceneId: 52317, vr: true, url: 'https://www.sexlikereal.com/scenes/x-52317', duration: 223 }));
     expect(p).toMatchObject({ kind: 'slr-trailer', sceneId: 52317, layout: 'sbs', lengthMs: null });
   });
-  it('VRBangers: the public page stills, never the paid video', () => {
-    const p = frameSource(post({ name: 'VRBANGERS_q_8K_180x180_3dh.mp4', host: 'vrbangers', url: 'https://vrbangers.com/video/queen-of-sticks/', slug: 'queen-of-sticks' }));
-    expect(p).toMatchObject({ kind: 'vrbangers-gallery', slug: 'queen-of-sticks' });
-  });
   it('hanime1 and iwara: the page, read again with yt-dlp; gofile: the file in its folder', () => {
     expect(frameSource(post({ name: 'Eve 1080p.mp4', host: 'hanime1', url: 'https://hanime1.me/watch?v=114600', duration: 113.92 })))
       .toMatchObject({ kind: 'ytdlp', host: 'hanime1', url: 'https://hanime1.me/watch?v=114600', lengthMs: 113_920, layout: 'flat' });
@@ -249,33 +245,6 @@ describe('quality choice', () => {
     expect(slrTrailer({ trailerEncodings: [], videoPreview: scene.videoPreview })).toEqual({ url: scene.videoPreview, height: 300, kind: 'preview' });
     expect(slrTrailer({ trailerEncodings: [], videoPreview: null })).toBeNull();
     expect(slrTrailer(null)).toBeNull();
-  });
-});
-
-describe('vrbangersGallery', () => {
-  const img = (n) => ({
-    permalink: `/uploads/${n}.jpg`,
-    previews: [{ sizeAlias: 'XL', width: 2000, permalink: `/uploads/${n}_XL.jpg` }, { sizeAlias: 'L', width: 1400, permalink: `/uploads/${n}_L.jpg` }, { sizeAlias: 'M', width: 900, permalink: `/uploads/${n}_M.jpg` }],
-  });
-  const m = (n) => `https://content.vrbangers.com/uploads/${n}_M.jpg`;
-  it('a still at each point of the gallery, the largest preview that fits', () => {
-    expect(MAX_FRAME_WIDTH).toBe(960);
-    const scene = { galleryImages: Array.from({ length: 12 }, (_, i) => img(i)) };
-    expect(vrbangersGallery(scene)).toEqual([1, 3, 6, 9, 10].map(m));
-    expect(vrbangersGallery(scene, [50])).toEqual([m(6)]);
-    // A scene that has its three of before gets the two it lacks, not those again.
-    expect(vrbangersGallery(scene, [10, 90])).toEqual([m(1), m(10)]);
-  });
-  it('a short gallery in order, one still per point; without one, the poster', () => {
-    const short = { galleryImages: [img(0), img(1), img(2), img(3)] };
-    expect(vrbangersGallery(short)).toEqual([0, 1, 2, 3].map(m));
-    expect(vrbangersGallery(short, [25, 50, 75])).toEqual([1, 2, 3].map(m));
-    expect(vrbangersGallery(short, [10, 90])).toEqual([m(0)]);
-    expect(vrbangersGallery({ galleryImages: [], poster: { permalink: '/uploads/p.jpg', previews: [] } })).toEqual(['https://content.vrbangers.com/uploads/p.jpg']);
-    expect(vrbangersGallery({})).toEqual([]);
-  });
-  it('a page without scene data has none', () => {
-    expect(vrbangersPageImages('<html></html>', 'x')).toEqual([]);
   });
 });
 
@@ -732,20 +701,6 @@ describe('paid and quota-counted hosts are never read', () => {
     const c = { id: 1, vr: true, scenes: [{ video: { name: 'X_180_LR.mp4', host: 'slr', slrSceneId: 52317 } }] };
     await expect(postFrames(c, dir, { slr, fetch: () => { throw new Error('no fetch'); }, run: async () => ({ code: 1 }) }))
       .rejects.toMatchObject({ reason: 'slr: no free trailer' });
-  });
-  it('VRBangers: the public page and its stills, no video', async () => {
-    const dir = tempDir();
-    const flat = [{ data: 1 }, { scene: 2 }, { slug: 3, videoSettings: 4, galleryImages: 5 }, 'queen-of-sticks', {}, [6], { permalink: 7, previews: 8 }, '/uploads/a.jpg', []];
-    const html = `<script id="__NUXT_DATA__" type="application/json">${JSON.stringify(flat)}</script>`;
-    const fetched = [];
-    const fetch = async (url) => { fetched.push(url); return new Response(html, { status: 200 }); };
-    const inputs = [];
-    const run = async (cmd, args) => { inputs.push(args[args.indexOf('-i') + 1]); fs.writeFileSync(args.at(-1), 'j'); return { code: 0 }; };
-    const c = { id: 1, vr: true, scenes: [{ video: { name: 'VRBANGERS_q_8K_180x180_3dh.mp4', host: 'vrbangers', url: 'https://vrbangers.com/video/queen-of-sticks/', slug: 'queen-of-sticks' } }] };
-    const r = await postFrames(c, dir, { fetch, run });
-    expect(fetched).toEqual(['https://vrbangers.com/video/queen-of-sticks/']);
-    expect(inputs).toEqual(['https://content.vrbangers.com/uploads/a.jpg']);
-    expect(r).toMatchObject({ files: ['10.jpg'], source: 'vrbangers: VRBANGERS_q_8K_180x180_3dh.mp4 (scene page stills)', bytes: 0, videos: 1 });
   });
   it('posts on other hosts are skipped', async () => {
     expect(await postFrames({ id: 1, scenes: [{ video: { name: 'x 720p.mp4', host: 'pornhub' } }] }, tempDir(), {})).toEqual({ skip: 'pornhub' });
