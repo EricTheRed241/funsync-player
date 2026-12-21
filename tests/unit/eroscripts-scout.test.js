@@ -824,6 +824,8 @@ describe('notYetHeld', () => {
     const r = notYetHeld([post(1, scene('Tracer rides'), scene('Kiriko bunny')), post(2, scene('Tracer rides'))], { libraryVideos });
     expect(r.queue.map((c) => [c.id, c.scenes.map((s) => s.base)])).toEqual([[1, ['Kiriko bunny']]]);
     expect([r.posts, r.scenes]).toEqual([1, 2]);
+    // Which library video holds each dropped scene (the Downloads page says so).
+    expect(r.held).toEqual([{ id: 1, video: 'Tracer rides.mp4', by: 'tracer rides' }, { id: 2, video: 'Tracer rides.mp4', by: 'tracer rides' }]);
   });
 
   it('keeps every scene of a post the scout fetched in part (episodes look alike), and archives', () => {
