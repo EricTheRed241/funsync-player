@@ -95,6 +95,30 @@ const heightCap = (vr) => (vr ? prefs.VR_MAX_HEIGHT : prefs.FLAT_MAX_HEIGHT);
 let slr = null;
 // Set in main (it needs the data folder, which holds the guest account): gofile.io listings and downloads, ≥ 1 s apart.
 let gofile = null;
+
+/** Video pools: `<userData>/eroscripts-scout-pools.json`, `{pools: ["https://gofile.io/d/<code>", …]}`, kept by hand. */
+const POOLS_FILE = 'eroscripts-scout-pools.json';
+// Set in main: the pools' share links, and their files listed once a run (per `vr`).
+let poolLinks = [];
+const poolListings = new Map();
+
+/**
+ * The files of every video pool (shared folders of videos no post links, on any host a post's link is read
+ * from), listed once a run; [] without pools. A pool that can't be read is reported once and left out.
+ */
+function poolVideos(api, pacer, vr) {
+  if (!poolLinks.length) return Promise.resolve([]);
+  if (!poolListings.has(vr)) {
+    const html = poolLinks.map((u) => `<a href="${u.replace(/&/g, '&amp;').replace(/"/g, '%22')}">`).join('');
+    poolListings.set(vr, topicFiles(api, pacer, 'pool', html, '', [], new Map(), vr, true).then((r) => r.files, (err) => {
+      if (err instanceof RateLimitedError || err instanceof SessionExpiredError) throw err;
+      process.stderr.write(`! video pools: ${err.message}\n`);
+      return [];
+    }));
+  }
+  return poolListings.get(vr);
+}
+
 const FOLDER = 'EroScripts';
 const DOWNLOADS = path.join(os.homedir(), 'Downloads');
 
@@ -153,6 +177,9 @@ Download:
                          gofile.io folders (gofile.io/d/<code>) are listed as a guest (<userData>/${gofileHost.GOFILE_TOKEN_FILE};
                          gofile's own token script is fetched each run), ≥ 1 s apart, and their files paired by name
                          like MEGA's; with --dry-run each video is listed again and asked for 1 byte
+                         video pools (<userData>/${POOLS_FILE}: {"pools": ["<share link>", …]}, kept by hand):
+                         shared folders of videos no post links; a post whose scripts have no video after its
+                         replies takes a pool file that names the script set or the post (listed once a run)
                          SexLikeReal scenes (only with --slr) come from the SLR account (<userData>/slr-session.json,
                          saved by npm run slr:scout -- --login): one of its video downloads each (35 per rolling 7
                          days; none left: SLR scenes wait, exit 2), the encode within the caps, never the trailer;
@@ -492,6 +519,7 @@ async function judgePost(api, pacer, t, data, { vr, libraryVideos }) {
     vr, libraryVideos,
     scriptMs: async (f) => lib.scriptDurationMs(await parsedScript(api, pacer, f, scripts)) || null,
     loadReplies: () => lib.topicReplies(api, pacer, t.id, data),
+    poolVideos: () => poolVideos(api, pacer, vr),
     linkedFiles: async (html, reply) => {
       if (!reply) return topicFiles(api, pacer, t.id, html, t.title, t.tags, scripts, vr);
       try { return await topicFiles(api, pacer, t.id, html, '', [], scripts, vr, true); } catch (err) {
@@ -1798,6 +1826,10 @@ async function main() {
   api.restoreSession(session.cookie, session.username);
   slr = slrHost.createSlr({ userData, log: (m) => process.stderr.write(`  sexlikereal.com: ${m}\n`) });
   gofile = gofileHost.createGofile({ tokenFile: path.join(userData, gofileHost.GOFILE_TOKEN_FILE) });
+  try {
+    const pools = JSON.parse(fs.readFileSync(path.join(userData, POOLS_FILE), 'utf8')).pools;
+    poolLinks = Array.isArray(pools) ? pools.filter((u) => /^https?:\/\//.test(u)) : [];
+  } catch { /* no pools */ }
 
   const ctx = { api, userData, config, incoming };
   if (opts.daily) return daily(opts, ctx);

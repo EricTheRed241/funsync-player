@@ -1629,13 +1629,14 @@ describe('videos linked in replies', () => {
   }
 
   /** judgePost over the faked forum and hosts. `read`: the posts whose links were looked up, in order; `asked`: the post ids of each forum request. */
-  async function judge(posts, { topic = T, lengths = {}, libraryVideos = [], refuse = 0 } = {}) {
+  async function judge(posts, { topic = T, lengths = {}, libraryVideos = [], refuse = 0, pool = null } = {}) {
     const { data, asked } = forum(posts, refuse);
     const { EroScriptsAPI } = await import('../../shared/eroscripts-api.js');
     const pacer = { waits: 0, wait: async () => { pacer.waits += 1; } };
     const read = [];
     const post = await judgePost(topic, data, {
       libraryVideos,
+      ...(pool ? { poolVideos: async () => { read.push('pool'); return pool.map((name) => ({ name, size: 1e9, host: 'gofile', url: `https://pool.test/${name}` })); } } : {}),
       loadReplies: () => topicReplies(new EroScriptsAPI(), pacer, topic.id, data),
       scriptMs: async (f) => lengths[f.name] ?? null,
       linkedFiles: async (html, reply) => {
@@ -1653,6 +1654,26 @@ describe('videos linked in replies', () => {
     return { post, asked, read, waits: pacer.waits };
   }
   const scenesOf = (post) => post.scenes.map((sc) => [sc.base, sc.video.name, sc.fromReply]);
+
+  it('takes a video naming the post from the video pools when neither the post nor its replies have one', async () => {
+    const pool = ['Mira - POV - studio_rooftop-ride-7k_180x180_3dh_LR.mp4', 'Other Girl - studio_beach-day_180.mp4'];
+    const { post, read } = await judge([scriptPost, ['Fan', '<p>thanks!</p>']], { pool });
+    expect(scenesOf(post)).toEqual([['Rooftop Ride', pool[0], undefined]]);
+    expect(post.scenes[0].video).toMatchObject({ host: 'gofile', fromPool: true });
+    expect(post.hosts).toContain('gofile');
+    expect(replyNote(post.scenes)).toBe('video from a video pool');
+    expect(read).toEqual([1, 'pool']);
+  });
+
+  it('leaves the pools alone for a post with its video, and takes nothing from a pool that doesn\'t name the post', async () => {
+    const own = await judge([['Mira', `${file('Rooftop Ride.funscript')} ${file('Rooftop Ride.mp4')}`]], { pool: ['Mira - rooftop-ride_180.mp4'] });
+    expect(scenesOf(own.post)).toEqual([['Rooftop Ride', 'Rooftop Ride.mp4', undefined]]);
+    expect(own.read).toEqual([1]);
+    const reply = await judge([scriptPost, ['Mira', `the video ${file('final_export_v2.mp4')}`]], { pool: ['Mira - rooftop-ride_180.mp4'] });
+    expect(scenesOf(reply.post)).toEqual([['Rooftop Ride', 'final_export_v2.mp4', 2]]);
+    const none = await judge([scriptPost], { pool: ['Other Girl - studio_beach-day_180.mp4'] });
+    expect(none.post.scenes).toEqual([]);
+  });
 
   it('takes a post\'s only video from its author\'s reply, as it would from the first post, and records the reply', async () => {
     const { post, asked } = await judge([scriptPost, ['Fan', '<p>thanks!</p>'], ['Mira', `forgot the video ${file('final_export_v2.mp4')}`]]);
