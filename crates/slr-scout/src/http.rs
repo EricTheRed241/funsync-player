@@ -222,7 +222,8 @@ impl Pacer {
     }
 }
 
-/// The real client: one `curl` per request.
+/// The real client: one `curl` per request. URLs are taken as they are
+/// (`--globoff`): `[` `]` `{` `}` in a file name are not curl ranges.
 pub struct Curl;
 
 impl Http for Curl {
@@ -241,7 +242,15 @@ impl Http for Curl {
             config.push_str(&format!("data-binary = {}\n", quote(body)));
         }
         let mut child = Command::new("curl")
-            .args(["-s", "-S", "--compressed", "-D", "-", "--max-time"])
+            .args([
+                "-s",
+                "-S",
+                "--globoff",
+                "--compressed",
+                "-D",
+                "-",
+                "--max-time",
+            ])
             .arg(TIMEOUT_S.to_string())
             .args(["-K", "-"])
             .stdin(Stdio::piped())
@@ -281,7 +290,17 @@ impl Http for Curl {
             ));
         }
         let mut child = Command::new("curl")
-            .args(["-s", "-S", "-f", "-L", "-C", "-", "--retry", "3"])
+            .args([
+                "-s",
+                "-S",
+                "--globoff",
+                "-f",
+                "-L",
+                "-C",
+                "-",
+                "--retry",
+                "3",
+            ])
             .args(["--speed-limit", "10240", "--speed-time", "120"])
             .args(["-K", "-"])
             .stdin(Stdio::piped())
@@ -484,6 +503,22 @@ mod tests {
         assert_eq!(r.body, "{\"x\":1}");
         assert_eq!(parse_dump("HTTP/2 401\r\n\r\n").unwrap().status, 401);
         assert!(parse_dump("garbage").is_err());
+    }
+
+    /// PMVHaven's file names carry brackets (`[VR_PMV]_….mp4`), which curl
+    /// reads as a range unless told not to.
+    #[test]
+    fn downloads_a_url_with_brackets() {
+        let dir = std::env::temp_dir().join(format!("slr-scout-globoff-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("VRhythm_-_[VR_PMV]_{a,b}.mp4");
+        std::fs::write(&src, b"video").unwrap();
+        let dest = dir.join("out.mp4");
+        let url = format!("file://{}", src.display());
+        Curl.download(&Request::get(url.as_str()), &dest).unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"video");
+        assert_eq!(Curl.send(&Request::get(url)).unwrap().body, "video");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
