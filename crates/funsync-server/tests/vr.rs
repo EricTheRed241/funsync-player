@@ -42,10 +42,11 @@ fn heresphere_listing_and_scene() {
             "sources": [{"id": "1", "name": "Lib", "path": lib.path(), "enabled": true}],
             "ratings": {flat.to_str().unwrap(): {"rating": 4, "updatedAt": 1}},
             // Score 3 (VR) + 20 (tags), computed by the server after the scan;
-            // Candidates (VR) deleted by the user, so it isn't made again.
+            // Candidates (VR) and the random lists deleted by the user, so they aren't made
+            // again.
             "scriptTags": {vr.to_str().unwrap(): {"tags": ["a", "b"]}},
             "tagScores": {"a": 10, "b": 10},
-            "smartPlaylists": {"created": ["candidates-vr"]},
+            "smartPlaylists": {"created": ["candidates-vr", "random-vr", "random-flat"]},
             "durationCache": {vr.to_str().unwrap(): 700},
         }},
         "playlists": [{"id": "p", "name": "Picks", "videoPaths": [vr]}],

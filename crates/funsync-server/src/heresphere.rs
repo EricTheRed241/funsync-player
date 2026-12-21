@@ -126,7 +126,9 @@ fn is_needs_review(p: &Value) -> bool {
 /// kind, speed, length, recent and rating sections went, 15 that mixed VR and
 /// flat): each playlist's VR videos, then each one's flat videos (a playlist
 /// with both kinds gets a `(VR)` and a `(Flat)` section), by score. Empty ones
-/// left out. `entries` come in title order.
+/// left out. A VR playlist topped up with flat videos (`prefs::fills`: Random
+/// (VR)) is one section among the VR ones, its VR videos first. `entries` come
+/// in title order.
 pub fn build_sections<T: Clone>(
     lib: &Library,
     entries: &[(T, Facts)],
@@ -166,8 +168,11 @@ pub fn build_sections<T: Clone>(
     let halves = |p: &Value| {
         let mut list = members(p);
         list.sort_by(by_score);
-        let (vr, flat): (Vec<usize>, Vec<usize>) =
+        let (mut vr, mut flat): (Vec<usize>, Vec<usize>) =
             list.into_iter().partition(|i| entries[*i].1.is_3d);
+        if crate::prefs::fills(pl_name(p)) {
+            vr.append(&mut flat);
+        }
         let mixed = !vr.is_empty() && !flat.is_empty();
         let section = |list: Vec<usize>, kind: &str| {
             let kind = if mixed {
@@ -850,7 +855,8 @@ mod tests {
                     {"name": "Mine", "videoPaths": ["/c", "/a"]},
                     {"name": "Mix", "videoPaths": ["/a", "/b", "/c"]},
                     {"name": " needs Review ", "videoPaths": ["/a"]},
-                    {"name": "Empty", "videoPaths": ["/gone"]}],
+                    {"name": "Empty", "videoPaths": ["/gone"]},
+                    {"name": "Random (VR)", "videoPaths": ["/a", "/e"]}],
             }),
             ..Default::default()
         };
@@ -860,11 +866,15 @@ mod tests {
         b.avg_speed = 400.0;
         b.duration = 1000.0;
         b.handmade = true;
+        // VR, with a lower score than the flat `a`.
+        let mut vr_low = facts("/e", Some(5.0), 0.0);
+        vr_low.is_3d = true;
         let entries = vec![
             ("a", facts("/a", Some(12.0), 1.0)),
             ("b", b),
             ("c", facts("/c", Some(13.0), now - 2.0)),
             ("d", facts("/d", None, 0.0)),
+            ("e", vr_low),
         ];
         let queued: Vec<String> = ["/c", "/gone", "/a"].map(String::from).to_vec();
         let got = build_sections(&lib, &entries, &queued);
@@ -880,6 +890,8 @@ mod tests {
                 // playlist with both is split. By score (c 13, a 12), then
                 // unwatched first: c is rated.
                 ("Playlist: Mix (VR)", vec!["b"]),
+                // VR topped up with flat: one section, the VR video first
+                ("Playlist: Random (VR)", vec!["e", "a"]),
                 ("Playlist: Mine", vec!["a", "c"]),
                 ("Playlist: Mix (Flat)", vec!["a", "c"]),
             ]

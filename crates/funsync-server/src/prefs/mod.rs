@@ -106,6 +106,7 @@ pub fn refresh_with(
             .filter(|p| !p.is_empty())
             .collect(),
         now,
+        day: draw_day(now),
     };
     lists::categories(lib, &cx);
     if side.is_some() {
@@ -124,6 +125,29 @@ pub(crate) struct Ctx<'a> {
     vr: HashMap<&'a str, bool>,
     sources: Vec<String>,
     now: u64,
+    /// `draw_day(now)`.
+    day: String,
+}
+
+/// The hour the random playlists' day turns at (local time): after a late session, not in it.
+const DRAW_DAY_STARTS_H: i64 = 4;
+
+/// The day the random playlists (`random` in `smartPlaylists`) are drawn for at `now_ms`:
+/// the local date, each day running from 04:00 to 04:00.
+pub(crate) fn draw_day(now_ms: u64) -> String {
+    let c = job_runner::localtime::local((now_ms / 1000) as i64 - DRAW_DAY_STARTS_H * 3600);
+    format!("{:04}-{:02}-{:02}", c.year, c.month, c.day)
+}
+
+/// True for a smart playlist topped up with the other kind (`fill`: Random (VR) takes flat
+/// videos once the VR ones run short): the one list the headset shows whole, both kinds.
+pub(crate) fn fills(playlist: &str) -> bool {
+    let k = fold(playlist);
+    RULES.mirror["smartPlaylists"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|d| d["fill"] == true && d["name"].as_str().is_some_and(|n| fold(n) == k))
 }
 
 pub(crate) struct Rules {

@@ -32,6 +32,8 @@
   "smartPlaylists": [
     { "key": "candidates-vr", "name": "Candidates (VR)", "vr": true, "unwatched": true, "minScore": 10, "formerNames": ["VR picks"] },
     { "key": "candidates-flat", "name": "Candidates (Flat)", "vr": false, "unwatched": true, "minScore": 10, "formerNames": ["Quick ones"] },
+    { "key": "random-vr", "name": "Random (VR)", "vr": true, "unwatched": true, "random": 30, "fill": true },
+    { "key": "random-flat", "name": "Random (Flat)", "vr": false, "unwatched": true, "random": 30 },
     { "key": "music-vr", "name": "Music / beat (VR)", "vr": true, "collections": ["Music / beat", "Cock Hero / Fap Hero"] },
     { "key": "music-flat", "name": "Music / beat (Flat)", "vr": false, "collections": ["Music / beat", "Cock Hero / Fap Hero"] },
     { "key": "favorites-vr", "name": "Favorites (VR)", "vr": true, "favorite": true },

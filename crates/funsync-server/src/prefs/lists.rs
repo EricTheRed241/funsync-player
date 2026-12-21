@@ -7,8 +7,9 @@
 //! - the playlist cleanup;
 //! - auto collections (`library.autoCollections`: `{created, added}`) and the
 //!   score lists (same `created`), which hold exactly their band;
-//! - smart playlists (`library.smartPlaylists`: `{created}`), which hold
-//!   exactly their members, VR or flat, never both.
+//! - smart playlists (`library.smartPlaylists`: `{created, drawn}`), which hold
+//!   exactly their members, VR or flat, never both; but the random ones hold
+//!   a day's draw, and Random (VR) flat videos too once the VR ones run short.
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
@@ -404,12 +405,53 @@ pub(super) fn score_bands(lib: &mut Library, cx: &Ctx) {
     }
 }
 
+/// A `random` list's members for `day`: `n` of `pool` (the videos of its kind that qualify)
+/// drawn by lot, topped up from `fill` (the other kind's) when the pool is short. `have`: the
+/// list as drawn earlier that day, which is kept, less what qualifies no more (watched,
+/// deleted): a day's draw only shrinks, nothing takes a watched video's place before the next
+/// day. Both parts keep their order, the pool's first.
+fn daily(
+    day: &str,
+    key: &str,
+    have: Option<Vec<String>>,
+    mut pool: Vec<String>,
+    mut fill: Vec<String>,
+    n: usize,
+) -> Vec<String> {
+    match have {
+        Some(have) => {
+            let have: HashSet<String> = have.into_iter().collect();
+            pool.retain(|p| have.contains(p));
+            fill.retain(|p| have.contains(p));
+        }
+        None => {
+            // The lot: a hash of the day, the list and the path; the `n` lowest stay.
+            let draw = |from: &mut Vec<String>, n: usize| {
+                if from.len() > n {
+                    let mut by_lot = from.clone();
+                    by_lot.sort_by_cached_key(|p| md5::compute(format!("{day}|{key}|{p}")).0);
+                    let out: HashSet<String> = by_lot.drain(n..).collect();
+                    from.retain(|p| !out.contains(p));
+                }
+            };
+            draw(&mut pool, n);
+            draw(&mut fill, n - pool.len());
+        }
+    }
+    pool.extend(fill);
+    pool
+}
+
 /// SMART_PLAYLISTS: each holds the VR or the flat videos (`vr`) that meet its
 /// rules, best score first: `unwatched` (not rated, not played through),
 /// `favorite` (the heart), `category` (in that category), `collections` (in
-/// one of those collections), `axisKind` (`prefs::axis_kind`). They lead the
+/// one of those collections), `axisKind` (`prefs::axis_kind`). `random`: only
+/// that many of them, drawn once a day (`cx.day`, `daily`; the day of each
+/// list's draw is kept in the state's `drawn`), with `fill` topped up from
+/// the other kind's qualifying videos, after its own. They lead the
 /// playlists, in the rules' order (the headset lists playlists in theirs).
 pub(super) fn smart_playlists(lib: &mut Library, cx: &Ctx) {
+    let state = lib.lib()["smartPlaylists"].clone();
     let scores: HashMap<String, Option<f64>> = cx
         .videos
         .iter()
@@ -460,7 +502,12 @@ pub(super) fn smart_playlists(lib: &mut Library, cx: &Ctx) {
         by_score(&mut want, &scores);
         members.push(want);
     }
-    let state = lib.lib()["smartPlaylists"].clone();
+    let drawn: Map<String, Value> = defs("smartPlaylists")
+        .iter()
+        .filter(|d| d["random"].is_u64())
+        .map(|d| (s(&d["key"]).to_string(), json!(cx.day)))
+        .collect();
+    let drawn = Value::Object(drawn);
     let mut created = strs(&state["created"]);
     let now = cx.now;
     let playlists = lib.top_array_mut("playlists");
@@ -479,9 +526,10 @@ pub(super) fn smart_playlists(lib: &mut Library, cx: &Ctx) {
     if !playlists.is_sorted_by_key(rank) {
         playlists.sort_by_cached_key(rank);
     }
-    if strs(&state["created"]).len() != created.len() {
+    if strs(&state["created"]).len() != created.len() || state["drawn"] != drawn {
         let mut next = state;
         next["created"] = json!(created);
+        next["drawn"] = drawn;
         *lib.lib_mut("smartPlaylists") = next;
     }
 }
@@ -514,6 +562,7 @@ mod tests {
                 .collect(),
             sources: vec!["/L".into()],
             now: 1,
+            day: "day 1".into(),
         }
     }
 
@@ -556,6 +605,9 @@ mod tests {
             [
                 // not rated, not played, score 10 or more (d: 5, a: 1)
                 ("Candidates (VR)", l(&["/L/c"])),
+                // not rated, not played: the VR ones, then flat ones to fill
+                ("Random (VR)", l(&["/L/c", "/L/d", "/L/a"])),
+                ("Random (Flat)", l(&["/L/a"])),
                 ("Music / beat (VR)", l(&["/L/d"])),
                 ("Music / beat (Flat)", l(&["/L/b"])),
                 // no hearted VR video: Favorites (VR) isn't made while empty
@@ -576,6 +628,55 @@ mod tests {
         lib.config["playlists"] = json!([]);
         smart_playlists(&mut lib, &cx(&vs, &["/L/c", "/L/d"], &emb));
         assert!(list(&lib.config["playlists"], "Candidates (VR)").is_none());
+    }
+
+    #[test]
+    fn random_playlists_are_drawn_once_a_day_and_vr_fills_up_with_flat() {
+        let vr = ["/L/vr0", "/L/vr1", "/L/vr2"];
+        let flat: Vec<String> = (0..40).map(|i| format!("/L/f{i:02}")).collect();
+        let mut vs: Vec<Video> = vr
+            .iter()
+            .copied()
+            .chain(flat.iter().map(String::as_str))
+            .chain(["/L/rated"])
+            .map(video)
+            .collect();
+        let mut lib = library(json!({"ratings": {"/L/rated": {"rating": 5}}}));
+        let emb = HashSet::new();
+        let of = |lib: &Library, name: &str| members(&lib.config["playlists"], name);
+        smart_playlists(&mut lib, &cx(&vs, &vr, &emb));
+        let (first_vr, first_flat) = (of(&lib, "Random (VR)"), of(&lib, "Random (Flat)"));
+        // 30 each, none watched; the three VR videos lead theirs, flat ones fill it.
+        assert_eq!((first_vr.len(), first_flat.len()), (30, 30));
+        assert_eq!(first_vr[..3], vr);
+        assert!(
+            first_vr[3..]
+                .iter()
+                .chain(&first_flat)
+                .all(|p| flat.contains(p))
+        );
+        // The same day: a watched one leaves and nothing takes its place, a new video
+        // doesn't join.
+        lib.lib_mut("ratings")[&first_flat[0]] = json!({"rating": 4});
+        lib.lib_mut("ratings")["/L/vr1"] = json!({"rating": 4});
+        vs.push(video("/L/new"));
+        smart_playlists(&mut lib, &cx(&vs, &vr, &emb));
+        assert_eq!(of(&lib, "Random (Flat)"), first_flat[1..]);
+        let left: Vec<&String> = first_vr
+            .iter()
+            .filter(|p| *p != "/L/vr1" && **p != first_flat[0])
+            .collect();
+        assert_eq!(of(&lib, "Random (VR)").iter().collect::<Vec<_>>(), left);
+        // The next day: drawn again, 30 again, another lot.
+        let mut next = cx(&vs, &vr, &emb);
+        next.day = "day 2".into();
+        smart_playlists(&mut lib, &next);
+        let (second_vr, second_flat) = (of(&lib, "Random (VR)"), of(&lib, "Random (Flat)"));
+        assert_eq!((second_vr.len(), second_flat.len()), (30, 30));
+        assert_eq!(second_vr[..2], ["/L/vr0", "/L/vr2"]);
+        let set = |l: &[String]| l.iter().cloned().collect::<HashSet<_>>();
+        assert_ne!(set(&second_flat), set(&first_flat));
+        assert!(!second_flat.contains(&first_flat[0]), "watched: not drawn");
     }
 
     #[test]

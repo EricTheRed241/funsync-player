@@ -55,6 +55,8 @@ impl Snapshot {
 pub const MEDIA_CACHE_FILE: &str = "media-cache.json";
 /// Wait before each poster download (≤ 1 request/s per site).
 const POSTER_DELAY: std::time::Duration = std::time::Duration::from_secs(1);
+/// How often the server looks whether the day turned (`prefs::draw_day`).
+const DAY_CHECK: std::time::Duration = std::time::Duration::from_secs(600);
 
 pub struct AppState {
     pub data_dir: PathBuf,
@@ -603,6 +605,22 @@ pub async fn serve(state: Arc<AppState>, addr: SocketAddr, supervise: bool) -> R
     tokio::spawn(async move {
         if let Err(e) = s.rescan().await {
             crate::log::line(format!("funsync-server: startup scan failed: {e}"));
+        }
+    });
+    // The random playlists are drawn once a day: the library rules run again when the day
+    // turns, looked at every DAY_CHECK.
+    let s = state.clone();
+    tokio::spawn(async move {
+        let mut day = crate::prefs::draw_day(now_ms());
+        loop {
+            tokio::time::sleep(DAY_CHECK).await;
+            let today = crate::prefs::draw_day(now_ms());
+            if today != day {
+                day = today;
+                if let Err(e) = s.library_changed().await {
+                    crate::log::line(format!("funsync-server: the day's library rules: {e}"));
+                }
+            }
         }
     });
     let app = router(state).into_make_service_with_connect_info::<SocketAddr>();
