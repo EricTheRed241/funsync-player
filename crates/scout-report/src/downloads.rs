@@ -14,7 +14,8 @@
 //!   (`eroscripts-scout-rejected.json`'s reasons: a post still on the waiting list once
 //!   every scene is turned down, e.g. its file gone from the host), or it left the waiting
 //!   list or the scout's file, or creators:scout gave up on a creator's post
-//!   (`creator-scout-state.json`'s `fetch`, MAX_CREATOR_TRIES tries).
+//!   (`creator-scout-state.json`'s `fetch`, MAX_CREATOR_TRIES tries), or the library holds
+//!   its video already under another post or name (HELD_FILE: the note names that video).
 //!
 //! Plus why downloads are paused (`blocked`: the drive's free space, a
 //! used-up SLR video quota; see [`blocked`]), and the download jobs (deploy/jobs.json) as the
@@ -47,6 +48,10 @@ pub const DOWNLOAD_JOBS: [(&str, &str); 4] = [
 ];
 pub const SLR_JOB: &str = "slr-downloads";
 pub const REJECTED_FILE: &str = "eroscripts-scout-rejected.json";
+/// The waiting scenes the EroScripts fetch leaves out because the library holds their video
+/// (`scenes`: `<topic>|<video>` → that library video's name; writeHeld in
+/// scripts/eroscripts-scout.mjs, written anew by every fetch).
+pub const HELD_FILE: &str = "eroscripts-scout-held.json";
 pub const CREATOR_STATE_FILE: &str = "creator-scout-state.json";
 /// faptap:scout's scan state: `topics.<id>.verdict`.
 pub const FAPTAP_STATE_FILE: &str = "faptap-scout-state.json";
@@ -201,7 +206,22 @@ pub fn load(user_data: &Path) -> Downloads {
         .flatten()
         .filter_map(|c| Some((id_of(c.get("id")?)?, c)))
         .collect();
-    let (reasons, scene_reasons) = rejected_reasons(&rejected);
+    let (reasons, mut scene_reasons) = rejected_reasons(&rejected);
+    // The fetch skips these too, so they count like a scene turned down: a post with nothing
+    // else to come won't download, and says which library video it is.
+    let held = report::read_json(user_data, HELD_FILE, &mut problems);
+    for (key, by) in held
+        .get("scenes")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+    {
+        if let Some(by) = by.as_str() {
+            scene_reasons
+                .entry(key.clone())
+                .or_insert_with(|| format!("already in the library as “{by}”"));
+        }
+    }
     // Posts with a video the user got and then removed (a low rating, a rating below the keep
     // rating, No thank you), or that is a copy of one the library holds: the video was had, so
     // never under Won't download, which lists only what was wanted and couldn't come.
@@ -457,9 +477,9 @@ fn rejected_reasons(rejected: &Value) -> (HashMap<u64, String>, HashMap<String, 
 }
 
 /// A waiting post's scenes the fetch skips (`by_scene`, rejected_reasons), each reason once:
-/// a note when some scenes still come (`2 of 3 videos won't come: …`), or why none will. The
-/// fetch also skips a scene in the library, but a post with one is under Downloaded already
-/// (place), so only rejections count.
+/// a note when some scenes still come (`2 of 3 videos won't come: …`), or why none will.
+/// `by_scene` also holds the scenes whose video the library has under another post or name
+/// (HELD_FILE); a post with a library video of its own is under Downloaded already (place).
 fn rejected_scenes(
     topic: u64,
     cand: &Value,
@@ -940,6 +960,44 @@ mod tests {
             )
         );
         assert_eq!(d.waiting[1].note, None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_waiting_post_whose_video_the_library_holds_wont_download() {
+        let dir = user_data("library-holds");
+        write(
+            &dir,
+            report::WAITING_FILE,
+            json!({"candidates": [
+            {"id": 70, "scenes": [{"video": {"name": "a.mp4"}}]},
+            {"id": 71, "scenes": [{"video": {"name": "b1.mp4"}}, {"video": {"name": "b2.mp4"}}]}]}),
+        );
+        write(
+            &dir,
+            HELD_FILE,
+            json!({"version": 1, "scenes": {
+            "70|a.mp4": "Artist - Scene (Fap Hero)", "71|b2.mp4": "Other - Scene"}}),
+        );
+        write(
+            &dir,
+            swipes::EROSCRIPTS.file,
+            json!({"version": 1, "swipes": {
+            "70": {"dir": "right", "at": "2026-11-20T00:00:00.000Z"},
+            "71": {"dir": "right", "at": "2026-11-21T00:00:00.000Z"}}}),
+        );
+        let d = load(&dir);
+        assert_eq!(ids(&d.wont), ["eroscripts:70"]);
+        assert_eq!(
+            d.wont[0].note.as_deref(),
+            Some("already in the library as “Artist - Scene (Fap Hero)”")
+        );
+        // Its other video still comes.
+        assert_eq!(ids(&d.waiting), ["eroscripts:71"]);
+        assert_eq!(
+            d.waiting[0].note.as_deref(),
+            Some("1 of 2 videos won't come: already in the library as “Other - Scene”")
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

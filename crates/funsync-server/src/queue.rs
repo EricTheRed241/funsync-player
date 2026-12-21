@@ -155,6 +155,7 @@ pub enum Change<'a> {
 /// clear, auto-fill on/off.
 pub fn apply(lib: &mut Library, change: Change, now: f64) {
     let mut m = manual(lib);
+    let note = |lib: &mut Library, kind| crate::last_run::note(lib, kind, now as u64);
     match change {
         Change::Add(p, next) => {
             let queued = m.iter().any(|x| x == p);
@@ -164,10 +165,14 @@ pub fn apply(lib: &mut Library, change: Change, now: f64) {
             } else if !queued {
                 m.push(p.to_string());
             }
+            if !queued {
+                note(lib, "queue-add");
+            }
         }
         Change::Remove(p) => {
             if m.iter().any(|x| x == p) {
                 m.retain(|x| x != p);
+                note(lib, "queue-remove");
             } else {
                 stamp_played(lib, p, now);
             }
@@ -176,7 +181,12 @@ pub fn apply(lib: &mut Library, change: Change, now: f64) {
             m.retain(|x| x != p);
             stamp_played(lib, p, now);
         }
-        Change::Clear => m.clear(),
+        Change::Clear => {
+            if !m.is_empty() {
+                note(lib, "queue-clear");
+            }
+            m.clear();
+        }
         Change::AutoFill(on) => {
             lib.section_mut("player")
                 .insert("queueAutoFill".into(), json!(on));

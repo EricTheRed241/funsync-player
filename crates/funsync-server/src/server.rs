@@ -68,11 +68,7 @@ pub struct AppState {
 
 impl AppState {
     pub fn load(data_dir: PathBuf) -> Result<Arc<Self>, String> {
-        let mut library = data::load_library(&data_dir)?;
-        // config.json changed while this server was down (a CLI wrote it).
-        if let Some(config) = crate::import::newer_config(&library, &data_dir) {
-            library.config = config;
-        }
+        let library = crate::import::load(&data_dir)?;
         // A missing or unreadable snapshot only means a scan is needed.
         let snapshot: Snapshot = std::fs::read(data_dir.join(SCAN_FILE))
             .ok()
@@ -508,6 +504,7 @@ pub fn router_with_pin(state: Arc<AppState>, pin_dir: PathBuf) -> Router {
         .merge(crate::edits::routes())
         .merge(crate::removed::routes())
         .merge(crate::stats::routes())
+        .merge(crate::last_run::routes())
         .merge(crate::queue::routes())
         .merge(crate::eroscripts::routes())
         .merge(crate::prefs::routes())

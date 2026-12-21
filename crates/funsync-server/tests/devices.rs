@@ -432,6 +432,11 @@ async fn headset_bridge_then_phone_take_over_and_orgasm_switch() {
         s["sessions"]["history"][0]["videos"][0]["name"],
         "Scene.mp4"
     );
+    // What the Last run block counts: the axes its script had.
+    assert_eq!(
+        s["sessions"]["history"][0]["videos"][0]["axes"],
+        serde_json::json!(["L0"])
+    );
 
     // Hold the Orgasm Switch: the finisher loop plays though the video is
     // paused (once the server says it's on; older VR frames may still be

@@ -1286,9 +1286,10 @@ function wantedPosts(userData) {
  * `--auto`: only posts swiped right or wanted on the Creators site, wantedPosts and
  * lib.autoFetchPick), checked again against the
  * library as it is now (lib.notYetHeld). Without `--slr` its SexLikeReal scenes are left out (lib.leaveOutSlr):
- * they cost the account's weekly quota, and the weekly SLR run takes them post by post.
+ * they cost the account's weekly quota, and the weekly SLR run takes them post by post. `record`: save which
+ * scenes were left out for a video the library holds (writeHeld).
  */
-function savedQueue(opts, { userData, config, incoming }) {
+function savedQueue(opts, { userData, config, incoming, record = false }) {
   const saved = readScoutList(userData);
   if (!saved) throw new Error(`No scout list at ${listPath(userData)}; run npm run eroscripts:scout first.`);
   const { favourites, scoring } = live.scoutPreferences(config);
@@ -1308,10 +1309,25 @@ function savedQueue(opts, { userData, config, incoming }) {
   const done = fetchedScenes(incoming, userData, ownTopics);
   const held = lib.notYetHeld(picked, { knownTopics, ownTopics, turnedDown, libraryVideos: library.videos });
   if (held.posts || held.scenes) console.log(`Skipped what the library holds now: ${held.posts} posts, ${held.scenes} more scenes`);
+  if (record) writeHeld(userData, held.held, library);
   if (opts.slr) return held.queue;
   const left = lib.leaveOutSlr(held.queue, (id, video) => done.has(lib.fetchedKey(id, video)));
   if (left.scenes) console.log(`Left for the weekly SLR run (--slr): ${left.scenes} SexLikeReal video(s) in ${left.posts} post(s)`);
   return left.queue;
+}
+
+const HELD_FILE = 'eroscripts-scout-held.json';
+
+/**
+ * Save the waiting scenes the fetch leaves out because the library holds their video under another post or name
+ * (lib.notYetHeld's `held`), for the Downloads page (crates/scout-report/src/downloads.rs):
+ * `{version, at, scenes: {"<topic>|<video>": "<the library video's file name, no extension>"}}`, written anew by
+ * every whole `--fetch`, so a scene whose library video went is fetched and listed as waiting again.
+ */
+function writeHeld(userData, held, library) {
+  const names = new Map(library.videos.map((core, i) => [core, path.parse(library.videoNames[i]).name]));
+  const scenes = Object.fromEntries(held.map((h) => [lib.fetchedKey(h.id, h.video), names.get(h.by)]));
+  writeAtomic(path.join(userData, HELD_FILE), JSON.stringify({ version: 1, at: new Date().toISOString(), scenes }, null, 1));
 }
 
 /** Write ~/Downloads/download-for-fs.txt: the waiting posts' files to download by hand. */
@@ -1327,7 +1343,7 @@ function manualList(opts, { userData, config, incoming }) {
 }
 
 async function fetchAll(opts, { api, userData, config, incoming }) {
-  const queue = savedQueue(opts, { userData, config, incoming });
+  const queue = savedQueue(opts, { userData, config, incoming, record: !opts.dryRun && !opts.ids });
   const gb = queue.reduce((n, c) => n + c.scenes.reduce((m, sc) => m + (sc.video.size || 0), 0), 0) / 1e9;
   console.log(`Queue: ${queue.length} posts, ${queue.reduce((n, c) => n + c.scenes.length, 0)} videos, ${gb.toFixed(1)} GB → ${incoming}`);
   if (opts.dryRun) {

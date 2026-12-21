@@ -2048,23 +2048,30 @@ export function downloadQueue(candidates, scoring = {}, favourites = undefined, 
  *
  * @param {object[]} candidates
  * @param {{knownTopics?: Set<number>, ownTopics?: Set<number>, turnedDown?: Set<number>, libraryVideos?: string[]}} held
- * @returns {{queue: object[], posts: number, scenes: number}} the rest, and how many posts and scenes were dropped
+ * @returns {{queue: object[], posts: number, scenes: number, held: {id: number, video: string, by: string}[]}} the rest, how many
+ *   posts and scenes were dropped, and each scene dropped for its video: the post, the scene's video name and the
+ *   library video (`libraryVideos` entry) that is it
  */
 export function notYetHeld(candidates, { knownTopics = new Set(), ownTopics = new Set(), turnedDown = new Set(), libraryVideos = [] } = {}) {
   const queue = [];
   let posts = 0;
   let scenes = 0;
-  const inLibrary = (sc) => !sc.packed && libraryVideos.some((l) => sameVideo(coreName(sc.base), l) || sameVideo(coreName(sc.video.name), l));
+  const held = [];
+  const holder = (sc) => (sc.packed ? undefined : libraryVideos.find((l) => sameVideo(coreName(sc.base), l) || sameVideo(coreName(sc.video.name), l)));
   for (const c of candidates) {
     if (turnedDown.has(c.id)) { posts++; continue; }
     if (ownTopics.has(c.id)) { queue.push(c); continue; }
     if (knownTopics.has(c.id)) { posts++; continue; }
-    const open = c.scenes.filter((sc) => !inLibrary(sc));
+    const open = [];
+    for (const sc of c.scenes) {
+      const by = holder(sc);
+      if (by === undefined) open.push(sc); else held.push({ id: c.id, video: sc.video.name, by });
+    }
     scenes += c.scenes.length - open.length;
     if (!open.length) { posts++; continue; }
     queue.push(open.length === c.scenes.length ? c : { ...c, scenes: open });
   }
-  return { queue, posts, scenes };
+  return { queue, posts, scenes, held };
 }
 
 /**
