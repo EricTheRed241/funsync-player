@@ -200,14 +200,24 @@ fn edits_over_http() {
     assert_eq!(c["settings"]["player"]["userQueue"], json!([]));
     assert_eq!(c["settings"]["player"]["queueAutoFill"], false);
     // The library rules ran after the edits: the heart made Favorites (no
-    // unrated video scores 10, so no Candidates); smart playlists come first.
+    // unrated video scores 10, so no Candidates), the unrated videos are the
+    // day's random ones (no VR video here: flat ones fill Random (VR));
+    // smart playlists come first.
     let names: Vec<&str> = c["playlists"]
         .as_array()
         .unwrap()
         .iter()
         .map(|p| p["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["Favorites (Flat)", "Needs review"]);
+    assert_eq!(
+        names,
+        [
+            "Random (VR)",
+            "Random (Flat)",
+            "Favorites (Flat)",
+            "Needs review"
+        ]
+    );
 }
 
 /// The playlist called `name` in a list.
